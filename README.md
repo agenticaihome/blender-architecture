@@ -925,10 +925,10 @@ Principios:
 
 ## Milestone 5 — Natural Language
 
-* [ ] Intent parser
-* [ ] Structured commands
-* [ ] Validation
-* [ ] Undo/rollback
+* [x] Intent parser (ver [Lenguaje natural](#lenguaje-natural-milestone-5); reglas en español e inglés, sin LLM)
+* [x] Structured commands (las herramientas MCP como datos: `{"action": …}`)
+* [x] Validation (esquema de la herramienta + `House.validate()` tras cada orden; los motivos en el idioma del usuario)
+* [x] Undo/rollback (un lote es todo o nada; deshacer / rehacer de varios pasos)
 
 ## Milestone 6 — UX
 
@@ -1185,7 +1185,7 @@ Inicialmente utilizar una licencia que permita experimentar con el proyecto y ca
 
 ## Estado
 
-**🚧 Alpha — Milestones 1 a 4 implementados**
+**🚧 Alpha — Milestones 1 a 5 implementados**
 
 El **Milestone 1 (Procedural House)** ya funciona: modelo paramétrico, rooms,
 walls, roof, windows, doors y el addon de Blender. El **Milestone 2 (Visual
@@ -1195,7 +1195,9 @@ y tejado), el jardín que crece sobre la tierra de la obra y la primera tarde, c
 que se pone y las ventanas que se encienden, con la cámara en una órbita lenta alrededor de
 la casa; un MP4 desde el chat, el MCP y la línea de órdenes. Y el **Milestone 4 (AI)**: el
 servidor MCP con todas las herramientas de §18 (casa, habitaciones, paredes, huecos, tejado y
-entorno), que también entiende el chat.
+entorno), que también entiende el chat. Y el **Milestone 5 (Natural Language)**: una frase se
+convierte en intenciones y en órdenes estructuradas (las herramientas como datos), que se
+validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer.
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1225,9 +1227,16 @@ entorno), que también entiende el chat.
 | Vegetation growth | ✅ la tierra de la obra se cubre de hierba y flores, crecen árboles y arbustos, luego las piedras del camino y las setas |
 | Lighting effects | ✅ atardecer: el sol baja y se calienta, el cielo pasa al crepúsculo y las ventanas se encienden una a una |
 
-**Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, el
-lenguaje natural del Milestone 5. El MCP (§17) es una capa fina sobre el código del chat
-([Servidor MCP](#servidor-mcp)).
+| Milestone 5 | Estado |
+|---|---|
+| Intent parser | ✅ reglas en español e inglés (`service/app/intents.py`): frase → cláusulas → intenciones → órdenes; valores relativos, habitaciones por su nombre o su tipo, varios pasos, preguntas cuando es ambigua; sin LLM (enchufable) |
+| Structured commands | ✅ `{"action": <herramienta>, …}`: el esquema de cada orden es el de su herramienta MCP (`service/app/tools.py`) |
+| Validation | ✅ esquema + `House.validate()` tras cada orden y tras el JSON; una orden rechazada no cambia la casa y dice por qué, en el idioma del usuario |
+| Undo/rollback | ✅ un lote es todo o nada y un solo paso de deshacer; deshacer / rehacer (20 pasos) en el chat, el MCP y el visor web |
+
+**Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, un LLM detrás del
+analizador (es opcional y está por decidir). El MCP (§17) es una capa fina sobre el código del
+chat ([Servidor MCP](#servidor-mcp)).
 
 ![small_house](docs/preview_small_house.png)
 ![cottage](docs/preview_cottage.png)
@@ -1400,10 +1409,12 @@ CHAT_ADDR=localhost:9000 python3 web/gateway.py   # el visor contra un servicio 
 
 `mcp/server.py` expone la casa del chat como herramientas MCP. Es una capa fina (§17:
 `MCP → Python → Blender`): las herramientas llaman al código del servicio de chat, no a una
-copia. `service/app/architect.py` cambia y valida la casa con las mismas reglas y límites que
-una frase del chat (`Architect.change`, `apply`, `load`, `revert`; las frases y las
-herramientas usan las mismas funciones `set_*` y las operaciones de `blender/model/edits.py`)
-y `service/app/render.py` ejecuta `build_house.py` en Blender
+copia. Las herramientas se describen una sola vez, en `service/app/tools.py` (para este
+servidor y para el chat), y toda herramienta que cambia la casa es una **orden estructurada**
+que ejecuta el ejecutor del chat (`service/app/commands.py`, ver
+[Lenguaje natural](#lenguaje-natural-milestone-5)): las mismas reglas, límites e historial de
+deshacer que una frase del chat, con las operaciones de `blender/model/edits.py`;
+`service/app/render.py` ejecuta `build_house.py` en Blender
 sin pantalla. Solo la biblioteca estándar de Python: JSON-RPC 2.0 de MCP por stdio o por
 Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405).
 
@@ -1411,18 +1422,20 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
 | `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
-| `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms`, `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
+| `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms` (+ `language`: nombres de las habitaciones en `en` o `es`), `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
 | `delete_house` | tira la casa y vuelve a la de por defecto (`undo` la recupera) |
 | `set_house_json` | carga un JSON de casa |
-| `undo` | deshace el último cambio (de cualquier herramienta) |
+| `undo`, `redo` | deshace / rehace el último cambio (de cualquier herramienta; un lote de `execute_commands` es un solo paso), o los últimos `steps`; el historial guarda 20 |
+| `execute_commands` | una lista de órdenes estructuradas (§20), todo o nada: ver [Lenguaje natural](#lenguaje-natural-milestone-5) |
+| `interpret` | lo que el chat entiende de una frase (español o inglés), sin cambiar la casa: intenciones, órdenes o la pregunta que haría |
 | `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
 | `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high`, `speed` y `evening` (la tarde, por defecto sí): rutas de `house.mp4` y `house.json`, fotogramas y fps |
 | `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
 
 **Las herramientas de §18 (Milestone 4).** Habitaciones, paredes, huecos, tejado y entorno.
 Cada una es una operación de `blender/model/edits.py` (Python puro): la misma función que
-usan las frases del chat, sin una segunda copia. Corre sobre una copia de la casa con
-`Architect.apply`, que solo la guarda si `House.validate()` pasa (y su JSON también); si no,
+usan las frases del chat, sin una segunda copia. Corre como una orden estructurada sobre una
+copia de la casa, que solo se guarda si `House.validate()` pasa (y su JSON también); si no,
 la herramienta da error y la casa no cambia, y `undo` deshace herramienta a herramienta.
 Todas devuelven el resumen, la casa (`house`), sus paredes (`walls`: `id`, planta, exterior o
 no, habitaciones, longitud, extremos, ventanas y puertas) y la lista de cambios. Con `render`
@@ -1430,15 +1443,15 @@ no, habitaciones, longitud, extremos, ventanas y puertas) y la lista de cambios.
 
 | Herramienta | Argumentos | Qué hace |
 |---|---|---|
-| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth` | habitación rectangular nueva; sin `x`/`y`, adosada al este de su planta; la planta de la casa crece para contenerla |
+| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth`, `side` | habitación rectangular nueva; sin `x`/`y`, adosada a un lado de su planta (`side`: `east` por defecto, `north`; con `south` / `west` toda la casa se desplaza para dejarle sitio); la planta de la casa crece para contenerla |
 | `delete_room` | `name`, `level` | quita una habitación (no la última de su planta) con los huecos de las paredes que desaparecen |
-| `resize_room` | `name`, `width`, `depth`, `level` | nuevo tamaño; la esquina suroeste se queda |
+| `resize_room` | `name`, `width`, `depth` o `width_delta`, `depth_delta`, `push`, `level` | nuevo tamaño (o tantos metros más / menos); la esquina suroeste se queda; con `push`, las habitaciones al este (ancho) o al norte (fondo) se desplazan con su pared en vez de estorbar |
 | `move_room` | `name`, `x`, `y` o `dx`, `dy`, `level` | mueve una habitación |
 | `create_wall` | `room`, `x` o `y`, `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva) |
 | `modify_wall` | `wall`, `offset`, `thickness`, `height` | mueve la pared (las habitaciones de los dos lados la siguen, y el resto de la pared recta de la que forma parte); grosor y altura son los de toda su planta |
 | `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (deben formar un rectángulo) |
-| `add_window`, `add_door` | `wall`, `position`, `width`, `height` (`sill`) | sin pared, en el tramo libre más largo de una pared exterior (la puerta, en la planta baja) |
-| `remove_window`, `remove_door` | `wall`, `position` | el hueco de esa pared más cercano a `position`; sin pared, el último |
+| `add_window`, `add_door` | `wall` o `room`, `position`, `width`, `height` (`sill`); ventanas: `size` (`small`, `medium`, `large`) y `count` | sin pared, en el tramo libre más largo de una pared exterior (de `room` si se da; la puerta, en la planta baja, o de esa habitación: al exterior si puede, si no a una vecina) |
+| `remove_window`, `remove_door` | `wall` o `room`, `position`; ventanas: `count` | el hueco de esa pared más cercano a `position`; de esa habitación, el último; sin pared ni habitación, el último |
 | `create_roof`, `modify_roof` | `type`, `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado; de momento solo a dos aguas |
 | `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
 | `add_tree` | `count` | más árboles en el jardín (máx. 60; dónde, lo decide la semilla) |
@@ -1712,8 +1725,100 @@ Con 2 CPU eran de 3 a 4 minutos; con 8, alrededor de minuto y medio. `--fps 12` 
 
 ### Próximo objetivo
 
-**Milestone 5 — Natural Language** (§20): ver [Servidor MCP](#servidor-mcp) para las
-herramientas del Milestone 4 sobre las que se apoyará.
+**Milestone 6 — UX**: ver el roadmap (§25).
+
+---
+
+## Lenguaje natural (Milestone 5)
+
+Lo que pide §20: el lenguaje natural nunca genera código de Blender; pasa por intenciones y
+órdenes estructuradas que se validan antes de tocar la casa.
+
+```text
+"añade un porche al sur y ponle una puerta"          (chat, o interpret por MCP)
+       ↓  service/app/intents.py: cláusulas → intenciones
+[add_room {kind: porch, side: south}] [add_door {room: «le» = el porche}]
+       ↓  se resuelven sobre una copia de la casa: nombres, valores relativos, «le»
+[{"action": "create_room", "name": "porche", "width": 4.0, "depth": 2.0, "side": "south"},
+ {"action": "add_door", "room": "porche"}]                (o execute_commands por MCP)
+       ↓  service/app/commands.py: esquema de cada orden + House.validate() tras cada una
+blender/model/edits.py sobre una copia → todo o nada → un paso de deshacer
+       ↓
+House Model (y el render / la animación cuando se piden)
+```
+
+**Las órdenes.** Una orden es una herramienta MCP como datos: `{"action": <nombre>,
+<argumentos de esa herramienta>}`, por ejemplo la de §20:
+
+```json
+{"action": "resize_room", "name": "cocina", "width_delta": 1.5, "push": true}
+```
+
+Las acciones son las herramientas que cambian la casa (`create_house`, `modify_house`,
+`delete_house`, `set_house_json`, `create_room` … `add_path`), y el JSON Schema de cada orden
+es el `inputSchema` de su herramienta (sin `render`) más `action`: se deriva de
+`service/app/tools.py` (`COMMAND_SCHEMAS`), no hay una segunda lista. `execute_commands` lo
+publica en su `inputSchema` (`items.oneOf`). Para que las frases tengan órdenes donde caer, el
+Milestone 5 añade argumentos a algunas herramientas: `create_room.side`,
+`resize_room.width_delta` / `depth_delta` / `push`, `add_window.room` / `count` / `size`,
+`add_door.room`, `remove_window.room` / `count`, `remove_door.room`, `modify_house.language`
+(y `add_vegetation` ya no enciende la hierba si no se dice `grass`).
+
+**El ejecutor** (`commands.execute`) comprueba todas las órdenes contra su esquema antes de
+empezar; luego las aplica una a una sobre una copia de la casa y la valida tras cada una
+(`House.validate()`), y al final también el JSON que recibe Blender. La primera que falla
+para todo: la casa no cambia y el error dice qué orden y por qué (`orden 2 (add_window): no
+cabe otra ventana en las paredes de porche`). Las razones de `edits.py` están en inglés (las
+leen los clientes MCP) y el chat las traduce (`commands.spanish`). Un lote que sí valida es
+**un solo paso** del historial (`commands.History`, 20 pasos): `deshacer`, `deshaz 3`,
+`rehacer` en el chat; `undo` / `redo` con `steps` por MCP; los botones **Deshacer** /
+**Rehacer** del teclado; y la tabla de la casa muestra cuántos pasos hay de cada uno.
+
+**El analizador** (`intents.RuleParser`, sin modelo de IA ni red, como el resto del servicio):
+
+| Frase | Órdenes |
+|---|---|
+| `Quiero una casa de campo de 100 m²` | `create_house {style: cottage, area: 100}` |
+| `Añade un salón grande al sur y dos dormitorios al norte` | 3 × `create_room` (el salón al sur desplaza la casa; los dormitorios en fila al norte) |
+| `Haz el tejado más inclinado` / `10 grados más inclinado` | `modify_roof {pitch: +5}` / `+10` |
+| `Pon 3 ventanas grandes en el salón` | `add_window {room: salon, size: large, count: 3}` |
+| `make the kitchen 1.5 m wider`, `haz la cocina un metro más ancha` | `resize_room {width_delta, push: true}` |
+| `añade un porche y ponle una puerta` | `create_room` + `add_door {room: porche}` (un lote) |
+| `quita la pared entre la cocina y el salón`, `divide el dormitorio` | `delete_wall` / `create_wall` en el centro |
+| `mueve la cocina 1 m al norte`, `quita las ventanas del salón` | `move_room {dy: 1}` / `remove_window {count: todas}` |
+| `terreno 60, relieve 1.5, sin hierba, 20 rocas` | `create_terrain` + `add_vegetation` |
+
+La frase se corta en cláusulas (comas, `y`, `and`, `luego`, `then`…); un verbo (`añade`,
+`quita`…) vale para las cláusulas que le siguen (`añade una puerta y dos ventanas`). Las
+habitaciones se nombran por su nombre (`dormitorio_2`) o por su tipo (`la cocina`, `el
+segundo dormitorio`, `the kitchen`); `le` / `it` es la última habitación de la que se habló
+(también en el mensaje siguiente). Los cambios de toda la casa de un mensaje van en una sola
+orden `create_house` / `modify_house` (así `120 m² con dos plantas` reparte la superficie).
+Las cláusulas se leen en orden sobre una copia de la casa, así que una puede usar lo que hizo
+la anterior.
+
+**Cuando la frase es ambigua, pregunta en vez de adivinar**: `haz el dormitorio más ancho`
+con dos dormitorios → `¿Cuál: dormitorio_1, dormitorio_2?`; `pon ventanas en el salón` →
+`¿Cuántas ventanas?`; una habitación que no existe → `¿Qué habitación quieres decir?`. Las
+respuestas llegan como botones del teclado y como sugerencias, y cada una es la frase
+completa con la respuesta dentro (`Pon 2 ventanas grandes en el salón`), así que se entiende
+sin contexto. La casa no cambia hasta la respuesta.
+
+**Transparencia.** Cada respuesta del chat lleva las órdenes que ejecutó (o rechazó) en un
+bloque plegable (`<details>` dentro del bloque `html`). Por MCP, `interpret` devuelve las
+intenciones, las órdenes o la pregunta de una frase sin cambiar nada, y `execute_commands`
+ejecuta una lista de órdenes. En el chat también se puede pegar una orden o una lista de
+órdenes en JSON.
+
+**Un LLM, opcional.** No hay ninguno: el servicio Celaut no tiene red, y las reglas cubren
+las frases de §19. El analizador es enchufable (`intents.Parser`: `understand(text, house,
+lang)` → `Understanding`; `Architect(parser=…)`), y todo lo que devuelva pasa por el mismo
+ejecutor, así que un LLM no puede hacer más que las herramientas. Un LLM fuera del servicio
+ya puede usar el camino estructurado hoy: es un cliente MCP que llama a `execute_commands`.
+
+```bash
+docker compose run --rm blender pytest service/tests/test_intents.py service/tests/test_commands.py
+```
 
 ---
 
@@ -1730,14 +1835,16 @@ y archivos por hash SHA3-256.
 superapp ──gRPC h2c──▶ slot :50051 (http2 / grpc / chat)
                        service/app/server.py    ChatService + FileService
                        service/app/chat.py      historial, secuencia, eventos de Connect, archivos
-                       service/app/architect.py lee la frase → cambia el House → widget + teclado
+                       service/app/architect.py la frase → intents.py → commands.py → House → widget + teclado
                        service/app/render.py    blender --background … build_house.py (Cycles, CPU)
 ```
 
 **Un turno.** El usuario escribe en inglés o en español; no hay modelo de IA
-ni red: un analizador de frases cambia el modelo paramétrico (`blender.model`)
-y `House.validate()` decide. Un cambio que no valida no se guarda y la
-respuesta dice por qué. Cada respuesta lleva una tabla (bloque `html`), un
+ni red: un analizador convierte la frase en órdenes estructuradas
+([Lenguaje natural](#lenguaje-natural-milestone-5)) que cambian el modelo paramétrico
+(`blender.model`), y `House.validate()` decide. Un cambio que no valida no se guarda y la
+respuesta dice por qué; una frase ambigua recibe una pregunta. La respuesta muestra las
+órdenes en un bloque plegable. Cada respuesta lleva una tabla (bloque `html`), un
 formulario (bloque `keyboard`: ancho, fondo, plantas, pendiente, estilo,
 árboles, muros de piedra y **Aplicar y renderizar**) y 3 sugerencias. El título
 de la conversación es el tamaño de la casa.
@@ -1755,7 +1862,8 @@ de la conversación es el tamaño de la casa.
 | `grosor de pared 30 cm`, `alero 0,8` | Grosor de las paredes de cada planta y alero del tejado |
 | `terreno 60`, `relieve 1.5`, `sin camino`, `sin hierba`, `20 rocas`, `añade 2 árboles` | El entorno (`create_terrain`, `add_path`, `add_vegetation`, `add_tree`) |
 | `ejemplo cottage`, `ejemplo medieval`, `nueva casa`, un JSON pegado | Carga `examples/*.json`, la casa por defecto o el JSON (validado) |
-| `json`, `deshacer`, `ayuda` | Muestra el modelo, deshace (hasta 20 pasos), ayuda |
+| `añade un porche al sur y ponle una puerta`, `haz la cocina un metro más ancha`, `pon 2 ventanas grandes en el salón`, `quita la pared entre la cocina y el salón` | Habitaciones por su nombre o su tipo, valores relativos, varios pasos en un lote (ver [Lenguaje natural](#lenguaje-natural-milestone-5)) |
+| `json`, `deshacer`, `deshaz 3`, `rehacer`, `ayuda` | Muestra el modelo, deshace / rehace (hasta 20 pasos), ayuda |
 | `renderiza` / `renderiza borrador` / `renderiza alta` | Render 1024×768 / 640×480 / 1600×1200 |
 | `anima la construcción`, `vídeo`, `time-lapse` (`… normal` / `… alta`) | Vídeo MP4 de la construcción, 480×360 (640×480 / 960×720), 24 fps |
 
