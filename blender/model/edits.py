@@ -205,9 +205,15 @@ def _clear_of(f: Floor, room: Room) -> None:
 # ---------------------------------------------------------------------------
 
 
+SIDES = ("east", "north", "south", "west")
+
+
 def create_room(h: House, name: Optional[str] = None, level: int = 0, x: Optional[float] = None,
-                y: Optional[float] = None, width: float = 4.0, depth: float = 3.0) -> str:
-    """A new rectangular room; without x/y it is built on to the east side of the floor."""
+                y: Optional[float] = None, width: float = 4.0, depth: float = 3.0,
+                side: Optional[str] = None) -> str:
+    """A new rectangular room. Without x/y it is built on to one side of the floor: east
+    (default, flush with the south wall), north (flush with the west wall), or south / west:
+    then the whole house moves north / east to make room (the house starts at (0, 0))."""
     f = floor_at(h, level)
     if name is None:
         n = len(f.rooms) + 1
@@ -219,9 +225,19 @@ def create_room(h: House, name: Optional[str] = None, level: int = 0, x: Optiona
     if any(r.name == name for r in f.rooms):
         raise ValueError("floor %d already has a room %r" % (f.level, name))
     width, depth = _side(width, "the width of a room"), _side(depth, "the depth of a room")
+    if side is not None and side not in SIDES:
+        raise ValueError("side is %s, not %s" % (", ".join(SIDES), side))
+    if side is not None and (x is not None or y is not None):
+        raise ValueError("give a side or x and y, not both")
     if x is None and y is None:
         x0, y0, x1, y1 = f.bounds()
-        x, y = x1, y0  # built on to the east, flush with the south wall
+        x, y = {"east": (x1, y0), "north": (x0, y1), "south": (x0, y0), "west": (x0, y0)}[side or "east"]
+        if side in ("south", "west"):  # make room: every room of every floor moves by the new one
+            dx, dy = (width, 0.0) if side == "west" else (0.0, depth)
+            for other in h.floors:
+                for r in other.rooms:
+                    r.x, r.y = float(r.x) + dx, float(r.y) + dy
+            h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
     room = Room(name=name, x=float(x or 0.0), y=float(y or 0.0), width=width, depth=depth)
     _clear_of(f, room)
     removed = _with_openings(h, lambda: f.rooms.append(room))
@@ -239,21 +255,44 @@ def delete_room(h: House, name: str, level: Optional[int] = None) -> str:
 
 
 def resize_room(h: House, name: str, width: Optional[float] = None, depth: Optional[float] = None,
-                level: Optional[int] = None) -> Optional[str]:
-    """New width / depth; the south-west corner (x, y) stays."""
+                level: Optional[int] = None, width_delta: Optional[float] = None,
+                depth_delta: Optional[float] = None, push: bool = False) -> Optional[str]:
+    """New width / depth (or ``width_delta`` / ``depth_delta`` metres more); the south-west
+    corner (x, y) stays. ``push``: the rooms of the floor east of the room (for the width)
+    or north of it (for the depth) move with its wall instead of being in the way."""
     f, room = find_room(h, name, level)
+    for size, delta, label in ((width, width_delta, "width"), (depth, depth_delta, "depth")):
+        if size is not None and delta is not None:
+            raise ValueError("give %s or %s_delta, not both" % (label, label))
+    if width_delta is not None:
+        width = float(room.width) + float(width_delta)
+    if depth_delta is not None:
+        depth = float(room.depth) + float(depth_delta)
     width = float(room.width) if width is None else _side(width, "the width of a room")
     depth = float(room.depth) if depth is None else _side(depth, "the depth of a room")
     if abs(width - float(room.width)) < EPS and abs(depth - float(room.depth)) < EPS:
         return None
+    dx, dy = width - float(room.width), depth - float(room.depth)
+    x1, y1 = float(room.x) + float(room.width), float(room.y) + float(room.depth)
+    pushed = [r for r in f.rooms if r is not room and push and (
+        (abs(dx) > EPS and float(r.x) >= x1 - EPS) or (abs(dy) > EPS and float(r.y) >= y1 - EPS))]
 
     def change():
         room.width, room.depth = width, depth
+        for r in pushed:
+            if abs(dx) > EPS and float(r.x) >= x1 - EPS:
+                r.x = float(r.x) + dx
+            if abs(dy) > EPS and float(r.y) >= y1 - EPS:
+                r.y = float(r.y) + dy
 
     removed = _with_openings(h, change)
-    _clear_of(f, room)
+    for r in [room] + pushed:
+        _clear_of(f, r)
     _fit_footprint(h)
-    return _note("room %s %s x %s m" % (name, g(width), g(depth)), removed)
+    text = "room %s %s x %s m" % (name, g(width), g(depth))
+    if pushed:
+        text += " (moved %s)" % ", ".join(r.name for r in pushed)
+    return _note(text, removed)
 
 
 def move_room(h: House, name: str, x: Optional[float] = None, y: Optional[float] = None,
@@ -428,15 +467,33 @@ def _gaps(f: Floor, wall, width: float):
             yield (lo + hi) / 2.0, hi - lo
 
 
+#: Window sizes by name (width, height in metres): add_window(size=...).
+WINDOW_SIZES = {"small": (0.8, 1.0), "medium": (1.4, 1.2), "large": (2.0, 1.5)}
+
+
+def _room_walls(h: House, room: str, level: Optional[int], kind: str):
+    """(floor, wall) of the exterior walls of a room (a door: also its interior walls)."""
+    f, r = find_room(h, room, level)
+    return [(f, w) for w in f.walls(base_z=h.base_z(f.level))
+            if r.name in w.rooms and (w.exterior or kind == "door")]
+
+
 def _add_opening(h: House, kind: str, wall: Optional[str], position: Optional[float],
-                 **size) -> str:
+                 room: Optional[str] = None, level: Optional[int] = None, **size) -> str:
     cls = Door if kind == "door" else Window
     probe = cls(wall="probe", **{k: float(v) for k, v in size.items() if v is not None})
+    if wall is not None and room is not None:
+        raise ValueError("give a wall or a room, not both")
     if wall is not None:
         f, w = find_wall(h, wall)
         candidates = [(f, w)]
     elif position is not None:
         raise ValueError("a position is along a wall: give the wall too")
+    elif room is not None:
+        candidates = _room_walls(h, room, level, kind)
+        # a door of a room: to the outside first, then to a neighbour
+        if kind == "door" and any(w.exterior for _, w in candidates):
+            candidates = [(f, w) for f, w in candidates if w.exterior]
     else:
         floors = sorted(h.floors, key=lambda f: f.level)
         if kind == "door":
@@ -452,8 +509,9 @@ def _add_opening(h: House, kind: str, wall: Optional[str], position: Optional[fl
             if best is None or gap > best[0]:
                 best = (gap, f, w, centre / w.length)
     if best is None:
-        raise ValueError("no %s has room for one more %s"
-                         % ("wall" if wall is None else "free part of " + wall, kind))
+        where = ("room %s" % room if room is not None else "wall") if wall is None \
+            else "free part of " + wall
+        raise ValueError("no %s has room for one more %s" % (where, kind))
     _, f, w, at = best
     if not 0.0 <= at <= 1.0:
         raise ValueError("position is 0 (start of the wall) to 1 (end), not %s" % g(at))
@@ -462,23 +520,57 @@ def _add_opening(h: House, kind: str, wall: Optional[str], position: Optional[fl
     return "a %s on %s" % (kind, w.id)
 
 
+def _count(count) -> int:
+    count = int(count)
+    if not 1 <= count <= 12:
+        raise ValueError("1 to 12 at a time")
+    return count
+
+
 def add_window(h: House, wall: Optional[str] = None, position: Optional[float] = None,
                width: Optional[float] = None, height: Optional[float] = None,
-               sill: Optional[float] = None) -> str:
-    """A window; without a wall, in the largest free part of an exterior wall; without a
-    position, in the largest free part of the wall."""
-    return _add_opening(h, "window", wall, position, width=width, height=height, sill=sill)
+               sill: Optional[float] = None, room: Optional[str] = None,
+               level: Optional[int] = None, count: int = 1, size: Optional[str] = None) -> str:
+    """A window; without a wall, in the largest free part of an exterior wall (of ``room``
+    if given); without a position, in the largest free part of the wall. ``count`` windows
+    one after the other; ``size`` small / medium / large instead of width and height."""
+    if size is not None:
+        if size not in WINDOW_SIZES:
+            raise ValueError("a window is %s, not %s" % (", ".join(WINDOW_SIZES), size))
+        width = WINDOW_SIZES[size][0] if width is None else width
+        height = WINDOW_SIZES[size][1] if height is None else height
+    count = _count(count)
+    if count > 1 and position is not None:
+        raise ValueError("one position is one window: give count 1")
+    done = [_add_opening(h, "window", wall, position, room, level, width=width, height=height,
+                         sill=sill) for _ in range(count)]
+    return done[0] if count == 1 else "%d windows (%s)" % (
+        count, ", ".join(sorted(set(d.split(" on ")[1] for d in done))))
 
 
 def add_door(h: House, wall: Optional[str] = None, position: Optional[float] = None,
-             width: Optional[float] = None, height: Optional[float] = None) -> str:
-    """A door; without a wall, on the largest free part of an exterior wall of the ground floor."""
-    return _add_opening(h, "door", wall, position, width=width, height=height)
+             width: Optional[float] = None, height: Optional[float] = None,
+             room: Optional[str] = None, level: Optional[int] = None) -> str:
+    """A door; without a wall, on the largest free part of an exterior wall of the ground
+    floor (or of ``room``: outside if it has an exterior wall, else to a neighbour)."""
+    return _add_opening(h, "door", wall, position, room, level, width=width, height=height)
 
 
-def _remove_opening(h: House, kind: str, wall: Optional[str], position: Optional[float]):
+def _remove_opening(h: House, kind: str, wall: Optional[str], position: Optional[float],
+                    room: Optional[str] = None, level: Optional[int] = None):
     pools = [(f, f.doors if kind == "door" else f.windows)
              for f in sorted(h.floors, key=lambda f: -f.level)]
+    if wall is not None and room is not None:
+        raise ValueError("give a wall or a room, not both")
+    if room is not None:
+        f, _ = find_room(h, room, level)
+        ids = {w.id for _, w in _room_walls(h, room, level, "door")}
+        items = f.doors if kind == "door" else f.windows
+        on = [op for op in items if op.wall in ids]
+        if not on:
+            raise ValueError("room %s has no %s" % (room, kind))
+        items.remove(on[-1])
+        return "one %s less in %s" % (kind, room)
     if wall is None:
         for f, items in pools:
             if items:
@@ -495,14 +587,20 @@ def _remove_opening(h: House, kind: str, wall: Optional[str], position: Optional
     return "removed the %s at %s of %s" % (kind, g(op.position), wall)
 
 
-def remove_window(h: House, wall: Optional[str] = None, position: Optional[float] = None):
-    """The window of ``wall`` nearest to ``position``; without a wall, the last window."""
-    return _remove_opening(h, "window", wall, position)
+def remove_window(h: House, wall: Optional[str] = None, position: Optional[float] = None,
+                  room: Optional[str] = None, level: Optional[int] = None, count: int = 1):
+    """The window of ``wall`` nearest to ``position``; of ``room``, its last one; without a
+    wall or a room, the last window of the house. ``count``: that many."""
+    done = [_remove_opening(h, "window", wall, position, room, level) for _ in range(_count(count))]
+    done = [d for d in done if d]
+    return None if not done else done[0] if len(done) == 1 else "%d windows less" % len(done)
 
 
-def remove_door(h: House, wall: Optional[str] = None, position: Optional[float] = None):
-    """The door of ``wall`` nearest to ``position``; without a wall, the last door."""
-    return _remove_opening(h, "door", wall, position)
+def remove_door(h: House, wall: Optional[str] = None, position: Optional[float] = None,
+                room: Optional[str] = None, level: Optional[int] = None):
+    """The door of ``wall`` nearest to ``position``; of ``room``, its last one; without a
+    wall or a room, the last door of the house."""
+    return _remove_opening(h, "door", wall, position, room, level)
 
 
 # ---------------------------------------------------------------------------
@@ -594,9 +692,9 @@ def add_tree(h: House, count: int = 1) -> str:
     return "%d trees" % h.tree_count
 
 
-def add_vegetation(h: House, grass: Optional[bool] = True, rocks: Optional[int] = None,
+def add_vegetation(h: House, grass: Optional[bool] = None, rocks: Optional[int] = None,
                    trees: Optional[int] = None) -> Optional[str]:
-    """Grass and flowers on or off, how many rocks and trees."""
+    """Grass and flowers on or off, how many rocks and trees (what is not given stays)."""
     done = []
     if grass is not None and bool(grass) != bool(h.terrain.grass):
         h.terrain.grass = bool(grass)
