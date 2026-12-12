@@ -234,6 +234,9 @@ class Site:
     #: (q50, m3/h m2 of envelope); without either, DB-HE Anejo H's reference values are used.
     n50: Optional[float] = None
     q50: Optional[float] = None
+    #: Day noise index outside, Ld (dBA), for the facades (CTE DB-HR table 2.1); None = 60,
+    #: the value DB-HR takes for residential areas without official data.
+    ld: Optional[float] = None
 
     def validate(self) -> None:
         if self.zone is not None:
@@ -250,6 +253,8 @@ class Site:
             value = getattr(self, name)
             if value is not None and not 0.1 <= float(value) <= 30:
                 raise ValueError("site %s is 0.1 to 30, not %s" % (name, value))
+        if self.ld is not None and not 30 <= float(self.ld) <= 90:
+            raise ValueError("site ld (day noise) is 30 to 90 dBA, not %s" % self.ld)
 
     def resolved_zone(self) -> str:
         if self.zone is not None:
@@ -260,7 +265,7 @@ class Site:
 
     def to_dict(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {"north": _r(self.north)}
-        for name in ("zone", "province", "altitude", "n50", "q50"):
+        for name in ("zone", "province", "altitude", "n50", "q50", "ld"):
             value = getattr(self, name)
             if value is not None:
                 data[name] = value if isinstance(value, str) else _r(value)
@@ -271,7 +276,7 @@ class Site:
         def opt(name):
             return None if data.get(name) is None else float(data[name])
         return cls(zone=data.get("zone"), province=data.get("province"), altitude=opt("altitude"),
-                   north=float(data.get("north", 0.0)), n50=opt("n50"), q50=opt("q50"))
+                   north=float(data.get("north", 0.0)), n50=opt("n50"), q50=opt("q50"), ld=opt("ld"))
 
 
 @dataclass
@@ -592,7 +597,7 @@ def set_windows(h, glazing: Optional[str] = None, frame: Optional[str] = None,
 def set_site(h, zone: Optional[str] = None, province: Optional[str] = None,
              altitude: Optional[float] = None, north: Optional[float] = None,
              facing: Optional[str] = None, n50: Optional[float] = None,
-             q50: Optional[float] = None) -> Optional[str]:
+             q50: Optional[float] = None, ld: Optional[float] = None) -> Optional[str]:
     """Where the house is: a CTE climate zone, or a province (and altitude); where north is
     (``north`` degrees, or the way its front faces); its airtightness (n50 or q50)."""
     site = copy.deepcopy(effective_site(h))
@@ -614,18 +619,21 @@ def set_site(h, zone: Optional[str] = None, province: Optional[str] = None,
         site.n50, site.q50 = float(n50), None
     if q50 is not None:
         site.q50, site.n50 = float(q50), None
+    if ld is not None:
+        site.ld = float(ld)
     site.validate()
     if site.to_dict() == before and h.site is not None:
         return None
     h.site = site
-    where = site.province + (" %g m" % site.altitude if site.altitude is not None else "") \
-        if site.province else "zone"
-    text = "site: %s, climate zone %s, north %g deg" % (where, climate.label(site.resolved_zone()),
-                                                       site.north)
+    where = site.province + (" %g m" % site.altitude if site.altitude is not None else "") + ", " \
+        if site.province else ""
+    text = "site: %sclimate zone %s, north %g deg" % (where, climate.label(site.resolved_zone()), site.north)
     if site.n50 is not None:
         text += ", n50 %g/h" % site.n50
     if site.q50 is not None:
         text += ", q50 %g m3/h m2" % site.q50
+    if site.ld is not None:
+        text += ", outdoor noise Ld %g dBA" % site.ld
     return text
 
 
