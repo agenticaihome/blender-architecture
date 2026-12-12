@@ -1243,7 +1243,7 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 | Energía (CTE DB-HE, mensual) | ✅ envolvente leída del modelo (U·A + puentes térmicos ψ·L medidos), ventilación DB-HS 3 + infiltración n50, demanda mensual de calefacción y refrigeración (UNE-EN ISO 13790, clima de referencia del CTE, Anejo D) y comprobaciones DB-HE (U, K, q_sol;jul, n50) |
 | Exportación a EnergyPlus | ✅ `house.idf` (una zona, construcciones de las capas, ventanas, Anejo D, cargas ideales) + EPW del clima de referencia del CTE; perfil opcional `energyplus` de compose que lo simula y compara con el método mensual |
 | Acústica (CTE DB-HR) | ✅ R_A de cada elemento (ley de masa del DB-HR + doble hoja por UNE-EN ISO 12354-1), D2m,nT,Atr de fachada y cubierta de cada habitación frente a la tabla 2.1 (ruido exterior Ld del emplazamiento), tabiquería ≥ 33 dBA, tiempo de reverberación por habitación (Sabine) |
-| Luz natural | ⏳ |
+| Luz natural | ✅ factor de luz diurna medio de cada habitación (fórmula de BRE 209 / BS 8206-2: área de vidrio, transmisión luminosa, ángulo de cielo con las obstrucciones del emplazamiento, reflectancias) frente a 2 / 1,5 / 1 % (cocina / estancia / dormitorio) |
 | Condensaciones | ⏳ |
 
 **Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, un LLM detrás del
@@ -1434,6 +1434,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
 | `energy_study` | estudio energético: demanda mensual de calefacción y refrigeración, pérdidas por elemento y comprobaciones del DB-HE con ✔/✘. Ver [Energía](#energía-cte-db-he-método-mensual) |
+| `daylight_study` | luz natural: factor de luz diurna medio de cada habitación con su mínimo y la iluminancia con cielo cubierto. Ver [Luz natural](#luz-natural) |
 | `acoustic_study` | estudio acústico: R_A de cada elemento, fachada y cubierta de cada habitación (D2m,nT,Atr con su límite del DB-HR), tabiquería y tiempo de reverberación. Ver [Acústica](#acústica-cte-db-hr) |
 | `export_energyplus` | `house.idf` (y el EPW de su zona si están los ficheros climáticos del CTE); `run: true` lo simula si EnergyPlus está instalado y compara con `energy_study`. Ver [EnergyPlus](#exportación-a-energyplus) |
 | `get_construction` | capas de cada elemento con su R y su U, ventanas (Uw, g), puertas y emplazamiento (zona climática); `materials: true` añade la biblioteca de materiales. Ver [Construcción](#construcción-y-emplazamiento) |
@@ -2069,6 +2070,39 @@ caja, término a término.
 
 ```bash
 docker compose run --rm blender pytest tests/test_acoustics.py
+```
+
+### Luz natural
+
+`blender/physics/daylight.py`, `daylight_study` (MCP) y *¿cuánta luz natural tiene?* / *luz
+natural* / *daylight study* (chat: una fila por habitación). El CTE no exige luz natural en
+viviendas, así que la referencia son las recomendaciones habituales.
+
+* **Factor de luz diurna medio** de cada habitación con cielo cubierto (BRE 209 "Site layout
+  planning for daylight and sunlight", 2011, y BS 8206-2:2008):
+  `DF = T·A_w·θ / (A·(1 − R²))` (%), con `A_w` el área de vidrio de sus ventanas (sin marco),
+  `T` la transmisión luminosa del vidrio (UNE-EN 410, valores típicos: sencillo 0,90, doble
+  0,81, bajo emisivo 0,78, triple 0,70) × 0,91 (difusa) × 0,92 (suciedad), `θ` el ángulo de
+  cielo visible desde el centro de la ventana (90° menos las obstrucciones del emplazamiento:
+  nuevo `site.obstruction`, *edificios enfrente a 20 grados*), `A` el área de todas sus
+  superficies y `R` su reflectancia media según el acabado interior (yeso pintado claro 0,7,
+  baldosa 0,4, madera 0,3–0,4, vidrio 0,1…).
+* **Mínimos** de BS 8206-2: cocinas 2 %, estancias 1,5 %, dormitorios 1 % (baños, pasillos,
+  trasteros: ninguno; el tipo sale del nombre de la habitación). UNE-EN 17037 (que sustituyó a
+  BS 8206-2) pide una iluminancia en una parte de la habitación y de las horas de luz que
+  depende del clima del lugar; el factor medio es su primera aproximación habitual. La
+  iluminancia media con 10 000 lx fuera se da como orientación.
+
+**Limitaciones**: un valor por habitación (sin distribución, uniformidad ni línea de no-cielo),
+cielo cubierto, sin la sombra del alero ni del grosor del muro, sin simulación (un render de
+Cycles de iluminancia queda para más adelante).
+
+Comprobado a mano (`tests/test_daylight.py`): la casa caja (80 m², dos ventanas de 1,4 × 1,2 m
+con doble bajo emisivo): T = 0,653, A_w = 2,52 m², A = 260,8 m², R = 0,597 → **DF = 0,88 %**
+(< 1,5 %: le faltan ventanas); con obstrucciones a 45° el DF se reduce a la mitad.
+
+```bash
+docker compose run --rm blender pytest tests/test_daylight.py
 ```
 
 ---
