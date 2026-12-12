@@ -1461,6 +1461,8 @@ Roof  →  Geometry Nodes (AIG_RoofTiles)  →  tejas en filas      →  una sol
   teja un poco distinta (ancho, inclinación, giro, tono). Un caballete redondeado cierra
   la cumbrera. El faldón es el tablero de madera (se ve bajo el alero).
 
+![materiales](docs/preview_materials.png)
+
 El estilo (`style`) decide los colores y algunos detalles:
 
 | `style` | Paredes | Tejas | Hastiales | Ventanas |
