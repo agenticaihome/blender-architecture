@@ -21,7 +21,7 @@ import re
 import tempfile
 
 from blender.model import House, construction, edits
-from blender.physics import acoustics, climate, daylight, energy, energyplus, materials
+from blender.physics import acoustics, climate, condensation, daylight, energy, energyplus, materials
 from blender.model.edits import (EXAMPLES, MAX_FLOORS, OPS, STYLES, add_window,  # noqa: F401
                                  check_side, load_example, new_house, remove_window, set_area,
                                  set_floor_count, set_floor_height, set_floors, set_name,
@@ -72,7 +72,10 @@ LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "plant
              (r"\bframe\b", "marco de"), (r"\bsite:", "emplazamiento:"),
              (r"\bclimate zone\b", "zona climática"), (r"\bnorth (\S+) deg\b", r"norte a \1°"),
              (r"\bzone\b", "zona"), (r"\boutdoor noise\b", "ruido exterior"),
-             (r"\bobstructions (\S+) deg\b", r"obstrucciones a \1°")] + [
+             (r"\bobstructions (\S+) deg\b", r"obstrucciones a \1°"),
+             (r"\bwithout vapour barrier\b", "sin barrera de vapor"),
+             (r"\bvapour barrier inside the\b", "barrera de vapor por dentro de"),
+             (r"\broof\b", "cubierta")] + [
     (r"(?<!\w)%s(?!\w)" % re.escape(m.en.lower()), m.es.lower()) for m in materials.MATERIALS.values()] + [
     (r"(?<!\w)%s(?!\w)" % re.escape(v["en"]), v["es"]) for v in list(materials.GLAZINGS.values()) + list(materials.FRAMES.values())]
 MAX_SIDE = edits.MAX_SIDE
@@ -204,6 +207,20 @@ T = {
                "2 %%, estancias 1,5 %%, dormitorios 1 %%. No es una simulación ni una verificación de "
                "UNE-EN 17037. Ventanas mayores o más, acabados más claros y menos obstrucciones "
                "(\"obstrucción de 25 grados\") la cambian."),
+    "k_title": ("Condensation risk (CTE DA DB-HE/2) — climate zone %s, January %s °C / %s %%, inside 20 °C / 55 %%",
+                "Riesgo de condensaciones (CTE DA DB-HE/2) — zona climática %s, enero %s °C / %s %%, dentro 20 °C / 55 %%"),
+    "k_surface": (("Surface", "U W/m2K", "f_Rsi (minimum)"), ("Superficial", "U W/m²K", "f_Rsi (mínimo)")),
+    "k_inter": (("Interstitial (Glaser)", "January g/m2", "most held g/m2", "where", "dries out"),
+                ("Intersticial (Glaser)", "enero g/m²", "máximo acumulado g/m²", "dónde", "se seca")),
+    "k_fix": ("Water gathers by the insulation of: %s. A vapour barrier on the warm side fixes it "
+              "(\"add a vapour barrier to the roof\").",
+              "Se acumula agua junto al aislante de: %s. Una barrera de vapor en la cara caliente lo evita "
+              "(\"pon barrera de vapor en la cubierta\")."),
+    "k_note": ("An estimate (DA DB-HE/2: f_Rsi and the Glaser method; monthly balance of UNE-EN ISO 13788) "
+               "with the CTE reference climate; not a certified check, no thermal bridges.",
+               "Es una estimación (DA DB-HE/2: f_Rsi y método de Glaser; balance mensual de UNE-EN ISO 13788) "
+               "con el clima de referencia del CTE; no es una verificación certificada, sin puentes térmicos."),
+    "yes_no": (("yes", "no"), ("sí", "no")),
     "c_window": ("Windows", "Ventanas"), "c_door": ("Doors", "Puertas"),
     "c_site": ("Site: climate zone %s%s, north at %s°. These U values follow CTE DA DB-HE/1 and are "
                "estimates, not a certified CTE compliance check.",
@@ -358,6 +375,35 @@ class Architect:
         if "epw" in files:
             posted.append(("file", files["epw"], "text/plain", os.path.basename(files["epw"]), {}))
         turn.post(self.t("ep_files", self.summary()), posted, suggestions=T["sug"][self.lang])
+
+    def study_condensation(self):
+        """The condensation study (blender/physics/condensation.py): surface and interstitial."""
+        r = condensation.study(self.house)
+        e = html.escape
+        lang = self.lang
+        num = lambda v, d=1: ("%%.%df" % d % v).replace(".", ",") if lang else "%%.%df" % d % v  # noqa: E731
+        names = lambda k: construction.ELEMENT_NAMES[k][lang]  # noqa: E731
+        head = lambda cols: "<tr>%s</tr>" % "".join("<th>%s</th>" % e(c) for c in cols)  # noqa: E731
+        surface = "".join("<tr><td>%s</td><td>%s</td><td>%s (%s)%s</td></tr>" % (
+            e(names(s["element"])), e(num(s["u"], 2)), e(num(s["f_rsi"], 2)), e(num(s["f_rsi_min"], 2)),
+            " ✔" if s["pass"] else " ✘") for s in r["surface"])
+        yes, no = T["yes_no"][lang]
+        inter, bad = [], []
+        for element, d in r["interstitial"].items():
+            label = lambda k: (materials.MATERIALS[k].es if lang else materials.MATERIALS[k].en).lower() \
+                if k in materials.MATERIALS else k  # noqa: E731
+            where = ", ".join(" | ".join(label(k) for k in i.split(" | ")) for i in d["interfaces"]) or "–"
+            inter.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s%s</td></tr>" % (
+                e(names(element)), e(num(d["january"]["condensation_g_m2_month"], 0)), e(num(d["max_g_m2"], 0)),
+                e(where), e(yes if d["dries_out"] else no), " ✔" if d["pass"] else " ✘"))
+            if not d["pass"] and d["in_insulation"]:
+                bad.append(names(element))
+        fix = "<p>%s</p>" % e(self.t("k_fix", ", ".join(bad))) if bad else ""
+        jan = r["january"]
+        return ("```html\n<div><h4>%s</h4><table>%s%s</table><table>%s%s</table>%s<p>%s</p></div>\n```" % (
+            e(self.t("k_title", r["zone_label"], num(jan["t"]), "%d" % jan["rh"])),
+            head(T["k_surface"][lang]), surface, head(T["k_inter"][lang]), "".join(inter), fix,
+            e(self.t("k_note"))))
 
     def study_daylight(self):
         """The daylight study (blender/physics/daylight.py): one row per room."""
