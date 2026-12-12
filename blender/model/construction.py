@@ -648,7 +648,29 @@ def set_site(h, zone: Optional[str] = None, province: Optional[str] = None,
     return text
 
 
-TOOLS = ("set_assembly", "set_insulation", "set_structure", "set_windows", "set_site")
+def set_vapour_barrier(h, element: Optional[str] = None, on: bool = True) -> Optional[str]:
+    """A vapour barrier (a 1 mm polyethylene sheet) on the warm side of an element: just inside its
+    insulation (or its main layer); ``on`` false takes it away."""
+    element = _element(element)
+    c = _own(h)
+    a = c.assembly(element)
+    has = [i for i, l in enumerate(a.layers) if l.material == "vapour_barrier"]
+    if not on:
+        if not has:
+            return None
+        a.layers = [l for l in a.layers if l.material != "vapour_barrier"]
+        return _done(h, "%s without vapour barrier" % element)
+    if has:
+        return None
+    insulation = [i for i, l in enumerate(a.layers) if l.group == "insulation"]
+    at = (insulation[-1] if insulation else a.core()) + 1
+    a.layers.insert(at, Layer("vapour_barrier", 0.001))
+    a.validate(element)
+    return _done(h, "%s: vapour barrier inside the %s" % (
+        element, MATERIALS[a.layers[at - 1].material].en.lower()))
+
+
+TOOLS = ("set_assembly", "set_insulation", "set_structure", "set_windows", "set_site", "set_vapour_barrier")
 
 
 def report(h) -> Dict[str, Any]:
