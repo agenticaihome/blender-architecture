@@ -911,8 +911,8 @@ Principios:
 * [x] Wall construction (ver [Animación de la construcción](#animación-de-la-construcción-milestone-3))
 * [x] Roof construction
 * [x] Window construction
-* [ ] Vegetation growth
-* [ ] Lighting effects
+* [x] Vegetation growth
+* [x] Lighting effects
 
 ## Milestone 4 — AI
 
@@ -1185,13 +1185,15 @@ Inicialmente utilizar una licencia que permita experimentar con el proyecto y ca
 
 ## Estado
 
-**🚧 Alpha — Milestones 1 y 2 implementados, Milestone 3 en curso**
+**🚧 Alpha — Milestones 1, 2 y 3 implementados**
 
 El **Milestone 1 (Procedural House)** ya funciona: modelo paramétrico, rooms,
 walls, roof, windows, doors y el addon de Blender. El **Milestone 2 (Visual
-Quality)** también: piedra, madera y tejas; terreno, hierba, árboles e iluminación. Del
-**Milestone 3 (Animation)** ya está la animación de la construcción: cimientos, muros,
-ventanas, puertas y tejado, en un vídeo MP4 desde el chat, el MCP y la línea de órdenes.
+Quality)** también: piedra, madera y tejas; terreno, hierba, árboles e iluminación. Y el
+**Milestone 3 (Animation)**: la construcción en vídeo (cimientos, muros, ventanas, puertas
+y tejado), el jardín que crece sobre la tierra de la obra y la primera tarde, con el sol
+que se pone y las ventanas que se encienden; un MP4 desde el chat, el MCP y la línea de
+órdenes.
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1218,11 +1220,11 @@ ventanas, puertas y tejado, en un vídeo MP4 desde el chat, el MCP y la línea d
 | Wall construction | ✅ los muros suben hilada a hilada (piedra a piedra con `stone_walls`), con sus huecos |
 | Roof construction | ✅ los hastiales suben, los faldones se entablan y se tejan desde el alero, luego el caballete |
 | Window construction | ✅ ventanas y puertas aparecen enteras (marco, vidrio, alféizar, dintel) |
-| Vegetation growth | ⏳ |
-| Lighting effects | ⏳ |
+| Vegetation growth | ✅ la tierra de la obra se cubre de hierba y flores, crecen árboles y arbustos, luego las piedras del camino y las setas |
+| Lighting effects | ✅ atardecer: el sol baja y se calienta, el cielo pasa al crepúsculo y las ventanas se encienden una a una |
 
-**Todavía NO**: crecimiento de la vegetación y efectos de luz (Milestone 3), agua (y
-su vegetación húmeda), tejados a cuatro aguas. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
+**Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas, las
+herramientas de habitaciones, paredes, tejado y entorno del Milestone 4. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
 ([Servidor MCP](#servidor-mcp)).
 
 ![small_house](docs/preview_small_house.png)
@@ -1299,7 +1301,7 @@ Dos suites. La del modelo no necesita Blender:
 ```bash
 python3 -m pytest tests/test_house.py tests/test_rooms.py tests/test_environment.py \
     tests/test_animation.py -v
-# 97 passed
+# 99 passed
 ```
 
 La de geometría (y la de la animación, `tests/test_animation_blender.py`) se ejecuta
@@ -1307,7 +1309,7 @@ dentro de Blender:
 
 ```bash
 blender --background --python tests/run_in_blender.py
-# 66 passed, 0 failed
+# 67 passed, 0 failed
 ```
 
 ### Validar un modelo contra el esquema
@@ -1410,7 +1412,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | `set_house_json` | carga un JSON de casa |
 | `undo` | deshace el último cambio |
 | `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
-| `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high` y `speed`: rutas de `house.mp4` y `house.json`, fotogramas y fps |
+| `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high`, `speed` y `evening` (la tarde, por defecto sí): rutas de `house.mp4` y `house.json`, fotogramas y fps |
 | `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
 
 Una casa por cliente: por stdio hay una; por HTTP cada sesión (`Mcp-Session-Id`) tiene la
@@ -1569,14 +1571,16 @@ cada evento pone unos pocos fotogramas clave.
 HouseModel
       ↓  animation/timeline.py   ← Python puro: qué se construye y cuándo (segundos)
       ↓  animation/animate.py    ← fotogramas clave en el modificador AIG_Build de cada objeto
-Escena Blender (frame 1: el solar vacío … último frame: la casa estática)
+Escena Blender (frame 1: el solar vacío … la casa y el jardín … la primera tarde)
 ```
 
 * **Eventos** (`timeline.plan(house)`), en el orden de §16 "Construcción", planta a
   planta: `BUILD_FOUNDATION` (los suelos de la planta) → `BUILD_WALL` (todas las paredes
   a la vez, un poco desfasadas, como una cuadrilla) → `ADD_WINDOW` → `ADD_DOOR` → y al
-  final `BUILD_ROOF` (hastiales, faldones, caballete). Cada paso puede empezar antes de
-  que acabe el anterior (`overlap`). El generador marca cada objeto con su destino
+  final `BUILD_ROOF` (hastiales, faldones, caballete); después la vegetación y la
+  decoración (`GROW_GRASS`, `GROW_TREE`, `ADD_DECORATION`) y la tarde (`SUNSET` y un
+  `LIGHT_WINDOW` por ventana, en un orden estable con `seed`). Cada paso puede empezar
+  antes de que acabe el anterior (`overlap`). El generador marca cada objeto con su destino
   (`aig_target`: `wall:L0_main:south`, `opening:0:2`, `roof:slab`…), así que cada pared,
   ventana o puerta del modelo tiene su evento y sus objetos.
 * **Un solo modificador.** Cada objeto de la casa recibe, el último, el grupo de Geometry
@@ -1596,35 +1600,59 @@ Escena Blender (frame 1: el solar vacío … último frame: la casa estática)
   | `ADD_WINDOW`, `ADD_DOOR` | crecen desde su centro | marco, vidrio, barrotes, alféizar, dintel y hoja |
   | `BUILD_ROOF` | vertical / por la pendiente / por el caballete | hastiales; tablas y tejas fila a fila desde el alero; caballete |
 
-* **Regenerable (§3).** `Build` = 1 y `Scale` = 1 dejan la geometría tal cual: el último
-  fotograma es la casa estática (los tests lo comparan vértice a vértice).
+* **Vegetación (§15) y luz, sin objetos nuevos.** Los grupos del Milestone 2 tienen
+  ahora entradas con 1 por defecto (la escena estática no cambia): `Grow` en
+  `AIG_Grass` (matas y flores) y `Grow`/`Decorate` en `AIG_Props` (árboles y arbustos;
+  piedras del camino y setas; las rocas están siempre). Cada planta tiene su retraso al
+  azar y crece con una curva suave. El material del suelo lee `aig_bare` del terreno
+  (0 si no existe): tierra pisada alrededor de la casa durante la obra, que `GROW_GRASS`
+  vuelve hierba. `SUNSET` anima el sol (dirección, energía, color), el cielo (nodos
+  `AIG_SkyTint` y `AIG_Sky`) y la exposición; `LIGHT_WINDOW` anima `aig_light` del
+  vidrio, que el material `GLASS` convierte en luz cálida (0 si no existe). El bosque
+  de alrededor no se anima.
+
+  | Evento | Qué se ve |
+  |---|---|
+  | `GROW_GRASS` | la tierra de la obra se vuelve hierba; las matas y las flores crecen |
+  | `GROW_TREE` | crecen los árboles y los arbustos del jardín |
+  | `ADD_DECORATION` | aparecen las piedras del camino y las setas |
+  | `SUNSET` | el sol baja y se vuelve naranja, el cielo pasa al crepúsculo |
+  | `LIGHT_WINDOW` | una ventana se enciende |
+
+* **Regenerable (§3).** `Build` = 1, `Scale` = 1 y `Grow` = 1 dejan la geometría tal
+  cual: en el último fotograma la casa y el jardín son los estáticos (los tests lo
+  comparan vértice a vértice y mata a mata) y, antes de la tarde, también la luz.
   `animate_house(house)` quita antes todo modificador y fotograma clave anterior, así que
   repetirla da la misma animación, y `generate_house` (que vuelve a crear los objetos) no
-  deja ninguno. El terreno y los árboles están desde el primer fotograma.
+  deja ninguno (tampoco en el sol, el cielo ni la exposición). El terreno, sus rocas y el
+  bosque de alrededor están desde el primer fotograma.
 * **Tiempos** (`timeline.Timing`): `fps`, `speed` (2 = el doble de rápido, la mitad de
-  fotogramas) y la duración de cada paso en segundos. Por defecto, de 5 a 8 s de vídeo:
-  `small_house` 126 fotogramas a 24 fps, `cottage` 146, `medieval_house` (dos plantas) 191.
+  fotogramas), `growth` y `evening` (`--no-growth`, `--no-evening`) y la duración de cada
+  paso en segundos. Por defecto, de 7,5 a 10 s de vídeo: `small_house` 181 fotogramas a
+  24 fps, `cottage` 200, `medieval_house` (dos plantas) 245; sin jardín ni tarde, 115,
+  134 y 176.
 * **Salida.** `build_house.py --animate x.mp4` (H.264; o un directorio para PNG,
   `--frames` para unos pocos), Cycles en CPU con `use_persistent_data`. El `.blend`
-  guardado lleva la animación y se abre en el último fotograma; el glTF sigue siendo la
-  casa estática.
+  guardado lleva la animación y se abre en el último fotograma.
 
 Tiempos de Blender (Alienware, 12 hilos; la cámara y el entorno de siempre):
 
 | | fotogramas | borrador 480×360, 4 spp | normal 640×480, 8 spp |
 |---|---|---|---|
-| `small_house` | 126 | 41 s (0,32 s/fotograma) | 125 s (0,99 s/fotograma) |
-| `cottage` con `stone_walls` | 146 | 58 s (0,39 s/fotograma) | 155 s (1,06 s/fotograma) |
-| `medieval_house` | 191 | 65 s (0,34 s/fotograma) | — |
+| `small_house` | 181 | 58 s (0,32 s/fotograma) | — |
+| `cottage` con `stone_walls` | 200 | 78 s (0,39 s/fotograma) | 210 s (1,05 s/fotograma) |
+| `medieval_house` | 245 | 80 s (0,33 s/fotograma) | — |
+| solo la construcción (`--no-growth --no-evening`) | 126 / 146 / 191 | 41 / 58 / 65 s | 125 / 155 / — s |
 
-El chat usa el borrador: un minuto en el Alienware, 0,3–0,4 MB de vídeo. Con los 2 CPU
-del servicio Celaut (`-t 2`) el borrador de `small_house` tarda 125 s (0,99 s/fotograma):
-de 2 a 3,5 minutos según la casa. `--fps 12` o `--speed 2` lo dejan en la mitad.
+El chat usa el borrador: 1–1,5 minutos en el Alienware, 0,4–0,5 MB de vídeo. Con los 2
+CPU del servicio Celaut (`-t 2`) cada fotograma tarda unas 3 veces más (0,99 s/fotograma
+en `small_house`): de 3 a 4 minutos según la casa. `--fps 12` o `--speed 2` lo dejan en
+la mitad.
 
 ### Próximo objetivo
 
-El resto del **Milestone 3**: crecimiento de la vegetación (`GROW_TREE`) y efectos de luz
-(`LIGHT_WINDOW`, §16).
+**Milestone 4 — AI**: las herramientas de habitaciones, paredes, tejado y entorno del MCP
+(§18), sobre las operaciones del modelo.
 
 ---
 
@@ -1680,7 +1708,7 @@ con `FileService.DownloadFile` por su hash SHA3-256.
 
 **Un vídeo.** `anima la construcción` (o el botón **Vídeo de la construcción** del
 teclado) ejecuta `build_house.py --animate`: el progreso son los fotogramas
-(`Frame n/N`) y el segundo mensaje trae `video/mp4` (`construction.mp4`, 0,3–0,6 MB) y
+(`Frame n/N`) y el segundo mensaje trae `video/mp4` (`construction.mp4`, 0,4–0,6 MB) y
 `house.json`. chat.proto no tiene una parte de vídeo, así que va como `FileReference`;
 el visor web lo muestra en un `<video>` (la pasarela sirve rangos de bytes). El usuario solo envía
 texto: `accepted_mime_types` está vacío y una subida recibe `unsupported_media`.
