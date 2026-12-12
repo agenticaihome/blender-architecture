@@ -48,12 +48,12 @@
           "type": "string",
           "enum": ["cottage", "medieval", "modern", "scandinavian", "fantasy"],
           "default": "cottage",
-          "description": "Visual style. Milestone 1 only distinguishes stone vs plaster walls."
+          "description": "Visual style: stone (cottage, medieval) or plaster walls, the colours of the stones and of the roof tiles (terracotta, slate in medieval, dark in modern and scandinavian, blue in fantasy), timber-framed gables (cottage, medieval, fantasy) and glazing bars in the windows (all but modern)."
         },
         "stone_walls": {
           "type": "boolean",
           "default": false,
-          "description": "Enable the experimental Geometry Nodes stone scatter on walls."
+          "description": "Real stones on the exterior walls: a Geometry Nodes modifier lays rounded stones in courses on each wall (still one mesh per wall); off, the walls only have their material."
         },
         "terrain_margin": {
           "type": "number",

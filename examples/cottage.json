@@ -6,7 +6,7 @@
     "depth": 10.0,
     "floors": 1,
     "style": "cottage",
-    "stone_walls": false,
+    "stone_walls": true,
     "terrain_margin": 7.0,
     "tree_count": 8,
     "seed": 7

@@ -66,7 +66,7 @@ T = {
     "nochange": ("The house did not change.", "La casa no ha cambiado."),
     "invalid": ("I cannot do that: %s. The house stays as it was.",
                 "No puedo hacerlo: %s. La casa se queda como estaba."),
-    "roof": ("Only a gable roof exists in Milestone 1 (hip and flat roofs are Milestone 2+).",
+    "roof": ("Only a gable roof exists for now (hip and flat roofs come later).",
              "Solo hay tejado a dos aguas en el Milestone 1 (a cuatro aguas y plano llegan después)."),
     "undo": ("Undone. ", "Deshecho. "),
     "noundo": ("There is nothing to undo.", "No hay nada que deshacer."),
