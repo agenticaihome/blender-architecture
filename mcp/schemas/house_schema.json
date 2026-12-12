@@ -20,7 +20,8 @@
       "items": { "$ref": "#/$defs/floor" },
       "description": "One entry per storey, ordered by level."
     },
-    "roof": { "$ref": "#/$defs/roof" }
+    "roof": { "$ref": "#/$defs/roof" },
+    "terrain": { "$ref": "#/$defs/terrain" }
   },
   "$defs": {
     "house": {
@@ -59,14 +60,19 @@
           "type": "number",
           "minimum": 0,
           "default": 6,
-          "description": "Ground plane extent beyond the footprint, in metres."
+          "description": "Garden around the footprint, in metres: the trees, the grass blades and the props are there; the terrain is at least the footprint plus twice this."
         },
-        "tree_count": { "type": "integer", "minimum": 0, "default": 6 },
+        "tree_count": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 6,
+          "description": "Trees in the garden (the woods beyond it come from the forest zones of the terrain)."
+        },
         "seed": {
           "type": "integer",
           "minimum": 0,
           "default": 0,
-          "description": "Drives terrain noise and tree placement. Same seed => same scene."
+          "description": "Drives the terrain, the path, the zones and where the vegetation stands. Same seed => same scene."
         }
       }
     },
@@ -180,6 +186,31 @@
           "description": "'auto' runs the ridge along the longer footprint side."
         },
         "material": { "type": "string", "default": "ROOF" }
+      }
+    },
+    "terrain": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The ground around the house (README 14: Terrain(size=50, resolution=64)): hills, a path from the front door, grass, rocks and trees, regenerated from these numbers and house.seed. Optional: missing fields take the defaults. Changing it rebuilds the environment, never the house.",
+      "properties": {
+        "size": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 400,
+          "default": 50,
+          "description": "Side of the square of detailed terrain in metres, centred on the house (at least the footprint plus twice terrain_margin)."
+        },
+        "resolution": { "type": "integer", "minimum": 8, "maximum": 256, "default": 64, "description": "Grid cells per side." },
+        "relief": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "default": 0.8,
+          "description": "Height of the hills in metres; 0 is flat. The pad under the house is always flat."
+        },
+        "path": { "type": "boolean", "default": true, "description": "A path of earth and stepping stones from the front door to the edge of the terrain." },
+        "grass": { "type": "boolean", "default": true, "description": "Grass blades and flowers (Geometry Nodes instances); off, the ground is only its material." },
+        "rocks": { "type": "integer", "minimum": 0, "maximum": 500, "default": 10, "description": "Rocks on the terrain, mostly in the rocky zones." }
       }
     }
   }

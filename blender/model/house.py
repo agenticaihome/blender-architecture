@@ -567,6 +567,65 @@ class Roof:
 
 
 # ---------------------------------------------------------------------------
+# Terrain
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Terrain:
+    """The ground around the house (README section 14): ``Terrain(size=50, resolution=64)``.
+
+    Procedural and regenerable like the house: hills, a path from the front
+    door, zones of grass, rocks and trees all come from these numbers plus the
+    house ``seed``. Changing it rebuilds only the environment, never the house.
+    """
+
+    #: Side of the square of detailed terrain, in metres (the house is in the middle).
+    size: float = 50.0
+    #: Grid cells per side.
+    resolution: int = 64
+    #: Height of the hills, in metres (0 = flat). The pad under the house stays flat.
+    relief: float = 0.8
+    #: A path from the front door to the edge of the terrain.
+    path: bool = True
+    #: Grass blades and flowers (Geometry Nodes); off, the ground is only its material.
+    grass: bool = True
+    #: Rocks on the terrain (more of them in the rocky zones).
+    rocks: int = 10
+
+    def validate(self) -> None:
+        if not (10.0 <= float(self.size) <= 400.0):
+            raise ValidationError(f"terrain size must be 10 to 400 m, got {self.size}")
+        if not (8 <= int(self.resolution) <= 256):
+            raise ValidationError(f"terrain resolution must be 8 to 256, got {self.resolution}")
+        if not (0.0 <= float(self.relief) <= 10.0):
+            raise ValidationError(f"terrain relief must be 0 to 10 m, got {self.relief}")
+        if not (0 <= int(self.rocks) <= 500):
+            raise ValidationError(f"terrain rocks must be 0 to 500, got {self.rocks}")
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "size": _round(self.size),
+            "resolution": int(self.resolution),
+            "relief": _round(self.relief),
+            "path": bool(self.path),
+            "grass": bool(self.grass),
+            "rocks": int(self.rocks),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "Terrain":
+        return cls(
+            size=float(data.get("size", 50.0)),
+            resolution=int(data.get("resolution", 64)),
+            relief=float(data.get("relief", 0.8)),
+            path=bool(data.get("path", True)),
+            grass=bool(data.get("grass", True)),
+            rocks=int(data.get("rocks", 10)),
+        )
+
+
+# ---------------------------------------------------------------------------
 # House
 # ---------------------------------------------------------------------------
 
@@ -593,6 +652,7 @@ class House:
     terrain_margin: float = 6.0
     tree_count: int = 6
     seed: int = 0
+    terrain: Terrain = field(default_factory=Terrain)
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -701,6 +761,7 @@ class House:
             raise ValidationError(f"duplicate floor levels: {sorted(levels)}")
 
         self.roof.validate()
+        self.terrain.validate()
 
         for storey in self.floors:
             storey.validate()
@@ -801,6 +862,7 @@ class House:
             },
             "floors": [floor.to_dict() for floor in self.floors],
             "roof": self.roof.to_dict(),
+            "terrain": self.terrain.to_dict(),
         }
 
     @classmethod
@@ -842,6 +904,7 @@ class House:
             terrain_margin=float(head.get("terrain_margin", 6.0)),
             tree_count=int(head.get("tree_count", 6)),
             seed=int(head.get("seed", 0)),
+            terrain=Terrain.from_dict(data.get("terrain") or {}),
         )
 
     def to_json(self, indent: int = 2) -> str:
