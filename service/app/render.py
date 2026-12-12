@@ -8,7 +8,8 @@ Workbench need an OpenGL context). The progress comes from the "Sample n/m" stat
 that service/render_progress.py prints from a `render_stats` handler.
 
 `animate()` renders the construction animation (README section 16) with `--animate
-house.mp4`: an H.264 video, small and short, with the progress from the "Frame n/N" lines.
+house.mp4`: an H.264 video, small and short, with the progress from the "Frame n/N" lines:
+the house is built, the garden grows, then the sun sets and the windows light up.
 """
 
 import os
@@ -136,7 +137,8 @@ class Renderer:
         return dict(png=paths["png"], blend=paths["blend"], json=paths["json"], glb=glb,
                     seconds=seconds, log=log, width=width, height=height, samples=samples)
 
-    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0):
+    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0,
+                evening=True):
         """Render the construction of the house as an MP4 (H.264): dict(mp4, json, seconds,
         frames, fps, width, height, samples, log). `progress` gets the frames."""
         width, height, samples, fps = ANIMATION.get(quality, ANIMATION["draft"])
@@ -144,6 +146,8 @@ class Renderer:
         command += ["--animate", paths["mp4"], "--fps", str(fps), "--speed", "%g" % float(speed),
                     "--engine", self.engine, "--samples", str(samples),
                     "--width", str(width), "--height", str(height)]
+        if not evening:
+            command.append("--no-evening")
         frames = [0]
 
         def read(line):

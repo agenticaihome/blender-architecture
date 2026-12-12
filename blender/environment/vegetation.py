@@ -43,21 +43,37 @@ def props_group() -> "bpy.types.GeometryNodeTree":
     tree = nd.new_geometry_group(PROPS_GROUP)
     nd.add_input(tree, "Prototypes", "NodeSocketCollection")
     nd.add_input(tree, "Realize", "NodeSocketBool", True)
+    # the construction animation (GROW_TREE, ADD_DECORATION): 1 = grown, 0 = not there
+    nd.add_input(tree, "Grow", "NodeSocketFloat", 1.0, 0.0, 1.0)
+    nd.add_input(tree, "Decorate", "NodeSocketFloat", 1.0, 0.0, 1.0)
     g = nd.Graph(tree)
     inp = g.node("NodeGroupInput")
     out = g.node("NodeGroupOutput")
     points = g.node("GeometryNodeMeshToPoints", Mesh=g.out(inp, "Geometry"))
     named = lambda name, kind="FLOAT": g.out(  # noqa: E731
         g.node("GeometryNodeInputNamedAttribute", {"data_type": kind}, Name=name), "Attribute")
+    # trees and bushes grow with Grow, path stones and mushrooms with Decorate; rocks stay
+    kind = named("aig_kind", "INT")
+    plant = g.math("LESS_THAN", kind, KINDS.index("bush") + 0.5)
+    decoration = g.math("GREATER_THAN", kind, KINDS.index("rock_b") + 0.5)
+    rest = g.math("SUBTRACT", g.math("SUBTRACT", 1.0, plant), decoration)
+    stage = g.math("ADD", g.math("ADD", g.math("MULTIPLY", plant, g.out(inp, "Grow")),
+                                 g.math("MULTIPLY", decoration, g.out(inp, "Decorate"))), rest)
+    points = g.node("GeometryNodeStoreNamedAttribute", {"data_type": "FLOAT", "domain": "POINT"},
+                    Geometry=g.out(points), Name="aig_grown",
+                    Value=growth(g, stage, g.random("FLOAT", 0.0, GROW_SPREAD, 71)))
     protos = g.node("GeometryNodeCollectionInfo", {"transform_space": "ORIGINAL"},
                     Collection=g.out(inp, "Prototypes"), Separate__Children=True,
                     Reset__Children=True)
-    scale = named("aig_scale")
+    grown = named("aig_grown")
+    scale = g.math("MULTIPLY", named("aig_scale"), grown)
     rotation = g.out(g.node("FunctionNodeEulerToRotation", Euler=g.xyz(0.0, 0.0, named("aig_rotation"))))
     instances = g.node("GeometryNodeInstanceOnPoints", Points=g.out(points),
                        Instance=g.out(protos), Pick__Instance=True,
                        Instance__Index=named("aig_kind", "INT"), Rotation=rotation,
                        Scale=g.xyz(scale, scale, scale))
+    instances = g.node("GeometryNodeDeleteGeometry", {"domain": "INSTANCE"},
+                       Geometry=g.out(instances), Selection=g.math("LESS_THAN", grown, 1e-4))
     real = g.node("GeometryNodeRealizeInstances", Geometry=g.out(instances))
     g.set(real, "Realize All", g.out(inp, "Realize"))
     g.links.new(g.out(real), out.inputs[0])
@@ -78,6 +94,17 @@ def build_forest(house, protos, coll=None, layout: Optional[Layout] = None) -> "
     obj = _points("AIG_forest", layout.forest_belt(), protos, coll, realize=False)
     obj["aig_type"] = "forest"
     return obj
+
+
+#: how much later (of the Grow range) the last plant starts than the first
+GROW_SPREAD = 0.45
+
+
+def growth(g, value, delay):
+    """Smoothstep of ``(value - delay) / (1 - GROW_SPREAD)``: 0 before, exactly 1 at value 1."""
+    f = g.math("DIVIDE", g.math("SUBTRACT", value, delay), 1.0 - GROW_SPREAD)
+    f = g.math("MINIMUM", g.math("MAXIMUM", f, 0.0), 1.0)
+    return g.math("MULTIPLY", g.math("MULTIPLY", f, f), g.math("SUBTRACT", 3.0, g.math("MULTIPLY", f, 2.0)))
 
 
 def _points(name, props, protos, coll, realize: bool) -> "bpy.types.Object":
@@ -122,6 +149,12 @@ def _scatter(g, inp, geo, density, seed, collection, height, near_factor, exclud
                     Seed=seed)
     points = g.node("GeometryNodeDeleteGeometry", Geometry=g.out(points, "Points"),
                     Selection=exclude())
+    points = g.node("GeometryNodeStoreNamedAttribute", {"data_type": "FLOAT", "domain": "POINT"},
+                    Geometry=g.out(points), Name="aig_grown",
+                    Value=growth(g, g.out(inp, "Grow"),
+                                 g.random("FLOAT", 0.0, GROW_SPREAD, g.math("ADD", seed, 9))))
+    grown = g.out(g.node("GeometryNodeInputNamedAttribute", {"data_type": "FLOAT"},
+                         Name="aig_grown"), "Attribute")
     protos = g.node("GeometryNodeCollectionInfo", {"transform_space": "ORIGINAL"},
                     Collection=collection, Separate__Children=True, Reset__Children=True)
     near = g.out(g.node("GeometryNodeInputNamedAttribute", {"data_type": "FLOAT"},
@@ -129,14 +162,17 @@ def _scatter(g, inp, geo, density, seed, collection, height, near_factor, exclud
     size = g.math("MULTIPLY", g.math("MULTIPLY", height,
                                      g.random("FLOAT", 0.6, 1.35, g.math("ADD", seed, 1))),
                   g.math("SUBTRACT", 1.0, g.math("MULTIPLY", near, near_factor)))
+    size = g.math("MULTIPLY", size, grown)
     tilt = g.xyz(g.random("FLOAT", -0.18, 0.18, g.math("ADD", seed, 2)),
                  g.random("FLOAT", -0.18, 0.18, g.math("ADD", seed, 3)),
                  g.random("FLOAT", 0.0, 6.283, g.math("ADD", seed, 4)))
-    return g.node("GeometryNodeInstanceOnPoints", Points=g.out(points), Instance=g.out(protos),
-                  Pick__Instance=True,
-                  Instance__Index=g.random("INT", 0, 8, g.math("ADD", seed, 5)),
-                  Rotation=g.out(g.node("FunctionNodeEulerToRotation", Euler=tilt)),
-                  Scale=g.xyz(size, size, size))
+    instances = g.node("GeometryNodeInstanceOnPoints", Points=g.out(points), Instance=g.out(protos),
+                       Pick__Instance=True,
+                       Instance__Index=g.random("INT", 0, 8, g.math("ADD", seed, 5)),
+                       Rotation=g.out(g.node("FunctionNodeEulerToRotation", Euler=tilt)),
+                       Scale=g.xyz(size, size, size))
+    return g.node("GeometryNodeDeleteGeometry", {"domain": "INSTANCE"}, Geometry=g.out(instances),
+                  Selection=g.math("LESS_THAN", grown, 1e-4))
 
 
 def grass_group() -> "bpy.types.GeometryNodeTree":
@@ -153,6 +189,7 @@ def grass_group() -> "bpy.types.GeometryNodeTree":
     nd.add_input(tree, "Path", "NodeSocketObject")
     nd.add_input(tree, "Pad Min", "NodeSocketVector", (0.0, 0.0, 0.0))
     nd.add_input(tree, "Pad Max", "NodeSocketVector", (0.0, 0.0, 0.0))
+    nd.add_input(tree, "Grow", "NodeSocketFloat", 1.0, 0.0, 1.0)  # GROW_GRASS
     g = nd.Graph(tree)
     inp = g.node("NodeGroupInput")
     out = g.node("NodeGroupOutput")

@@ -85,8 +85,10 @@ T = {
                   "Construyendo %s en un vídeo (%s, %dx%d, %d fps)...\n"),
     "animated": ("%d frames (%.1f s of video) rendered in %.0f s.",
                  "%d fotogramas (%.1f s de vídeo) renderizados en %.0f s."),
-    "anim_result": ("Your house being built: %s. The video (MP4) and the house JSON are attached.",
-                    "Tu casa construyéndose: %s. Van adjuntos el vídeo (MP4) y el JSON de la casa."),
+    "anim_result": ("Your house being built, its garden growing and its first evening: %s. "
+                    "The video (MP4) and the house JSON are attached.",
+                    "Tu casa construyéndose, su jardín creciendo y su primera tarde: %s. "
+                    "Van adjuntos el vídeo (MP4) y el JSON de la casa."),
     "json": ("The model of the house (send it back as text to load it again):",
              "El modelo de la casa (envíalo de nuevo como texto para cargarlo):"),
     "form": ("Change the house", "Cambia la casa"),

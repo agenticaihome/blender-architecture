@@ -49,8 +49,9 @@ class FakeRenderer:
             open(paths[key], "wb").write(data)
         return dict(paths, seconds=1.25, log=[])
 
-    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0):
-        self.calls.append((json.loads(house_json), quality, speed))
+    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0,
+                evening=True):
+        self.calls.append((json.loads(house_json), quality, speed, evening))
         self.count += 1
         run = os.path.join(self.work, "render-%03d" % self.count)
         os.makedirs(run)
@@ -153,7 +154,9 @@ def test_animate_house(session, tmp_path):
     data = result["structuredContent"]
     assert set(data["files"]) == {"mp4", "json"} and (data["frames"], data["fps"]) == (96, 24)
     assert open(data["files"]["mp4"], "rb").read(12)[4:8] == b"ftyp"
-    assert session.renderer.calls[-1][1:] == ("draft", 2.0)
+    assert session.renderer.calls[-1][1:] == ("draft", 2.0, True)
+    call(session, "animate_house", evening=False)
+    assert session.renderer.calls[-1][1:] == ("draft", 1.0, False)
     assert call(session, "animate_house", speed=9)["isError"]
     assert call(session, "animate_house", quality="ultra")["isError"]
 

@@ -61,6 +61,14 @@ def build_ground(mat) -> None:
                    g.out(g.node("ShaderNodeMapRange", Value=g.out(patches, "Factor"),
                                 From__Min=0.35, From__Max=0.6)))
     color = g.mix_color(g.math("MULTIPLY", rocky, 0.8), color, EARTH)
+    # the building site of the construction animation: trodden earth near the house while
+    # the object's aig_bare is 1 (GROW_GRASS takes it to 0; absent = 0 = a lawn)
+    ragged = g.math("MULTIPLY", g.math("SUBTRACT", g.out(_noise(g, coords, 0.6, 3.0), "Factor"), 0.5),
+                    0.9)
+    site = g.math("MULTIPLY", _attr(g, "aig_bare", "OBJECT"),
+                  g.out(g.node("ShaderNodeMapRange", Value=g.math("ADD", _attr(g, "aig_near"), ragged),
+                               From__Min=0.45, From__Max=0.75)))
+    color = g.mix_color(site, color, g.ramp(g.out(fine, "Factor"), [(0.3, EARTH), (0.8, EARTH_LIGHT)]))
     color = g.mix_color(g.math("MULTIPLY", g.out(fine, "Factor"), 0.25), color,
                         (0.0, 0.0, 0.0, 1.0), "OVERLAY")
     color = _haze(g, color)

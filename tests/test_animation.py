@@ -7,6 +7,7 @@ import pytest
 from blender.animation import timeline as tl
 from blender.model import House
 
+BUILD = ("BUILD_FOUNDATION", "BUILD_WALL", "ADD_WINDOW", "ADD_DOOR", "BUILD_ROOF")
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples")
 
 
@@ -26,7 +27,8 @@ def test_every_element_of_the_model_has_an_event():
             assert tl.opening_target(storey.level, i) in targets
     for part in tl.ROOF_PARTS:
         assert tl.roof_target(part) in targets
-    assert len(targets) == len(events)  # one event per target
+    building = [e for e in events if e.kind in BUILD]
+    assert len({e.target for e in building}) == len(building)  # one construction event per target
 
 
 def test_order_of_readme_16_storey_by_storey():
@@ -50,7 +52,7 @@ def test_order_of_readme_16_storey_by_storey():
         last_end("BUILD_WALL", 0) - first("BUILD_WALL", 0))
     roof = [e for e in events if e.kind == "BUILD_ROOF"]
     assert [e.detail["part"] for e in roof] == ["gable", "slab", "ridge"]
-    assert min(e.start for e in roof) > max(e.start for e in events if e.kind != "BUILD_ROOF")
+    assert min(e.start for e in roof) > max(e.start for e in events if e.kind in BUILD[:-1])
     assert events == sorted(events, key=lambda e: e.start)
 
 
@@ -92,7 +94,34 @@ def test_default_animation_is_short():
     # the chat renders it on CPUs: a few seconds of video
     for name in ("small_house", "cottage", "medieval_house"):
         seconds = tl.total_seconds(tl.plan(example(name)))
-        assert 3.0 < seconds < 9.0, (name, seconds)
+        assert 3.0 < seconds < 11.0, (name, seconds)
+        bare = tl.total_seconds(tl.plan(example(name), tl.Timing(growth=False, evening=False)))
+        assert 3.0 < bare < seconds - 1.5, (name, bare)
+
+
+def test_garden_grows_after_the_roof_then_the_evening():
+    house = example("cottage")
+    events = tl.plan(house)
+    start = {e.kind: e.start for e in events}
+    roof_end = max(e.end for e in events if e.kind == "BUILD_ROOF")
+    assert start["GROW_GRASS"] < roof_end <= start["GROW_GRASS"] + 0.5  # overlaps the ridge a bit
+    assert start["GROW_GRASS"] < start["GROW_TREE"] < start["ADD_DECORATION"] < start["SUNSET"]
+    assert tl.day_end(events) <= start["SUNSET"] + 1e-9
+    lights = [e for e in events if e.kind == "LIGHT_WINDOW"]
+    windows = [(f.level, i) for f in house.floors for i, op in enumerate(f.openings)
+               if op.kind == "window"]
+    assert sorted(e.target for e in lights) == sorted(tl.opening_target(l, i) for l, i in windows)
+    assert all(e.start > start["SUNSET"] for e in lights)
+    assert len({e.start for e in lights}) == len(lights)  # one after another
+    assert max(e.end for e in events) < tl.total_seconds(events)
+
+
+def test_growth_and_evening_can_be_left_out():
+    house = example("small_house")
+    kinds = set(tl.summary(tl.plan(house, tl.Timing(growth=False, evening=False))))
+    assert kinds == {"BUILD_FOUNDATION", "BUILD_WALL", "ADD_WINDOW", "ADD_DOOR", "BUILD_ROOF"}
+    kinds = set(tl.summary(tl.plan(house, tl.Timing(evening=False))))
+    assert "GROW_TREE" in kinds and "SUNSET" not in kinds and "LIGHT_WINDOW" not in kinds
 
 
 @pytest.mark.parametrize("bad", [{"fps": 0}, {"speed": 0}, {"wall": -1}, {"overlap": 0.95},

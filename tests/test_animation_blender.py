@@ -18,11 +18,13 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from blender.animation import animate, timeline  # noqa: E402
+from blender.environment import lighting  # noqa: E402
 from blender.geometry import common, generator  # noqa: E402
 from blender.model import House  # noqa: E402
 
 EXAMPLES = os.path.join(REPO, "examples")
 HOUSE_KINDS = ("Walls", "Floors", "Roof", "Openings")
+BUILD = ("BUILD_FOUNDATION", "BUILD_WALL", "ADD_WINDOW", "ADD_DOOR", "BUILD_ROOF")
 
 
 def _fresh(name="cottage", stone=False, environment=False):
@@ -64,13 +66,14 @@ def test_every_house_object_is_tagged_with_a_timeline_target():
     found = animate.targets()
     for obj in _house_objects():
         assert obj.get("aig_target") in planned, (obj.name, obj.get("aig_target"))
-    assert set(found) == planned  # and every event has its objects
+    house_targets = {t for t in planned if not t.startswith(("env:", "sky"))}
+    assert set(found) == house_targets  # and every event of the house has its objects
 
 
 def test_keyframes_exist_for_every_element():
     _fresh("cottage", stone=True)
     result = animate.animate_house(generator.load_model(), timing=timeline.Timing(fps=12))
-    assert all(e["objects"] > 0 for e in result["events"]), result["events"]
+    assert all(e["objects"] > 0 for e in result["events"] if e["kind"] in BUILD), result["events"]
     for obj in _house_objects():
         mod = obj.modifiers.get(animate.MODIFIER)
         assert mod is not None and obj.modifiers[-1] == mod, obj.name  # the last modifier
@@ -81,19 +84,32 @@ def test_keyframes_exist_for_every_element():
     assert scene.render.fps == 12 and scene.frame_current == scene.frame_end
 
 
+def _grass_count():
+    terrain = bpy.data.objects["AIG_terrain"]
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    return sum(1 for inst in depsgraph.object_instances
+               if inst.is_instance and inst.parent and inst.parent.original == terrain)
+
+
 def test_first_frame_is_the_empty_site_and_last_frame_the_static_house():
     house = _fresh("cottage", stone=True, environment=True)
-    static = _evaluated(_house_objects())
+    garden = bpy.data.objects["AIG_vegetation"]
+    static = _evaluated(_house_objects() + [garden])
+    grass = _grass_count()
     result = animate.animate_house(house)
     scene = bpy.context.scene
     scene.frame_set(1)
     empty = _evaluated(_house_objects())
     assert all(count == 0 for count, _ in empty.values()), \
         [n for n, (c, _) in empty.items() if c][:5]
-    # the terrain and the trees are there from the start
-    assert bpy.data.objects["AIG_terrain"].data.vertices
+    # a building site: the terrain, its rocks and the woods; no grass, no garden trees yet
+    assert bpy.data.objects["AIG_terrain"].data.vertices and _grass_count() == 0
+    assert 0 < _evaluated([garden])[garden.name][0] < static[garden.name][0]
+    assert bpy.data.objects["AIG_terrain"]["aig_bare"] == 1.0
+    assert bpy.data.objects["AIG_forest"].modifiers["AIG_Props"]  # the woods are not animated
     scene.frame_set(result["frame_end"])
-    assert _evaluated(_house_objects()) == static
+    assert _evaluated(_house_objects() + [garden]) == static
+    assert _grass_count() == grass > 1000
 
 
 def test_walls_rise_course_by_course_and_windows_come_after():
@@ -133,6 +149,41 @@ def test_roof_is_tiled_from_the_eaves_up():
     assert half[5] < full[5]   # the ridge is not yet
 
 
+def test_sunset_and_the_windows_light_up_after_the_day():
+    house = _fresh("cottage", environment=True)
+    generator.setup_camera_and_light(house)
+    scene = bpy.context.scene
+    sun = bpy.data.objects["AIG_Sun"]
+    sky = scene.world.node_tree.nodes[lighting.SKY_NODE]
+    day = (round(sun.data.energy, 4), tuple(round(v, 4) for v in sun.rotation_euler),
+           round(sky.inputs["Strength"].default_value, 4), round(scene.view_settings.exposure, 4))
+    result = animate.animate_house(house)
+    glass = [o for o in _house_objects() if o.get("aig_type") == "window_glass"]
+    lights = [e for e in result["events"] if e["kind"] == "LIGHT_WINDOW"]
+    assert glass and lights and all(e["objects"] for e in lights)
+
+    def state():
+        return (round(sun.data.energy, 4), tuple(round(v, 4) for v in sun.rotation_euler),
+                round(sky.inputs["Strength"].default_value, 4),
+                round(scene.view_settings.exposure, 4))
+
+    scene.frame_set(result["frame_day_end"])  # the finished house in the static light
+    assert state() == day and all(o["aig_light"] == 0.0 for o in glass)
+    assert bpy.data.objects["AIG_terrain"]["aig_bare"] == 0.0
+    scene.frame_set(result["frame_end"])  # the evening
+    energy, rotation, strength, exposure = state()
+    assert energy == animate.DUSK_SUN_ENERGY and strength == animate.DUSK_SKY_STRENGTH
+    assert exposure == round(day[3] + animate.DUSK_EXPOSURE, 4) and rotation != day[1]
+    assert all(o["aig_light"] == 1.0 for o in glass)
+    # one window after another
+    scene.frame_set(lights[0]["last"])
+    assert sorted(o["aig_light"] for o in glass)[-1] == 1.0
+    assert sorted(o["aig_light"] for o in glass)[0] == 0.0
+    # clearing gives the day back
+    animate.clear_animation(scene)
+    assert state() == day and not any("aig_light" in o for o in glass)
+
+
 def test_animate_again_and_regenerate_are_idempotent():
     house = _fresh("cottage")
     first = animate.animate_house(house)
@@ -153,6 +204,18 @@ def test_animate_again_and_regenerate_are_idempotent():
     animate.clear_animation()
     assert not any(o.modifiers.get(animate.MODIFIER) for o in _house_objects())
     assert not [a for a in bpy.data.actions if a.name.startswith("AIG_")]
+    # with the environment, the sun and the sky too
+    house = _fresh("small_house", environment=True)
+    generator.setup_camera_and_light(house)
+    animate.animate_house(house)
+    generator.generate_house(house)
+    generator.setup_camera_and_light(house)
+    scene = bpy.context.scene
+    assert scene.world.node_tree.animation_data is None and scene.animation_data is None
+    assert bpy.data.objects["AIG_Sun"].animation_data is None
+    props = bpy.data.objects["AIG_vegetation"].modifiers["AIG_Props"]
+    from blender.materials import nodes as nd
+    assert nd.get_modifier_input(props, "Grow") == 1.0
 
 
 def test_short_animation_renders_to_mp4():

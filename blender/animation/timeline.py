@@ -8,9 +8,14 @@ built and *when*, as a list of events
     ADD_WINDOW        a window (frame, glass, bars, sill and lintel)
     ADD_DOOR          a door (jambs, leaf and lintel)
     BUILD_ROOF        the gables, then the slabs tile row by tile row, then the ridge
+    GROW_GRASS        the bare earth of the building site turns into grass and flowers
+    GROW_TREE         the trees and bushes of the garden grow
+    ADD_DECORATION    the stepping stones of the path and the mushrooms
+    SUNSET            the sun goes down, the sky turns to dusk (Milestone 3 "Lighting effects")
+    LIGHT_WINDOW      a window lights up
 
 in the order of README section 16 "Construcción": foundations -> walls -> windows
--> doors (storey by storey) -> roof. :mod:`.animate` turns each event into
+-> doors (storey by storey) -> roof -> vegetation -> decoration, then the evening. :mod:`.animate` turns each event into
 keyframes on the objects that the generator tagged with the same target. The
 plan only reads the model, so it is the same every time: the animation is
 regenerated with the house, like everything else (README section 3).
@@ -31,6 +36,11 @@ EVENTS = (
     "ADD_WINDOW",
     "ADD_DOOR",
     "BUILD_ROOF",
+    "GROW_GRASS",
+    "GROW_TREE",
+    "ADD_DECORATION",
+    "SUNSET",
+    "LIGHT_WINDOW",
 )
 
 
@@ -42,20 +52,29 @@ class Timing:
     speed: float = 1.0
     #: the empty site before the first stone, and the finished house at the end
     lead: float = 0.3
-    hold: float = 0.7
+    hold: float = 0.6
     foundation: float = 0.6
     #: one wall; the walls of a storey start ``wall_stagger`` apart
-    wall: float = 1.6
+    wall: float = 1.4
     wall_stagger: float = 0.12
     #: one window or door; they appear ``opening_stagger`` apart
     opening: float = 0.35
     opening_stagger: float = 0.12
     #: the gables rise, the slabs are tiled from the eaves up, then the ridge cap
-    gable: float = 0.6
-    roof: float = 1.4
+    gable: float = 0.5
+    roof: float = 1.2
     ridge: float = 0.35
     #: how much a step may start before the previous one ends (0-1 of its length)
     overlap: float = 0.25
+    #: the garden grows after the roof (README 16: tejado -> vegetación -> decoración)
+    growth: bool = True
+    grow: float = 1.2
+    decoration: float = 0.4
+    #: then the evening: the sun sets and the windows light up one by one
+    evening: bool = True
+    sunset: float = 1.4
+    light: float = 0.3
+    light_stagger: float = 0.12
 
     def validate(self) -> None:
         if not 1 <= int(self.fps) <= 60:
@@ -63,6 +82,8 @@ class Timing:
         if not 0.1 <= float(self.speed) <= 10.0:
             raise ValueError("speed must be 0.1-10")
         for f in fields(self):
+            if f.name in ("growth", "evening"):
+                continue
             if f.name not in ("fps", "speed") and not 0.0 <= float(getattr(self, f.name)) <= 30.0:
                 raise ValueError(f"{f.name} must be 0-30 s")
         if self.overlap > 0.9:
@@ -120,6 +141,13 @@ def roof_target(part: str) -> str:
     return f"roof:{part}"
 
 
+#: the environment and the sky (blender.animation.animate finds them by name)
+GRASS_TARGET = "env:grass"
+TREES_TARGET = "env:trees"
+DECORATION_TARGET = "env:decoration"
+SKY_TARGET = "sky"
+
+
 def plan(house, timing: Optional[Timing] = None) -> List[Event]:
     """The construction events of ``house``, sorted by start time (seconds)."""
     timing = timing or Timing()
@@ -160,8 +188,44 @@ def plan(house, timing: Optional[Timing] = None) -> List[Event]:
     for part, length in (("gable", timing.gable), ("slab", timing.roof), ("ridge", timing.ridge)):
         events.append(Event("BUILD_ROOF", roof_target(part), t, length * k, top, {"part": part}))
         t += length * k * keep
+    t = max(e.end for e in events) - timing.ridge * k * timing.overlap
+
+    if timing.growth:
+        events.append(Event("GROW_GRASS", GRASS_TARGET, t, timing.grow * k))
+        events.append(Event("GROW_TREE", TREES_TARGET, t + 0.15 * timing.grow * k, timing.grow * k))
+        t += 1.15 * timing.grow * k * keep
+        events.append(Event("ADD_DECORATION", DECORATION_TARGET, t, timing.decoration * k))
+        t += timing.decoration * k
+    # the evening starts on the finished house: the day's last frame is the static scene
+    t = max(t, max(e.end for e in events))
+
+    if timing.evening:
+        events.append(Event("SUNSET", SKY_TARGET, t, timing.sunset * k))
+        lights = t + 0.45 * timing.sunset * k
+        windows = [(storey.level, i) for storey in sorted(house.floors, key=lambda f: f.level)
+                   for i, op in enumerate(storey.openings) if op.kind == "window"]
+        # one window after another, in an order that looks like people moving about
+        windows.sort(key=lambda w: (hash_unit(house.seed, w[0] * 100 + w[1]), w))
+        for n, (level, index) in enumerate(windows):
+            events.append(Event("LIGHT_WINDOW", opening_target(level, index),
+                                lights + n * timing.light_stagger * k, timing.light * k, level))
     events.sort(key=lambda e: (e.start, EVENTS.index(e.kind) if e.kind in EVENTS else 99))
     return events
+
+
+def hash_unit(seed: int, index: int) -> float:
+    """A stable number in [0, 1) (Python's ``hash`` is salted per process)."""
+    x = (int(seed) * 2654435761 + int(index) * 40503 + 12345) & 0xFFFFFFFF
+    x ^= x >> 15
+    x = (x * 2246822519) & 0xFFFFFFFF
+    x ^= x >> 13
+    return x / 4294967296.0
+
+
+def day_end(events: List[Event]) -> float:
+    """When the house and the garden are finished, before the evening (seconds)."""
+    day = [e.end for e in events if e.kind not in ("SUNSET", "LIGHT_WINDOW")]
+    return max(day, default=0.0)
 
 
 def total_seconds(events: List[Event], timing: Optional[Timing] = None) -> float:

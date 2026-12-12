@@ -52,7 +52,8 @@ class FakeRenderer:
             open(glb, "wb").write(b"glTF\x02\x00\x00\x00" + b"\x00" * 32)
         return dict(png=paths["png"], blend=paths["blend"], json=paths["json"], glb=glb, seconds=1.5, log=[])
 
-    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0):
+    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0,
+                evening=True):
         self.calls.append((json.loads(house_json), "animate-" + quality))
         if self.fail:
             raise RenderError("Blender ended with code 1")

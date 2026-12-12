@@ -111,13 +111,15 @@ TOOLS = [
     {"name": "animate_house", "title": "Animate the construction",
      "description": "Render the construction of the house (README section 16) as an MP4 video: "
                     "foundations, walls course by course (stone by stone with stone walls), "
-                    "windows, doors, then the roof tiled from the eaves up; the last frame is the "
-                    "finished house. Cycles on the CPU; draft: 480x360, 4 samples, 24 fps (about "
-                    "100-130 frames, under a minute on 12 threads); normal: 640x480, 8; high: "
-                    "960x720, 16. speed 2 = half the frames. Writes house.mp4 and house.json.",
+                    "windows, doors, the roof tiled from the eaves up, then the garden grows on "
+                    "the bare earth and (evening, default true) the sun sets and the windows "
+                    "light up. Cycles on the CPU; draft: 480x360, 4 samples, 24 fps (180-250 "
+                    "frames, about 1-1.5 min on 12 threads); normal: 640x480, 8; high: 960x720, "
+                    "16. speed 2 = half the frames. Writes house.mp4 and house.json.",
      "inputSchema": {"type": "object", "properties": {
          "quality": {"type": "string", "enum": list(ANIMATION), "default": "draft"},
-         "speed": {"type": "number", "minimum": 0.5, "maximum": 4, "default": 1}},
+         "speed": {"type": "number", "minimum": 0.5, "maximum": 4, "default": 1},
+         "evening": {"type": "boolean", "default": True}},
          "additionalProperties": False},
      "outputSchema": ANIMATION_OUT},
     {"name": "export_house", "title": "Export the house",
@@ -222,10 +224,11 @@ class HouseSession:
                 data["_image"] = base64.b64encode(handle.read()).decode()
         return data
 
-    def tool_animate_house(self, quality="draft", speed=1):
+    def tool_animate_house(self, quality="draft", speed=1, evening=True):
         if not 0.5 <= float(speed) <= 4:
             raise ToolError("speed must be 0.5-4")
-        result = self.renderer.animate(self.architect.house.to_json(), quality, speed=float(speed))
+        result = self.renderer.animate(self.architect.house.to_json(), quality, speed=float(speed),
+                                       evening=bool(evening))
         return {"summary": self.architect.summary(), "quality": quality,
                 "seconds": round(result["seconds"], 1), "frames": int(result["frames"]),
                 "fps": int(result["fps"]), "files": {"mp4": result["mp4"], "json": result["json"]}}
