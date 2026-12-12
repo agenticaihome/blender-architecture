@@ -24,7 +24,6 @@ if REPO not in sys.path:
 import bpy  # noqa: E402
 
 from blender.geometry import common, generator  # noqa: E402
-from blender.materials import palette  # noqa: E402
 from blender.model import House, ValidationError  # noqa: E402
 
 
@@ -125,6 +124,12 @@ def set_engine(scene, engine: str, samples: int) -> str:
                 setattr(eevee, attr, samples)
     elif engine == "CYCLES":
         scene.cycles.samples = samples
+        if samples <= 32:
+            # draft and normal: the fast denoiser looks the same at these sizes and saves
+            # 1 s of 2.7 s (640x480) and 2.5 s of 11 s (1024x768) of the render
+            for name, value in (("denoising_quality", "FAST"), ("denoising_prefilter", "FAST")):
+                if hasattr(scene.cycles, name):
+                    setattr(scene.cycles, name, value)
     return engine
 
 
@@ -162,6 +167,7 @@ def main() -> int:
     created = generator.generate_house(
         house, scene=scene, environment=not args.no_environment
     )
+    print(f"[build_house] generated in {time.time() - started:.1f}s")
     for kind, objects in created.items():
         print(f"[build_house]   {kind:12s} {len(objects):4d} object(s)")
     print(f"[build_house]   {'TOTAL':12s} {len(bpy.data.objects):4d} object(s)")
@@ -184,24 +190,22 @@ def main() -> int:
     if args.gltf:
         glb = args.gltf if os.path.isabs(args.gltf) else os.path.join(REPO, args.gltf)
         os.makedirs(os.path.dirname(glb) or ".", exist_ok=True)
-        # Blocky stones and tiles in the glTF: the file stays small for the web viewer.
-        detail = generator.set_detail(0, scene)
         try:
-            # The camera and the light stay out: a web viewer brings its own. glTF has
-            # no procedural textures: each material goes out with its average colour.
-            with palette.flat_for_export():
+            # The camera and the light stay out: a web viewer brings its own. The scene is
+            # lightened for the viewer first (see generator.prepared_for_gltf).
+            with generator.prepared_for_gltf(house, scene):
                 bpy.ops.export_scene.gltf(
                     filepath=glb,
                     export_format="GLB",
                     export_cameras=False,
                     export_lights=False,
                     export_apply=True,
+                    use_visible=True,
                 )
-            print(f"[build_house] exported {glb} ({os.path.getsize(glb)} bytes)")
+            print(f"[build_house] exported {glb} ({os.path.getsize(glb)} bytes) "
+                  f"at {time.time() - started:.1f}s")
         except Exception as exc:  # noqa: BLE001 - a missing glTF must not stop the render
             print(f"[build_house] WARNING: glTF export failed: {exc}")
-        finally:
-            generator.restore_detail(detail)
 
     if args.render:
         png = args.render if os.path.isabs(args.render) else os.path.join(REPO, args.render)
@@ -210,7 +214,9 @@ def main() -> int:
         scene.render.filepath = png
         scene.render.image_settings.file_format = "PNG"
         print(f"[build_house] rendering with {engine} -> {png}")
+        rendering = time.time()
         bpy.ops.render.render(write_still=True)
+        print(f"[build_house] rendered in {time.time() - rendering:.1f}s")
         if os.path.exists(png):
             print(f"[build_house] wrote {png} ({os.path.getsize(png)} bytes)")
         else:

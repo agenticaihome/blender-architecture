@@ -363,6 +363,8 @@ def test_every_generated_mesh_has_a_material():
     generator.generate_house(house, environment=True)
     for obj in bpy.data.objects:
         if obj.type == "MESH" and obj.name.startswith("AIG_"):
+            if not obj.data.polygons:
+                continue  # a cloud of points: its instances carry the materials
             assert obj.data.materials, f"{obj.name} has no material"
 
 
@@ -388,15 +390,20 @@ def test_terrain_is_flat_under_the_house():
             assert abs(world.z) < 1e-5, f"pad not flat at {world}"
 
 
-def test_trees_reuse_shared_meshes():
+def test_trees_are_instanced_points_of_one_object():
+    """README 15: vegetation instanced with Geometry Nodes, not one object per tree."""
     reset_scene()
     house = House.simple(width=10, depth=8)
     house.tree_count = 8
     generator.generate_house(house, environment=True)
-    trees = objects_of_type("tree")
-    assert len(trees) == 16, f"8 trees = 16 objects, got {len(trees)}"
-    meshes = {obj.data.name for obj in trees}
-    assert len(meshes) == 2, f"expected 2 shared meshes, got {meshes}"
+    veg = objects_of_type("vegetation")
+    assert len(veg) == 1, "one object for every prop"
+    kinds = vegetation_mod.prop_kinds(veg[0])
+    assert sum(1 for k in kinds if k.startswith("tree")) == 8, kinds
+    mods = [m for m in veg[0].modifiers if m.type == "NODES"]
+    assert mods and mods[0].node_group.name == "AIG_Props"
+    _, mats, _, faces = evaluated(veg[0])
+    assert faces > 8 * 100 and {"AIG_FOLIAGE", "AIG_BARK"} <= mats, (faces, mats)
 
 
 def test_tree_placement_is_deterministic():
@@ -406,9 +413,8 @@ def test_tree_placement_is_deterministic():
         house = House.simple(width=10, depth=8)
         house.seed = 42
         generator.generate_house(house, environment=True)
-        positions.append(
-            sorted(tuple(round(v, 4) for v in o.location) for o in objects_of_type("tree"))
-        )
+        veg = objects_of_type("vegetation")[0]
+        positions.append(sorted(tuple(round(c, 4) for c in v.co) for v in veg.data.vertices))
     assert positions[0] == positions[1]
 
 
@@ -774,3 +780,182 @@ def test_gltf_export_keeps_the_colours_of_the_procedural_materials():
                for m in doc["materials"]}
     for name in ("AIG_ROOF", "AIG_STONE_BLOCK", "AIG_WOOD"):
         assert name in colours and colours[name][:3] != [1, 1, 1], (name, colours.get(name))
+
+
+# ---------------------------------------------------------------------------
+# Milestone 2 - terrain, vegetation, lighting (README sections 14, 15, 25)
+# ---------------------------------------------------------------------------
+
+
+def env_cottage(**terrain):
+    reset_scene()
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    for key, value in terrain.items():
+        setattr(house.terrain, key, value)
+    generator.generate_house(house, environment=True)
+    return house
+
+
+def test_terrain_is_built_from_the_model():
+    house = env_cottage(size=40.0, resolution=32, relief=1.0)
+    ground = objects_of_type("terrain")[0]
+    assert len(ground.data.vertices) == 33 * 33
+    lo, hi = world_bounds(ground)
+    approx(hi.x - lo.x, 40.0, tol=1e-3)
+    assert 0.1 < hi.z <= 1.0 * 1.4 and lo.z >= -1e-6
+    names = {a.name for a in ground.data.attributes}
+    assert {"aig_grass", "aig_near", "aig_path", "aig_rocky", "aig_forest"} <= names
+    assert objects_of_type("terrain_far"), "no ground up to the horizon"
+    env_cottage(relief=0.0)
+    assert max(v.co.z for v in objects_of_type("terrain")[0].data.vertices) == 0.0
+
+
+def test_path_from_the_front_door():
+    from blender.environment.layout import Layout
+
+    house = env_cottage()
+    path = objects_of_type("path")
+    assert len(path) == 1 and path[0].data.materials[0].name == "AIG_GROUND"
+    (dx, dy), _ = Layout(house).door
+    start = min(path[0].data.vertices, key=lambda v: (v.co.x - dx) ** 2 + (v.co.y - dy) ** 2)
+    assert math.hypot(start.co.x - dx, start.co.y - dy) < 1.0
+    kinds = vegetation_mod.prop_kinds(objects_of_type("vegetation")[0])
+    assert kinds.count("path_stone") > 10
+    env_cottage(path=False)
+    assert not objects_of_type("path")
+    assert "path_stone" not in vegetation_mod.prop_kinds(objects_of_type("vegetation")[0])
+
+
+def _grass_instances():
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    out = []
+    for inst in depsgraph.object_instances:
+        if inst.is_instance and inst.parent and inst.parent.original.get("aig_type") == "terrain":
+            out.append((inst.object.original.name, inst.matrix_world.translation.copy()))
+    return out
+
+
+def test_grass_and_flowers_avoid_the_house_and_the_path():
+    house = env_cottage()
+    ground = objects_of_type("terrain")[0]
+    mods = [m for m in ground.modifiers if m.type == "NODES"]
+    assert mods and mods[0].node_group.name == "AIG_Grass"
+    instances = _grass_instances()
+    names = {name for name, _ in instances}
+    assert any("tuft" in n for n in names) and any("flower" in n for n in names), names
+    assert len(instances) > 5000, len(instances)
+    x0, y0, x1, y1 = house.footprint()
+    inside = [p for _, p in instances if x0 + 0.1 < p.x < x1 - 0.1 and y0 + 0.1 < p.y < y1 - 0.1]
+    assert not inside, f"{len(inside)} tufts inside the house"
+    from blender.environment.layout import Layout
+
+    layout = Layout(house)
+    on_path = [p for _, p in instances[::7] if layout.path_distance(p.x, p.y) < 0.3]
+    assert not on_path, f"{len(on_path)} tufts on the path"
+    env_cottage(grass=False)
+    assert not objects_of_type("terrain")[0].modifiers
+    assert not _grass_instances()
+
+
+def test_props_follow_the_model():
+    house = env_cottage(rocks=0)
+    kinds = vegetation_mod.prop_kinds(objects_of_type("vegetation")[0])
+    assert not {"rock", "rock_b"} & set(kinds)
+    assert sum(1 for k in kinds if k.startswith("tree")) == house.tree_count
+    assert "bush" in kinds
+    env_cottage(rocks=12)
+    kinds = vegetation_mod.prop_kinds(objects_of_type("vegetation")[0])
+    assert sum(1 for k in kinds if k in ("rock", "rock_b")) == 12
+
+
+def test_the_woods_are_instances_out_of_the_garden():
+    env_cottage()
+    forest = objects_of_type("forest")
+    assert len(forest) == 1 and len(forest[0].data.vertices) > 10
+    mod = forest[0].modifiers[0]
+    from blender.materials import nodes as nd
+
+    assert nd.get_modifier_input(mod, "Realize") is False or nd.get_modifier_input(mod, "Realize") == 0
+
+
+def test_prototypes_never_render_by_themselves():
+    env_cottage()
+    assets = bpy.data.collections[common.ASSETS_COLLECTION]
+    scene_colls = {c.name for c in bpy.context.scene.collection.children_recursive}
+    assert assets.name not in scene_colls
+    protos = [o for o in assets.all_objects]
+    assert len(protos) >= 12
+    assert not any(o.name in bpy.context.scene.objects for o in protos)
+    # canopies are foliage, trunks bark
+    tree = bpy.data.objects["AIG_asset_0_tree_round"]
+    used = {tree.data.materials[p.material_index].name for p in tree.data.polygons}
+    assert used == {"AIG_BARK", "AIG_FOLIAGE"}, used
+
+
+def test_environment_regenerates_without_touching_the_house():
+    """README 14: the terrain can change without destroying the house."""
+    house = env_cottage()
+    walls = {o.name: o.as_pointer() for o in objects_of_type("wall")}
+    roof = {o.name: o.as_pointer() for o in objects_of_type("roof_slab")}
+    before = max(v.co.z for v in objects_of_type("terrain")[0].data.vertices)
+    house.terrain.relief = 2.5
+    house.seed = 99
+    generator.generate_environment(house)
+    assert {o.name: o.as_pointer() for o in objects_of_type("wall")} == walls
+    assert {o.name: o.as_pointer() for o in objects_of_type("roof_slab")} == roof
+    after = max(v.co.z for v in objects_of_type("terrain")[0].data.vertices)
+    assert after > before
+    assert len(objects_of_type("terrain")) == 1 and len(objects_of_type("vegetation")) == 1
+    assert generator.load_model().terrain.relief == 2.5
+    names = sorted(o.name for o in bpy.data.objects)
+    generator.generate_environment(house)
+    assert sorted(o.name for o in bpy.data.objects) == names, "environment not idempotent"
+
+
+def test_lighting_sky_sun_and_render_settings():
+    house = env_cottage()
+    rig = generator.setup_camera_and_light(house)
+    scene = bpy.context.scene
+    sun = rig["sun"]
+    assert sun.data.type == "SUN" and sun.data.energy > 1.0 and sun.data.angle > 0.0
+    # the sun shines down onto the scene
+    direction = sun.matrix_world.to_quaternion() @ Vector((0.0, 0.0, -1.0))
+    assert direction.z < -0.4
+    nodes = {n.bl_idname for n in scene.world.node_tree.nodes}
+    assert {"ShaderNodeBackground", "ShaderNodeValToRGB"} <= nodes
+    assert scene.view_settings.view_transform in ("AgX", "Filmic")
+    assert scene.cycles.diffuse_bounces <= 3 and scene.cycles.use_denoising
+    generator.setup_camera_and_light(house)
+    assert len([o for o in bpy.data.objects if o.type == "LIGHT"]) == 1
+
+
+def test_render_smoke_with_the_environment():
+    import tempfile
+
+    house = env_cottage()
+    generator.setup_camera_and_light(house)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 1
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x, scene.render.resolution_y = 64, 48
+    path = os.path.join(tempfile.mkdtemp(), "env.png")
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    assert os.path.getsize(path) > 0
+
+
+def test_gltf_gets_a_light_scene_and_the_scene_comes_back():
+    house = env_cottage()
+    ground = objects_of_type("terrain")[0]
+    before = sorted(o.name for o in bpy.data.objects)
+    with generator.prepared_for_gltf(house):
+        crop = objects_of_type("terrain_gltf")
+        assert len(crop) == 1 and not ground.visible_get()
+        assert not objects_of_type("terrain_far")[0].visible_get()
+        assert not objects_of_type("forest")[0].visible_get()
+        assert world_bounds(crop[0])[1].x - world_bounds(crop[0])[0].x < 40.0
+        assert not bpy.data.materials["AIG_ROOF"].node_tree.nodes["Principled BSDF"] \
+            .inputs["Base Color"].is_linked
+    assert ground.visible_get() and not objects_of_type("terrain_gltf")
+    assert sorted(o.name for o in bpy.data.objects) == before

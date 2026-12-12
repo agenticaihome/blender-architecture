@@ -1,9 +1,7 @@
-"""Basic environment: ground + a few trees.
+"""The environment of the house (README sections 14 and 15): terrain, grass, trees, rocks.
 
-Milestone 1 scope only. Procedural terrain with paths, rocks and a full
-vegetation ruleset is Milestone 2 (README sections 14-15).
+:mod:`.layout` is pure Python (heights, the path, the zones, where each prop
+stands), testable without Blender; :mod:`.terrain`, :mod:`.vegetation` and
+:mod:`.assets` turn it into meshes and Geometry Nodes. The submodules that need
+``bpy`` are not imported here, so ``blender.environment.layout`` imports anywhere.
 """
-
-from . import terrain, vegetation  # noqa: F401
-
-__all__ = ["terrain", "vegetation"]

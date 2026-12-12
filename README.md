@@ -901,10 +901,10 @@ Principios:
 * [x] Stone (ver [Materiales](#materiales-milestone-2))
 * [x] Wood
 * [x] Roof tiles
-* [ ] Terrain
-* [ ] Grass
-* [ ] Trees
-* [ ] Lighting
+* [x] Terrain (ver [Terreno, vegetación e iluminación](#terreno-vegetación-e-iluminación-milestone-2))
+* [x] Grass
+* [x] Trees
+* [x] Lighting
 
 ## Milestone 3 — Animation
 
@@ -1185,11 +1185,11 @@ Inicialmente utilizar una licencia que permita experimentar con el proyecto y ca
 
 ## Estado
 
-**🚧 Alpha — Milestone 1 implementado, Milestone 2 en curso**
+**🚧 Alpha — Milestones 1 y 2 implementados**
 
 El **Milestone 1 (Procedural House)** ya funciona: modelo paramétrico, rooms,
-walls, roof, windows, doors y el addon de Blender. Del **Milestone 2 (Visual
-Quality)** están hechos los materiales: piedra, madera y tejas.
+walls, roof, windows, doors y el addon de Blender. El **Milestone 2 (Visual
+Quality)** también: piedra, madera y tejas; terreno, hierba, árboles e iluminación.
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1206,17 +1206,18 @@ Quality)** están hechos los materiales: piedra, madera y tejas.
 | Stone | ✅ muros de piedra con Geometry Nodes (`stone_walls`), una malla por pared; material `STONE` dibujado en los demás |
 | Wood | ✅ vetas, cada pieza distinta; puerta de tablas, dinteles, alféizares, entramado en los hastiales |
 | Roof tiles | ✅ tejas una a una con Geometry Nodes, con variaciones, bordes suaves y caballete |
-| Terrain | ⏳ terreno plano básico (Milestone 1) |
-| Grass | ⏳ |
-| Trees | ⏳ árboles low-poly instanciados (Milestone 1) |
-| Lighting | ⏳ sol + cielo plano (Milestone 1) |
+| Terrain | ✅ `Terrain(size=50, resolution=64)` en el modelo: colinas, explanada bajo la casa, camino desde la puerta, zonas |
+| Grass | ✅ matas de hierba y flores instanciadas con Geometry Nodes según las zonas |
+| Trees | ✅ árboles redondos y pinos, arbustos, rocas, setas y el bosque, instanciados con Geometry Nodes |
+| Lighting | ✅ sol cálido de sombras suaves, cielo en degradado, AgX, Cycles rápido en CPU |
 
-**Todavía NO**: terreno, hierba, árboles e iluminación del Milestone 2, animación,
-tejados a cuatro aguas. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
+**Todavía NO**: animación (Milestone 3), agua (y su vegetación húmeda), tejados a
+cuatro aguas. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
 ([Servidor MCP](#servidor-mcp)).
 
 ![small_house](docs/preview_small_house.png)
 ![cottage](docs/preview_cottage.png)
+![medieval_house](docs/preview_medieval_house.png)
 
 ---
 
@@ -1277,15 +1278,15 @@ puede describir.
 Dos suites. La del modelo no necesita Blender:
 
 ```bash
-python3 -m pytest tests/test_house.py tests/test_rooms.py -v
-# 63 passed
+python3 -m pytest tests/test_house.py tests/test_rooms.py tests/test_environment.py -v
+# 85 passed
 ```
 
 La de geometría se ejecuta dentro de Blender:
 
 ```bash
 blender --background --python tests/run_in_blender.py
-# 48 passed, 0 failed
+# 59 passed, 0 failed
 ```
 
 ### Validar un modelo contra el esquema
@@ -1355,7 +1356,7 @@ Tests, con Blender de verdad:
 
 ```bash
 docker compose run --rm blender pytest
-# service/tests, tests, web/tests y mcp/tests: 102 passed, incluidos los 48 tests de
+# service/tests, tests, web/tests y mcp/tests: 124 passed, incluidos los 59 tests de
 # geometría dentro de Blender (tests/test_in_blender.py), un render borrador real con glTF
 # (service/tests/test_blender_render.py), el addon construido e instalado en Blender
 # (tests/test_addon_in_blender.py) y un render del servidor MCP; sin Blender esos se saltan
@@ -1474,7 +1475,49 @@ El estilo (`style`) decide los colores y algunos detalles:
 | `fantasy` | revoco | azules | entramado de madera | con cruz |
 
 El glTF del visor web se exporta con las piedras y las tejas sin subdividir
-(`Detail` 0): pesa 0,6–1,5 MB en vez de 0,13–0,16 MB; el render las usa redondeadas.
+(`Detail` 0) y cada material con su color medio (glTF no tiene texturas procedurales).
+
+## Terreno, vegetación e iluminación (Milestone 2)
+
+README §14, §15 y §25. El terreno es parte del modelo (`"terrain"` en el JSON, opcional;
+sin él se usan los valores por defecto):
+
+```json
+"terrain": { "size": 50, "resolution": 64, "relief": 0.8, "path": true, "grass": true, "rocks": 10 }
+```
+
+```text
+HouseModel + Terrain + seed
+      ↓  environment/layout.py   ← Python puro: alturas, camino, zonas, dónde va cada cosa
+      ↓  terrain.py              ← malla del terreno (+ zonas en los vértices), camino, suelo lejano
+      ↓  vegetation.py           ← Geometry Nodes: AIG_Props (árboles, arbustos, rocas, piedras
+                                    del camino, setas) y AIG_Grass (hierba y flores)
+Escena Blender
+```
+
+* **Terreno.** Una malla de `size` × `size` m y `resolution` celdas por lado con colinas
+  suaves (`relief`), una explanada plana bajo la casa y bordes que bajan a un suelo
+  lejano que llega al horizonte. El **camino** sale de la puerta principal y serpentea
+  hasta el borde: tierra y piedras pasaderas. Las alturas, el camino y las zonas salen
+  de `environment/layout.py`, Python puro (se prueba sin Blender) y determinista con
+  `seed`. **El terreno se cambia sin destruir la casa**: `generate_environment(house)`
+  reconstruye solo el entorno (paredes y tejado siguen siendo los mismos objetos).
+* **Vegetación (§15)**, instanciada con Geometry Nodes, sin un objeto por planta. Tipos:
+  hierba, flores, arbustos, árboles (dos redondos y un pino), rocas y setas, hechos en
+  código (`environment/assets.py`) con formas blandas. Reglas:
+  `cerca de casa → hierba baja` (y arbustos junto a las paredes), `zona rocosa → poca
+  vegetación` (rocas, tierra), `bosque → árboles densos` (y setas bajo ellos), nada en el
+  camino ni bajo la casa. `tree_count` son los árboles del jardín, exactos; más allá, el
+  bosque rodea el jardín sin tapar nunca la casa desde la cámara. Sin agua todavía, no
+  hay vegetación húmeda.
+* **Iluminación.** Sol cálido algo bajo con sombras suaves, cielo en degradado (el
+  mismo color de horizonte al que se funde el suelo con la distancia), AgX con algo más
+  de contraste. Cycles en CPU con pocos rebotes, muestreo adaptativo, sin mapa de
+  importancia para el cielo y el denoiser rápido en borrador y normal (en alta, el de
+  máxima calidad).
+* **glTF.** El visor recibe el suelo recortado al jardín (y su camino), sin el suelo
+  lejano, el bosque ni la hierba (instancias): la casa se ve grande y el archivo es
+  ligero (0,7–1,6 MB).
 
 Tiempos de render con Cycles en CPU (Alienware, 12 hilos; la orden del servicio, con
 `.blend` y glTF):
@@ -1482,13 +1525,17 @@ Tiempos de render con Cycles en CPU (Alienware, 12 hilos; la orden del servicio,
 | | borrador 640×480, 8 spp | normal 1024×768, 24 spp | alta 1600×1200, 64 spp |
 |---|---|---|---|
 | Antes (Milestone 1) | 2,0–2,3 s | 5,3–5,5 s | 19,6 s |
-| Con materiales | 2,3–2,6 s | 6,3–6,4 s | 25,7–25,9 s |
-| Con `stone_walls` | 2,9 s | 6,7 s | 23,9 s |
+| Materiales | 2,3–2,6 s | 6,3–6,4 s | 25,7–25,9 s |
+| Materiales + entorno + iluminación | 2,4–2,6 s | 8,3–9,3 s | 39,7–41,2 s |
+| Ídem con `stone_walls` | 3,1 s | 9,7 s | 40,4 s |
+
+Ahora toda la imagen es escena (antes la mitad era cielo plano): el render normal
+cuesta unos 3 s más; el borrador sigue igual de rápido.
 
 ### Próximo objetivo
 
-**Milestone 2 — Visual Quality**, segunda parte: terreno real, hierba, árboles e
-iluminación.
+**Milestone 3 — Animation**: construcción de muros, tejado y ventanas, crecimiento de
+la vegetación (§16).
 
 ---
 

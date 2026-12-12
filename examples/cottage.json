@@ -100,5 +100,13 @@
     "thickness": 0.15,
     "ridge_axis": "auto",
     "material": "ROOF"
+  },
+  "terrain": {
+    "size": 50.0,
+    "resolution": 64,
+    "relief": 0.8,
+    "path": true,
+    "grass": true,
+    "rocks": 10
   }
 }

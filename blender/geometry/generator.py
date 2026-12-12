@@ -14,6 +14,8 @@ description, not just the mesh.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import json
 import math
 from typing import Dict, List, Optional
@@ -21,6 +23,9 @@ from typing import Dict, List, Optional
 import bpy
 from mathutils import Euler, Matrix, Vector
 
+from ..environment import assets as assets_mod
+from ..environment import layout as layout_mod
+from ..environment import lighting
 from ..environment import terrain as terrain_mod
 from ..environment import vegetation as vegetation_mod
 from ..materials import palette
@@ -123,8 +128,7 @@ def generate_house(
     created["roof"].extend(roof_mod.build_roof(house, coll=roof_coll))
 
     if environment:
-        created["environment"].append(terrain_mod.build_terrain(house))
-        created["environment"].extend(vegetation_mod.build_vegetation(house))
+        created["environment"].extend(build_environment(house, scene))
 
     # staging is only used for boolean cutters; it should be empty now
     if not staging.objects:
@@ -135,6 +139,90 @@ def generate_house(
 
     store_model(house, scene)
     return created
+
+
+def build_environment(house, scene: Optional["bpy.types.Scene"] = None) -> List["bpy.types.Object"]:
+    """Terrain, path, vegetation and grass (README sections 14-15), from the model."""
+    scene = scene or bpy.context.scene
+    coll = common.get_subcollection("Environment", scene)
+    layout = layout_mod.Layout(house)
+    protos = assets_mod.build_assets()
+    terrain = terrain_mod.build_terrain(house, coll=coll, layout=layout)
+    objects = [terrain, terrain_mod.build_far_ground(house, coll=coll, layout=layout)]
+    path = terrain_mod.build_path(house, coll=coll, layout=layout) if house.terrain.path else None
+    if path is not None:
+        objects.append(path)
+    objects.append(vegetation_mod.build_props(house, protos["props"], coll=coll, layout=layout))
+    objects.append(vegetation_mod.build_forest(house, protos["props"], coll=coll, layout=layout))
+    if house.terrain.grass:
+        vegetation_mod.add_grass(terrain, protos, path=path, layout=layout, seed=house.seed)
+    return objects
+
+
+def generate_environment(house, scene: Optional["bpy.types.Scene"] = None) -> List["bpy.types.Object"]:
+    """Rebuild only the environment: the terrain changes, the house is not touched (README 14)."""
+    scene = scene or bpy.context.scene
+    house.validate()
+    coll = bpy.data.collections.get("AIG_Environment")
+    if coll is not None:
+        for obj in list(coll.objects):
+            data = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if isinstance(data, bpy.types.Mesh) and data.users == 0:
+                bpy.data.meshes.remove(data)
+    assets_mod.remove_assets()
+    objects = build_environment(house, scene)
+    store_model(house, scene)
+    return objects
+
+
+@contextlib.contextmanager
+def prepared_for_gltf(house, scene: Optional["bpy.types.Scene"] = None):
+    """The scene as the glTF of the web viewer should see it, restored afterwards.
+
+    * stones and tiles without subdivision (``Detail`` 0): a small file;
+    * every procedural material with its flat colour (glTF has no node textures);
+    * the ground (and the path) cropped to the garden: the far ground reaches the
+      horizon and the 50 m terrain would make the viewer frame a tiny house; the
+      woods (instances) stay out, like the grass.
+
+    Export with ``use_visible=True`` inside the block.
+    """
+    scene = scene or bpy.context.scene
+    detail = set_detail(0, scene)
+    hidden = [o for o in scene.objects
+              if o.get("aig_type") in ("terrain", "terrain_far", "forest", "path")]
+    crops = []
+    if any(o.get("aig_type") == "terrain" for o in hidden):
+        small = copy.deepcopy(house)
+        layout = layout_mod.Layout(house)
+        small.terrain.size = max(10.0, min(2.0 * layout.half, 2.0 * (layout.garden + 1.0)))
+        small.terrain.resolution = max(8, int(house.terrain.resolution * small.terrain.size
+                                              / (2.0 * layout.half)))
+        coll = common.get_subcollection("Environment", scene)
+        small_layout = layout_mod.Layout(small)
+        crops.append(terrain_mod.build_terrain(small, coll=coll, layout=small_layout))
+        crops[-1].name = "AIG_terrain_gltf"
+        crops[-1]["aig_type"] = "terrain_gltf"
+        if small.terrain.path:
+            path = terrain_mod.build_path(small, coll=coll, layout=small_layout)
+            if path is not None:
+                path.name = "AIG_path_gltf"
+                path["aig_type"] = "path_gltf"
+                crops.append(path)
+    for obj in hidden:
+        obj.hide_set(True)
+    try:
+        with palette.flat_for_export():
+            yield
+    finally:
+        restore_detail(detail)
+        for obj in hidden:
+            obj.hide_set(False)
+        for crop in crops:
+            mesh = crop.data
+            bpy.data.objects.remove(crop, do_unlink=True)
+            bpy.data.meshes.remove(mesh)
 
 
 def set_detail(level: int, scene: Optional["bpy.types.Scene"] = None) -> Dict[str, int]:
@@ -191,13 +279,13 @@ def setup_camera_and_light(
     bounding sphere fits inside the (narrower) vertical FOV, with a margin.
     """
     scene = scene or bpy.context.scene
-    coll = common.get_subcollection("Environment", scene)
+    coll = common.get_subcollection("Rig", scene)
 
     house_coll = bpy.data.collections.get(common.HOUSE_COLLECTION)
     objects = []
     if house_coll is not None:
         for sub in house_coll.children:
-            if sub.name.endswith("Environment"):
+            if sub.name.endswith(("Environment", "Rig")):
                 continue  # frame the building, not the terrain
             objects.extend(sub.objects)
     lo, hi, centre = common.frame_scene(objects)
@@ -216,7 +304,8 @@ def setup_camera_and_light(
     vfov = 2.0 * math.atan(math.tan(fov / 2.0) * aspect)
     distance = radius / math.tan(min(fov, vfov) / 2.0) * 1.25 / max(0.1, float(zoom))
 
-    azimuth = math.radians(-125.0)     # looking from the south-east
+    # from the south-west, the side the layout keeps free of trees
+    azimuth = math.atan2(layout_mod.VIEW[1], layout_mod.VIEW[0])
     elevation = math.radians(angle_deg)
     direction = Vector(
         (
@@ -230,27 +319,7 @@ def setup_camera_and_light(
     cam.rotation_euler = (centre - cam.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam
 
-    # -- sun ----------------------------------------------------------------
-    sun_data = bpy.data.lights.get("AIG_Sun") or bpy.data.lights.new("AIG_Sun", type="SUN")
-    sun_data.energy = 4.0
-    if hasattr(sun_data, "angle"):
-        sun_data.angle = math.radians(2.0)  # slightly soft shadows
-    sun = bpy.data.objects.get("AIG_Sun")
-    if sun is None:
-        sun = bpy.data.objects.new("AIG_Sun", sun_data)
-    common.link(sun, coll)
-    sun.location = centre + Vector((-radius, -radius * 0.6, radius * 2.2))
-    sun.rotation_euler = Euler((math.radians(52.0), 0.0, math.radians(35.0)), "XYZ")
-
-    # a plain sky so EEVEE has ambient light
-    world = scene.world
-    if world is None:
-        world = bpy.data.worlds.new("AIG_World")
-        scene.world = world
-    world.use_nodes = True
-    bg = world.node_tree.nodes.get("Background")
-    if bg is not None:
-        bg.inputs[0].default_value = (0.55, 0.70, 0.90, 1.0)
-        bg.inputs[1].default_value = 1.0
+    # -- sun, sky and render settings (README 25, Milestone 2 "Lighting") -----
+    sun = lighting.setup_lighting(scene, centre, radius, coll)
 
     return {"camera": cam, "sun": sun}
