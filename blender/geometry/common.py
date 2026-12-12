@@ -18,6 +18,9 @@ from mathutils import Euler, Matrix, Vector
 HOUSE_COLLECTION = "AIG_House"
 #: Sub-collections, in creation order.
 SUBCOLLECTIONS = ("Walls", "Floors", "Roof", "Openings", "Environment", "Staging")
+#: Prototypes instanced by Geometry Nodes (trees, rocks, grass...): NOT linked to
+#: the scene, so they never render by themselves; cleared with the house.
+ASSETS_COLLECTION = "AIG_Assets"
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +64,13 @@ def _purge_collection(coll: "bpy.types.Collection") -> int:
     return removed
 
 
+def purge_collection(coll: "bpy.types.Collection") -> int:
+    """Delete ``coll`` with its children and objects. Returns the number of objects."""
+    removed = _purge_collection(coll)
+    bpy.data.collections.remove(coll)
+    return removed
+
+
 def clear_house(scene: Optional["bpy.types.Scene"] = None) -> int:
     """Delete every generated object. Returns the number of objects removed.
 
@@ -68,12 +78,14 @@ def clear_house(scene: Optional["bpy.types.Scene"] = None) -> int:
     first, so running it twice yields exactly the same scene.
     """
     scene = scene or bpy.context.scene
+    removed = 0
+    assets = bpy.data.collections.get(ASSETS_COLLECTION)
+    if assets is not None:
+        removed += purge_collection(assets)
     coll = bpy.data.collections.get(HOUSE_COLLECTION)
     if coll is None:
-        return 0
-    removed = _purge_collection(coll)
-    bpy.data.collections.remove(coll)
-    return removed
+        return removed
+    return removed + purge_collection(coll)
 
 
 def link(obj: "bpy.types.Object", coll: "bpy.types.Collection") -> "bpy.types.Object":

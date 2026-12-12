@@ -43,11 +43,17 @@ PALETTE: Dict[str, MaterialSpec] = {
     "GLASS": MaterialSpec(
         "GLASS", (0.55, 0.72, 0.80, 1.0), roughness=0.08, transmission=0.85, alpha=0.35
     ),
-    "GROUND": MaterialSpec("GROUND", (0.38, 0.30, 0.20, 1.0), roughness=1.0),
-    "GRASS": MaterialSpec("GRASS", (0.25, 0.45, 0.18, 1.0), roughness=1.0),
+    "GROUND": MaterialSpec("GROUND", (0.26, 0.18, 0.10, 1.0), roughness=1.0),
+    "GRASS": MaterialSpec("GRASS", (0.13, 0.25, 0.055, 1.0), roughness=1.0),
     # supporting colours used by frames / foliage / trunks
     "FRAME": MaterialSpec("FRAME", (0.28, 0.17, 0.10, 1.0), roughness=0.65),
-    "FOLIAGE": MaterialSpec("FOLIAGE", (0.16, 0.36, 0.15, 1.0), roughness=1.0),
+    "FOLIAGE": MaterialSpec("FOLIAGE", (0.10, 0.22, 0.04, 1.0), roughness=1.0),
+    # the environment (Milestone 2, README sections 14-15)
+    "BARK": MaterialSpec("BARK", (0.12, 0.08, 0.05, 1.0), roughness=0.9),
+    "ROCK": MaterialSpec("ROCK", (0.27, 0.26, 0.23, 1.0), roughness=0.85),
+    "BLADE": MaterialSpec("BLADE", (0.12, 0.23, 0.05, 1.0), roughness=0.75),
+    "FLOWER": MaterialSpec("FLOWER", (0.90, 0.80, 0.40, 1.0), roughness=0.6),
+    "MUSHROOM": MaterialSpec("MUSHROOM", (0.55, 0.08, 0.04, 1.0), roughness=0.5),
     # Milestone 2: the stones of the stone walls, their joints, beams, the ridge
     "STONE_BLOCK": MaterialSpec("STONE_BLOCK", (0.62, 0.56, 0.46, 1.0), roughness=0.85),
     "MORTAR": MaterialSpec("MORTAR", (0.74, 0.70, 0.62, 1.0), roughness=0.95),
@@ -99,9 +105,17 @@ def _build_plaster(mat) -> None:
 
 def _build(mat, key: str, style: Optional[str]) -> bool:
     """Build the procedural node tree of ``key``; False when it has none."""
-    from . import roof, stone, wood
+    from . import nature, roof, stone, wood
 
     builders = {
+        "GRASS": lambda: nature.build_ground(mat),
+        "GROUND": lambda: nature.build_earth(mat),
+        "FOLIAGE": lambda: nature.build_foliage(mat),
+        "BARK": lambda: nature.build_bark(mat),
+        "ROCK": lambda: nature.build_rock(mat),
+        "BLADE": lambda: nature.build_blade(mat),
+        "FLOWER": lambda: nature.build_flower(mat),
+        "MUSHROOM": lambda: nature.build_mushroom(mat),
         "STONE": lambda: stone.build_masonry(mat, style),
         "STONE_BLOCK": lambda: stone.build_block(mat, style),
         "MORTAR": lambda: stone.build_mortar(mat, style),
