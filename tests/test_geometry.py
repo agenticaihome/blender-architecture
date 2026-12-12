@@ -522,3 +522,255 @@ def test_stone_scatter_flag_adds_a_modifier_without_extra_objects():
     assert all(
         any(mod.type == "NODES" for mod in obj.modifiers) for obj in walls
     ), "expected a Geometry Nodes modifier on every wall"
+
+
+# ---------------------------------------------------------------------------
+# Milestone 2 - materials: stone walls, wood, roof tiles (README section 13)
+# ---------------------------------------------------------------------------
+
+
+def evaluated(obj):
+    """(vertex positions in local space, material names, attribute names) after modifiers."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    ev = obj.evaluated_get(depsgraph)
+    mesh = ev.to_mesh()
+    try:
+        verts = [v.co.copy() for v in mesh.vertices]
+        used = {p.material_index for p in mesh.polygons}
+        mats = {mesh.materials[i].name for i in used if i < len(mesh.materials) and mesh.materials[i]}
+        attrs = {a.name for a in mesh.attributes}
+        return verts, mats, attrs, len(mesh.polygons)
+    finally:
+        ev.to_mesh_clear()
+
+
+def stone_cottage(**changes):
+    reset_scene()
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    house.stone_walls = True
+    for key, value in changes.items():
+        setattr(house, key, value)
+    generator.generate_house(house, environment=False)
+    return house
+
+
+def test_stone_walls_are_one_mesh_per_wall_with_real_stones():
+    house = stone_cottage()
+    walls = objects_of_type("wall")
+    assert len(walls) == len(house.all_walls()), "stones must not add wall objects"
+    exterior = [w for w in walls if w["aig_exterior"]]
+    assert exterior
+    for obj in exterior:
+        mods = [m for m in obj.modifiers if m.type == "NODES"]
+        assert len(mods) == 1 and mods[0].node_group.name == "AIG_StoneWall", obj.name
+        _, mats, attrs, faces = evaluated(obj)
+        assert faces > 50 * len(obj.data.polygons), f"{obj.name}: {faces} faces, no stones?"
+        assert {"AIG_STONE_BLOCK", "AIG_MORTAR"} <= mats, mats
+        assert "aig_tint" in attrs
+    # interior walls keep a plain material, without stones
+    for obj in walls:
+        if not obj["aig_exterior"]:
+            assert not obj.modifiers, obj.name
+
+
+def test_stones_are_on_the_outward_face_only():
+    stone_cottage()
+    for obj in objects_of_type("wall"):
+        if not obj["aig_exterior"]:
+            continue
+        half = max(abs(v.co.y) for v in obj.data.vertices)
+        end = max(abs(v.co.x) for v in obj.data.vertices) - 0.5
+        verts, _, _, _ = evaluated(obj)
+        # away from the ends: the corner stones there go through the whole wall
+        outside = [v.y for v in verts if abs(v.y) > half + 0.01 and abs(v.x) < end]
+        assert outside, obj.name
+        signs = {v > 0 for v in outside}
+        assert len(signs) == 1, f"{obj.name}: stones on both faces"
+        # and on the side away from the room
+        room_side = obj.matrix_world.inverted() @ Vector((6.0, 5.0, 0.0))
+        assert (outside[0] > 0) != (room_side.y > 0), f"{obj.name}: stones face the room"
+
+
+def test_no_stones_in_the_openings():
+    house = stone_cottage()
+    ground = house.floor(0)
+    walls = ground.wall_map()
+    for opening in ground.openings:
+        wall = walls[opening.wall]
+        obj = {o["aig_wall_id"]: o for o in objects_of_type("wall")}[wall.id]
+        u0, u1 = opening.span(wall.length)
+        z0, z1 = opening.z_span()
+        # the middle of the hole (stones may reach a little over the edges)
+        lo_u, hi_u = u0 + 0.2 - wall.length / 2.0, u1 - 0.2 - wall.length / 2.0
+        verts, _, _, _ = evaluated(obj)
+        inside = [v for v in verts if lo_u < v.x < hi_u and z0 + 0.2 < v.z < z1 - 0.2]
+        assert not inside, f"{len(inside)} stone vertices inside {opening.kind} of {wall.id}"
+
+
+def test_stone_walls_regenerate_identically():
+    def snapshot():
+        stone_cottage()
+        out = {}
+        for obj in objects_of_type("wall"):
+            verts, _, _, faces = evaluated(obj)
+            out[obj.name] = (faces, round(sum(v.x + 2 * v.y + 3 * v.z for v in verts), 3))
+        return out
+
+    first = snapshot()
+    second = snapshot()
+    assert first == second
+
+
+def test_stone_wall_follows_a_resize():
+    house = stone_cottage()
+    before = evaluated({o["aig_wall_id"]: o for o in objects_of_type("wall")}["L0_dormitorio:north"])[3]
+    house.resize(18.0, 10.0)
+    generator.generate_house(house, environment=False)
+    after = evaluated({o["aig_wall_id"]: o for o in objects_of_type("wall")}["L0_dormitorio:north"])[3]
+    assert after > before * 1.2, (before, after)
+
+
+def test_stone_materials_follow_the_style():
+    stone_cottage(style="medieval")
+    names = {m.name for m in bpy.data.materials}
+    assert "AIG_STONE_BLOCK_medieval" in names and "AIG_ROOF_medieval" in names, names
+
+
+def test_roof_tiles_are_laid_on_each_slab():
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    reset_scene()
+    generator.generate_house(house, environment=False)
+    slabs = objects_of_type("roof_slab")
+    assert len(slabs) == 2
+    for slab in slabs:
+        mods = [m for m in slab.modifiers if m.type == "NODES"]
+        assert len(mods) == 1 and mods[0].node_group.name == "AIG_RoofTiles"
+        verts, mats, attrs, faces = evaluated(slab)
+        assert "AIG_ROOF" in mats and "aig_tint" in attrs, (mats, attrs)
+        # tiles: rows x columns of a 13 x 7 m slab, far more than the 6 faces of the deck
+        assert faces > 500 * 6, faces
+        # every tile sits on the slab: above the rafter plane of its side
+        top = max(v.z for v in verts)
+        assert top < house.total_height + house.roof_height() + 0.5
+    assert len(objects_of_type("roof_ridge")) == 1
+
+
+def test_roof_tiles_stop_at_the_ridge_and_the_eave():
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    reset_scene()
+    generator.generate_house(house, environment=False)
+    ridge = objects_of_type("roof_ridge")[0]
+    ridge_top = world_bounds(ridge)[1].z
+    for slab in objects_of_type("roof_slab"):
+        verts, _, _, _ = evaluated(slab)
+        assert max(v.z for v in verts) < ridge_top, "tiles stick out above the ridge cap"
+        lo, hi = world_bounds(slab)  # the deck
+        assert min(v.z for v in verts) > lo.z - 0.1
+
+
+def test_door_leaf_is_made_of_planks():
+    reset_scene()
+    house = House.simple(width=10, depth=8)
+    generator.generate_house(house, environment=False)
+    leaf = objects_of_type("door_leaf")[0]
+    pieces = {round(d.value, 4) for d in leaf.data.attributes["aig_piece"].data}
+    assert len(pieces) >= 4, pieces
+    assert leaf.data.materials[0].name == "AIG_WOOD"
+    assert len(leaf.data.polygons) > 6 * 4
+
+
+def test_wood_shader_has_grain_and_pieces():
+    reset_scene()
+    house = House.simple(width=10, depth=8)
+    generator.generate_house(house, environment=False)
+    tree = bpy.data.materials["AIG_WOOD"].node_tree
+    kinds = {node.bl_idname for node in tree.nodes}
+    assert {"ShaderNodeTexWave", "ShaderNodeTexNoise", "ShaderNodeAttribute"} <= kinds, kinds
+    attributes = {n.attribute_name for n in tree.nodes if n.bl_idname == "ShaderNodeAttribute"}
+    assert {"aig_piece", "aig_grain"} <= attributes
+
+
+def test_lintels_only_on_stone_walls_and_muntins_not_in_modern():
+    for style, lintels, muntins in (("cottage", True, True), ("modern", False, False)):
+        reset_scene()
+        house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+        house.style = style
+        house.stone_walls = False  # real stones would need lintels in any style
+        generator.generate_house(house, environment=False)
+        assert bool(objects_of_type("lintel")) == lintels, style
+        assert bool(objects_of_type("window_muntin")) == muntins, style
+        assert len(objects_of_type("window_sill")) == len(house.floor(0).windows)
+
+
+def test_timber_gables_in_cottage_style():
+    for style, beams in (("cottage", True), ("modern", False)):
+        reset_scene()
+        house = House.simple(width=10, depth=8)
+        house.style = style
+        generator.generate_house(house, environment=False)
+        for gable in objects_of_type("roof_gable"):
+            names = [m.name for m in gable.data.materials]
+            assert ("AIG_BEAM" in names) == beams, (style, names)
+
+
+def test_every_material_is_procedural():
+    stone_cottage()
+    for key in ("STONE_BLOCK", "MORTAR", "WOOD", "FRAME", "BEAM", "ROOF", "PLASTER"):
+        mat = bpy.data.materials.get(palette.material_name(key))
+        if mat is None:
+            continue
+        textures = [n for n in mat.node_tree.nodes if n.bl_idname.startswith("ShaderNodeTex")
+                    or n.bl_idname == "ShaderNodeAttribute"]
+        assert textures, f"{mat.name} is a flat colour"
+
+
+def test_detail_level_for_gltf_is_restored():
+    stone_cottage()
+    walls = [o for o in objects_of_type("wall") if o.modifiers]
+    full = evaluated(walls[0])[3]
+    previous = generator.set_detail(0)
+    assert previous and set(previous.values()) <= {1, 2}
+    light = evaluated(walls[0])[3]
+    generator.restore_detail(previous)
+    assert light * 3 < full, (light, full)
+    assert evaluated(walls[0])[3] == full
+
+
+def test_render_smoke_with_stone_walls():
+    """A tiny Cycles render of the stone cottage writes a PNG (materials compile)."""
+    import tempfile
+
+    house = stone_cottage()
+    generator.setup_camera_and_light(house)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 1
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x, scene.render.resolution_y = 64, 48
+    path = os.path.join(tempfile.mkdtemp(), "smoke.png")
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    assert os.path.getsize(path) > 0
+
+
+def test_gltf_export_keeps_the_colours_of_the_procedural_materials():
+    """glTF has no procedural textures: every material goes out with its flat colour."""
+    import json
+    import struct
+    import tempfile
+
+    stone_cottage()
+    path = os.path.join(tempfile.mkdtemp(), "house.glb")
+    with palette.flat_for_export():
+        bsdf = bpy.data.materials["AIG_ROOF"].node_tree.nodes["Principled BSDF"]
+        assert not bsdf.inputs["Base Color"].is_linked
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_apply=True)
+    assert bsdf.inputs["Base Color"].is_linked, "the shader was not restored"
+    with open(path, "rb") as handle:
+        data = handle.read()
+    length = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20 + length])
+    colours = {m["name"]: m.get("pbrMetallicRoughness", {}).get("baseColorFactor", [1, 1, 1, 1])
+               for m in doc["materials"]}
+    for name in ("AIG_ROOF", "AIG_STONE_BLOCK", "AIG_WOOD"):
+        assert name in colours and colours[name][:3] != [1, 1, 1], (name, colours.get(name))

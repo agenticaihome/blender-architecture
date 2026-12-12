@@ -24,6 +24,7 @@ if REPO not in sys.path:
 import bpy  # noqa: E402
 
 from blender.geometry import common, generator  # noqa: E402
+from blender.materials import palette  # noqa: E402
 from blender.model import House, ValidationError  # noqa: E402
 
 
@@ -55,6 +56,12 @@ def parse_args(argv=None):
         type=float,
         default=30.0,
         help="camera elevation in degrees (diorama 3/4 view)",
+    )
+    parser.add_argument(
+        "--zoom",
+        type=float,
+        default=1.0,
+        help="move the camera closer (2 = half the distance), for close-ups",
     )
     parser.add_argument(
         "--no-environment",
@@ -159,7 +166,9 @@ def main() -> int:
         print(f"[build_house]   {kind:12s} {len(objects):4d} object(s)")
     print(f"[build_house]   {'TOTAL':12s} {len(bpy.data.objects):4d} object(s)")
 
-    rig = generator.setup_camera_and_light(house, scene=scene, angle_deg=args.camera_angle)
+    rig = generator.setup_camera_and_light(
+        house, scene=scene, angle_deg=args.camera_angle, zoom=args.zoom
+    )
     print(
         f"[build_house] camera at "
         f"({rig['camera'].location.x:.2f}, {rig['camera'].location.y:.2f}, "
@@ -175,18 +184,24 @@ def main() -> int:
     if args.gltf:
         glb = args.gltf if os.path.isabs(args.gltf) else os.path.join(REPO, args.gltf)
         os.makedirs(os.path.dirname(glb) or ".", exist_ok=True)
+        # Blocky stones and tiles in the glTF: the file stays small for the web viewer.
+        detail = generator.set_detail(0, scene)
         try:
-            # The camera and the light stay out: a web viewer brings its own.
-            bpy.ops.export_scene.gltf(
-                filepath=glb,
-                export_format="GLB",
-                export_cameras=False,
-                export_lights=False,
-                export_apply=True,
-            )
+            # The camera and the light stay out: a web viewer brings its own. glTF has
+            # no procedural textures: each material goes out with its average colour.
+            with palette.flat_for_export():
+                bpy.ops.export_scene.gltf(
+                    filepath=glb,
+                    export_format="GLB",
+                    export_cameras=False,
+                    export_lights=False,
+                    export_apply=True,
+                )
             print(f"[build_house] exported {glb} ({os.path.getsize(glb)} bytes)")
         except Exception as exc:  # noqa: BLE001 - a missing glTF must not stop the render
             print(f"[build_house] WARNING: glTF export failed: {exc}")
+        finally:
+            generator.restore_detail(detail)
 
     if args.render:
         png = args.render if os.path.isabs(args.render) else os.path.join(REPO, args.render)

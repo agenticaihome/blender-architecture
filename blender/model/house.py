@@ -587,8 +587,8 @@ class House:
     floors: List[Floor] = field(default_factory=list)
     roof: Roof = field(default_factory=Roof)
     style: str = "cottage"
-    #: Optional Geometry-Nodes stone scatter on walls (off by default, see
-    #: README section 9 - the full stone look is Phase 6 / Milestone 2).
+    #: Real stones on the exterior walls, laid by Geometry Nodes (README
+    #: sections 9 and 13); off by default: the walls only have their material.
     stone_walls: bool = False
     terrain_margin: float = 6.0
     tree_count: int = 6

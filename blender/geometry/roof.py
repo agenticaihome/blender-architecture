@@ -4,6 +4,12 @@ Two slabs meeting at a ridge, plus a triangular gable wall at each end so the
 loft is closed. The roof is anchored at the top of the walls: the ridge rises
 ``(span/2) * tan(pitch)`` above the wall plate and the overhang continues the
 same slope outwards, hanging ``overhang * tan(pitch)`` below it.
+
+Milestone 2 (README section 13, "Tejados"): each slab is the wooden deck (its
+underside is the soffit seen under the eaves) and carries the tiles, laid by
+the ``AIG_RoofTiles`` Geometry Nodes modifier (:mod:`blender.materials.roof`).
+A rounded ridge cap closes the top. The gables are plaster with a timber frame
+(beams) in the cottage and medieval styles.
 """
 
 from __future__ import annotations
@@ -15,15 +21,23 @@ import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
 
-from ..materials import palette
+from ..materials import palette, roof as roof_mat, wood
 from . import common
+
+#: Styles with a timber-framed (half-timbered) gable.
+TIMBER_STYLES = ("cottage", "medieval", "fantasy")
+BEAM_W = 0.16      # width of a gable beam
+BEAM_PROUD = 0.035 # how far the beams stand out of the gable face
+RIDGE_R = 0.15     # radius of the ridge cap
 
 
 def build_roof(
     house,
     coll: Optional["bpy.types.Collection"] = None,
+    tiles: bool = True,
 ) -> List["bpy.types.Object"]:
     coll = coll or common.get_subcollection("Roof")
+    style = getattr(house, "style", None)
     roof = house.roof
     x0, y0, x1, y1 = house.footprint()
     width = x1 - x0
@@ -96,10 +110,12 @@ def build_roof(
         obj = common.new_mesh_object(
             f"AIG_roof_slab_{'a' if side < 0 else 'b'}", bm, coll
         )
-        palette.assign(obj, roof.material)
+        palette.assign(obj, "WOOD")
         common.shade_flat(obj)
         obj["aig_type"] = "roof_slab"
         obj["aig_slab_side"] = side
+        if tiles:
+            _tile(obj, top, normal, thickness, roof.material, style, side)
         objects.append(obj)
 
     # -- gable end walls ----------------------------------------------------
@@ -111,28 +127,111 @@ def build_roof(
         (half_span, eave_z),
         (0.0, ridge_z),
     ]
-    gable_t = float(house.floors[0].wall_thickness)
+    top_floor = max(house.floors, key=lambda f: f.level)
+    gable_t = float(top_floor.wall_thickness)
+    timber = style in TIMBER_STYLES
     for side in (-1, 1):
         bm = common.prism_bmesh(profile, gable_t)
+        if timber:
+            _timber_frame(bm, side * gable_t / 2.0, side, half_span, eave_z, ridge_z)
         obj = common.new_mesh_object(
             f"AIG_roof_gable_{'a' if side < 0 else 'b'}", bm, coll
         )
         # prism_bmesh builds in (x=thickness, y=span, z=height) - place it at
-        # the correct end of the ridge and rotate if the ridge runs along Y.
+        # the correct end of the ridge, on the line of the end wall (like the
+        # wall boxes, centred on it), and rotate if the ridge runs along Y.
         if axis == "x":
-            loc = Vector((cx + side * (width / 2.0) - side * gable_t / 2.0, cy, 0.0))
+            loc = Vector((cx + side * (width / 2.0), cy, 0.0))
             obj.matrix_world = Matrix.Translation(loc)
         else:
-            loc = Vector((cx, cy + side * (depth / 2.0) - side * gable_t / 2.0, 0.0))
+            loc = Vector((cx, cy + side * (depth / 2.0), 0.0))
             obj.matrix_world = Matrix.Translation(loc) @ Euler(
                 (0.0, 0.0, math.radians(90.0)), "XYZ"
             ).to_matrix().to_4x4()
         palette.assign(obj, "PLASTER")
+        if timber:
+            obj.data.materials.append(palette.get_or_create("BEAM"))
+            for poly in obj.data.polygons:
+                poly.material_index = 1 if poly.index >= 5 else 0
+            wood.tag_pieces(obj.data, [0.0] * 5 + [(i // 6) * 0.618 % 1.0 + i // 6
+                                                   for i in range(len(obj.data.polygons) - 5)])
         common.shade_flat(obj)
         obj["aig_type"] = "roof_gable"
         objects.append(obj)
+
+    if tiles:
+        objects.append(_ridge_cap(cx, cy, axis, ridge_len, ridge_z, thickness, angle, roof, style,
+                                  coll))
 
     for obj in objects:
         obj["aig_ridge_z"] = ridge_z
         obj["aig_eave_z"] = eave_z
     return objects
+
+
+def _tile(slab, top, normal, thickness, material, style, side) -> None:
+    """Lay the tiles on the top face of ``slab`` (four corners ``top``: ridge, ridge, eave, eave)."""
+    up = normal.normalized()
+    origin, end = top[0] + up * thickness, top[1] + up * thickness
+    down = (top[3] - top[0]).normalized()
+    along = (top[1] - top[0]).normalized()
+    if along.cross(down).dot(up) < 0:  # keep (along, down, up) right-handed
+        origin, along = end, -along
+    frame = Matrix((along, down, up)).transposed()
+    roof_mat.add_tiles(
+        slab, palette.get_or_create(material, style), origin=origin, along=along, down=down,
+        up=up, rotation=frame.to_euler(), width=(top[1] - top[0]).length,
+        slope=(top[3] - top[0]).length, seed=11 if side < 0 else 23,
+    )
+
+
+def _ridge_cap(cx, cy, axis, length, ridge_z, thickness, angle, roof, style, coll):
+    """A rounded cap along the ridge, over the joint of the two rows of tiles."""
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=12, radius1=RIDGE_R,
+                          radius2=RIDGE_R, depth=length + 0.04)
+    # the cone is along Z: lay it along the ridge
+    turn = Euler((0.0, math.radians(90.0), 0.0) if axis == "x" else (math.radians(90.0), 0.0, 0.0))
+    bmesh.ops.rotate(bm, cent=Vector(), matrix=turn.to_matrix(), verts=bm.verts)
+    top = ridge_z + thickness / max(0.2, math.cos(angle)) - 0.01
+    bmesh.ops.translate(bm, vec=Vector((cx, cy, top)), verts=bm.verts)
+    obj = common.new_mesh_object("AIG_roof_ridge", bm, coll)
+    palette.assign(obj, "ROOF_RIDGE", style)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    obj["aig_type"] = "roof_ridge"
+    return obj
+
+
+def _timber_frame(bm, face_x, side, half_span, eave_z, ridge_z) -> None:
+    """Beams on the outer face of a gable (local frame of the prism: x = thickness).
+
+    A sole beam on the wall plate, a king post, two queen posts and two braces,
+    all inside the triangle. Added to ``bm`` after the 5 faces of the prism.
+    """
+    rise = ridge_z - eave_z
+    x = face_x + side * BEAM_PROUD / 2.0
+    depth = abs(BEAM_PROUD) + 0.02
+    x -= side * 0.01  # sunk 1 cm into the plaster so there is no gap
+
+    def beam(y0, z0, y1, z1, width=BEAM_W):
+        dy, dz = y1 - y0, z1 - z0
+        length = math.hypot(dy, dz)
+        verts = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+        bmesh.ops.scale(bm, vec=Vector((depth, length, width)), verts=verts)
+        rot = Euler((math.atan2(dz, dy), 0.0, 0.0)).to_matrix()
+        bmesh.ops.rotate(bm, cent=Vector(), matrix=rot, verts=verts)
+        bmesh.ops.translate(bm, vec=Vector((x, (y0 + y1) / 2.0, (z0 + z1) / 2.0)), verts=verts)
+
+    def height_at(y):  # the sloped edge of the gable
+        return eave_z + rise * (1.0 - abs(y) / half_span)
+
+    inset = BEAM_W * 0.9
+    beam(-half_span + 0.05, eave_z + BEAM_W / 2.0, half_span - 0.05, eave_z + BEAM_W / 2.0)
+    beam(0.0, eave_z + BEAM_W, 0.0, ridge_z - inset * 1.6)
+    queen = half_span * 0.5
+    for sign in (-1.0, 1.0):
+        y = sign * queen
+        beam(y, eave_z + BEAM_W, y, height_at(y) - inset * 1.3)
+        beam(sign * (queen - BEAM_W * 0.4), eave_z + BEAM_W * 1.1,
+             sign * BEAM_W * 0.6, eave_z + rise * 0.55, BEAM_W * 0.8)

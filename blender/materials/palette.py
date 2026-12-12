@@ -3,12 +3,20 @@
 ``get_or_create`` semantics: calling it twice with the same key returns the
 same ``bpy.types.Material``, which is what makes house regeneration idempotent
 (we never leak a "Material.001" trail).
+
+Every material has procedural variations (README section 13): the node trees
+are built by :mod:`.stone`, :mod:`.wood` and :mod:`.roof` (and the small
+plaster one here). The colours of stone and roof tiles depend on the style of
+the house: ``get_or_create("ROOF", "medieval")`` is ``AIG_ROOF_medieval``
+(slate), the default ones (cottage) have no suffix. The flat ``color`` of each
+spec stays the viewport colour and the fallback.
 """
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 import bpy
 
@@ -30,7 +38,7 @@ class MaterialSpec:
 PALETTE: Dict[str, MaterialSpec] = {
     "STONE": MaterialSpec("STONE", (0.62, 0.60, 0.55, 1.0), roughness=0.90),
     "WOOD": MaterialSpec("WOOD", (0.36, 0.22, 0.12, 1.0), roughness=0.75),
-    "PLASTER": MaterialSpec("PLASTER", (0.90, 0.87, 0.80, 1.0), roughness=0.95),
+    "PLASTER": MaterialSpec("PLASTER", (0.66, 0.60, 0.50, 1.0), roughness=0.95),
     "ROOF": MaterialSpec("ROOF", (0.42, 0.17, 0.14, 1.0), roughness=0.70),
     "GLASS": MaterialSpec(
         "GLASS", (0.55, 0.72, 0.80, 1.0), roughness=0.08, transmission=0.85, alpha=0.35
@@ -40,6 +48,11 @@ PALETTE: Dict[str, MaterialSpec] = {
     # supporting colours used by frames / foliage / trunks
     "FRAME": MaterialSpec("FRAME", (0.28, 0.17, 0.10, 1.0), roughness=0.65),
     "FOLIAGE": MaterialSpec("FOLIAGE", (0.16, 0.36, 0.15, 1.0), roughness=1.0),
+    # Milestone 2: the stones of the stone walls, their joints, beams, the ridge
+    "STONE_BLOCK": MaterialSpec("STONE_BLOCK", (0.62, 0.56, 0.46, 1.0), roughness=0.85),
+    "MORTAR": MaterialSpec("MORTAR", (0.74, 0.70, 0.62, 1.0), roughness=0.95),
+    "BEAM": MaterialSpec("BEAM", (0.25, 0.16, 0.09, 1.0), roughness=0.75),
+    "ROOF_RIDGE": MaterialSpec("ROOF_RIDGE", (0.40, 0.14, 0.08, 1.0), roughness=0.65),
 }
 
 
@@ -60,14 +73,113 @@ def _set_input(node: "bpy.types.Node", name: str, value) -> bool:
     return True
 
 
-def get_or_create(key: str) -> "bpy.types.Material":
-    """Return the material for ``key``, creating it on first use.
+def _styled(key: str, style: Optional[str]) -> Optional[str]:
+    """The style suffix of ``key``, or None when the style uses the default colours."""
+    from . import roof, stone
+
+    table = {"STONE": stone.STONE_COLORS, "STONE_BLOCK": stone.STONE_COLORS,
+             "ROOF": roof.TILE_COLORS, "ROOF_RIDGE": roof.TILE_COLORS}.get(key)
+    if table is None or not style or style == "default" or style not in table:
+        return None
+    return style
+
+
+def _build_plaster(mat) -> None:
+    from . import nodes as nd
+
+    g = nd.Graph(mat.node_tree)
+    coords = g.out(g.node("ShaderNodeTexCoord"), "Object")
+    broad = g.node("ShaderNodeTexNoise", Vector=coords, Scale=1.6, Detail=3.0)
+    fine = g.node("ShaderNodeTexNoise", Vector=coords, Scale=38.0, Detail=2.0)
+    color = g.mix_color(g.math("MULTIPLY", g.out(broad, "Factor"), 0.22),
+                        PALETTE["PLASTER"].color, (0.55, 0.48, 0.36, 1.0), "OVERLAY")
+    nd.principled(g, color, roughness=0.95,
+                  normal=nd.bump(g, g.out(fine, "Factor"), strength=0.12, distance=0.005))
+
+
+def _build(mat, key: str, style: Optional[str]) -> bool:
+    """Build the procedural node tree of ``key``; False when it has none."""
+    from . import roof, stone, wood
+
+    builders = {
+        "STONE": lambda: stone.build_masonry(mat, style),
+        "STONE_BLOCK": lambda: stone.build_block(mat, style),
+        "MORTAR": lambda: stone.build_mortar(mat, style),
+        "WOOD": lambda: wood.build(mat, "WOOD"),
+        "FRAME": lambda: wood.build(mat, "FRAME"),
+        "BEAM": lambda: wood.build(mat, "BEAM"),
+        "ROOF": lambda: roof.build(mat, style),
+        "ROOF_RIDGE": lambda: roof.build(mat, style, ridge=True),
+        "PLASTER": lambda: _build_plaster(mat),
+    }
+    builder = builders.get(key)
+    if builder is None:
+        return False
+    mat.node_tree.nodes.clear()
+    builder()
+    return True
+
+
+def _flat_color(spec: MaterialSpec, style: Optional[str]):
+    """The average colour of a procedural material (its stones, tiles...)."""
+    from . import roof, stone
+
+    if spec.key in ("STONE", "STONE_BLOCK"):
+        return stone.colors(style)[1]
+    if spec.key in ("ROOF", "ROOF_RIDGE"):
+        return roof.colors(style)[1]
+    if spec.key == "MORTAR":
+        return stone.MORTAR_COLOR
+    return spec.color
+
+
+@contextlib.contextmanager
+def flat_for_export():
+    """Temporarily feed each procedural material its flat colour, for the glTF export.
+
+    glTF has no procedural textures: a Base Color driven by nodes is exported as
+    white. Inside this block the Principled BSDF of every ``AIG_`` material takes
+    ``diffuse_color`` instead; the node links come back afterwards.
+    """
+    saved = []
+    for mat in bpy.data.materials:
+        if not mat.name.startswith(PREFIX) or not mat.use_nodes or mat.node_tree is None:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.bl_idname != "ShaderNodeBsdfPrincipled":
+                continue
+            socket = node.inputs.get("Base Color")
+            if socket is None or not socket.is_linked:
+                continue
+            links = [(link.from_socket, link.to_socket) for link in socket.links]
+            for link in list(socket.links):
+                mat.node_tree.links.remove(link)
+            old = tuple(socket.default_value)
+            socket.default_value = tuple(mat.diffuse_color)
+            saved.append((mat, socket, links, old))
+    try:
+        yield
+    finally:
+        for mat, socket, links, old in saved:
+            socket.default_value = old
+            for source, target in links:
+                mat.node_tree.links.new(source, target)
+
+
+def material_name(key: str, style: Optional[str] = None) -> str:
+    spec = PALETTE.get(key.upper(), PALETTE["PLASTER"])
+    suffix = _styled(spec.key, style)
+    return f"{PREFIX}{spec.key}" + (f"_{suffix}" if suffix else "")
+
+
+def get_or_create(key: str, style: Optional[str] = None) -> "bpy.types.Material":
+    """Return the material for ``key`` (in ``style``), creating it on first use.
 
     Unknown keys fall back to PLASTER rather than raising, so a hand-written
     JSON with a typo still renders something.
     """
     spec = PALETTE.get(key.upper(), PALETTE["PLASTER"])
-    name = f"{PREFIX}{spec.key}"
+    name = material_name(spec.key, style)
 
     existing = bpy.data.materials.get(name)
     if existing is not None:
@@ -75,7 +187,10 @@ def get_or_create(key: str) -> "bpy.types.Material":
 
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
-    mat.diffuse_color = spec.color  # viewport / Workbench colour
+    # viewport / Workbench colour, and the flat colour of the glTF export
+    mat.diffuse_color = _flat_color(spec, style)
+    if _build(mat, spec.key, _styled(spec.key, style)):
+        return mat
 
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     if bsdf is not None:
@@ -92,16 +207,19 @@ def get_or_create(key: str) -> "bpy.types.Material":
     return mat
 
 
-def assign(obj: "bpy.types.Object", key: str) -> "bpy.types.Material":
+def assign(obj: "bpy.types.Object", key: str, style: Optional[str] = None) -> "bpy.types.Material":
     """Replace ``obj``'s material slots with the single palette material."""
-    mat = get_or_create(key)
+    mat = get_or_create(key, style)
     obj.data.materials.clear()
     obj.data.materials.append(mat)
     return mat
 
 
 def reset_cache() -> None:
-    """Delete every material this module created (used by tests / Clear)."""
+    """Delete every material (and node group) this package created (used by tests / Clear)."""
     for mat in list(bpy.data.materials):
         if mat.name.startswith(PREFIX):
             bpy.data.materials.remove(mat)
+    for group in list(bpy.data.node_groups):
+        if group.name.startswith(PREFIX):
+            bpy.data.node_groups.remove(group)
