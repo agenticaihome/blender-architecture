@@ -84,6 +84,16 @@ def parse_args(argv=None):
         help="speed of the construction (2 = twice as fast, half the frames)",
     )
     parser.add_argument(
+        "--no-growth",
+        action="store_true",
+        help="with --animate: the garden is there from the start (no GROW_* events)",
+    )
+    parser.add_argument(
+        "--no-evening",
+        action="store_true",
+        help="with --animate: end on the finished house in daylight (no SUNSET, LIGHT_WINDOW)",
+    )
+    parser.add_argument(
         "--frames",
         help="with --animate: only these frames, FIRST-LAST or FIRST-LAST:STEP (previews, tests)",
     )
@@ -256,7 +266,9 @@ def main() -> int:
         from blender.animation import animate as animate_mod, timeline
 
         animation = animate_mod.animate_house(
-            house, scene, timeline.Timing(fps=args.fps, speed=args.speed)
+            house, scene, timeline.Timing(fps=args.fps, speed=args.speed,
+                                          growth=not args.no_growth,
+                                          evening=not args.no_evening)
         )
         print(
             f"[build_house] animation: frames {animation['frame_start']}-"
