@@ -86,6 +86,8 @@ STUDIES = [
     ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
                      r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
                      r"la construccion de la casa|informe de construccion)\b"),
+    ("energy", r"\b(estudio energetico|estudio de energia|energia|energetic\w*|demanda|calefaccion|"
+               r"refrigeracion|consumo|cuanto gasta|energy|heating|cooling|db-?he|eficiencia energetica)\b"),
 ]
 
 

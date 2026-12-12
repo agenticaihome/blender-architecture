@@ -81,6 +81,23 @@ TOOLS = [
          "materials": {"type": "object"}},
          "required": ["summary", "elements", "window", "site"]},
      "annotations": {"readOnlyHint": True}},
+    {"name": "energy_study", "title": "Energy study (CTE DB-HE)",
+     "description": "An estimate of the energy of the house by the monthly method of UNE-EN ISO "
+                    "13790 with the CTE reference climate of its zone (set_site): heat transfer "
+                    "of the envelope (U A of each element + thermal bridges), ventilation (DB-HS 3) "
+                    "and infiltration (n50), monthly heating and cooling demand with the operating "
+                    "conditions and internal gains of DB-HE Anejo D, and the CTE DB-HE checks: U "
+                    "limits, K, q_sol;jul and n50, with pass / fail. Not a certified CTE tool.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "zone": {"type": "string"},
+         "heating_kwh_m2": {"type": "number"}, "cooling_kwh_m2": {"type": "number"},
+         "heating_kwh": {"type": "number"}, "cooling_kwh": {"type": "number"},
+         "h_tr": {"type": "number"}, "h_ve": {"type": "number"}, "h_breakdown": {"type": "object"},
+         "monthly": {"type": "array", "items": {"type": "object"}},
+         "checks": {"type": "array", "items": {"type": "object"}}},
+         "required": ["summary", "zone", "heating_kwh_m2", "cooling_kwh_m2", "monthly", "checks"]},
+     "annotations": {"readOnlyHint": True}},
     {"name": "create_house", "title": "Create a house",
      "description": "Start a new house: 10 x 8 m with one floor, or an example, then apply the "
                     "optional changes. The old house can come back with undo.",
