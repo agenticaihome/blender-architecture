@@ -229,3 +229,9 @@ def test_energyplus_is_an_export():
     for text, lang in (("exporta a EnergyPlus", 1), ("export the house to energyplus", 0), ("dame el IDF", 1)):
         u = understand(text, lang)
         assert u.export == "energyplus" and u.study is None and u.commands == []
+
+
+def test_acoustic_question_and_outdoor_noise():
+    u = understand("ruido exterior de 68 dBA", 1)
+    assert u.study == "acoustic" and u.commands == [{"action": "set_site", "ld": 68.0}]
+    assert understand("acoustic study", 0).study == "acoustic"

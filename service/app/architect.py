@@ -21,7 +21,7 @@ import re
 import tempfile
 
 from blender.model import House, construction, edits
-from blender.physics import climate, energy, energyplus, materials
+from blender.physics import acoustics, climate, energy, energyplus, materials
 from blender.model.edits import (EXAMPLES, MAX_FLOORS, OPS, STYLES, add_window,  # noqa: F401
                                  check_side, load_example, new_house, remove_window, set_area,
                                  set_floor_count, set_floor_height, set_floors, set_name,
@@ -40,10 +40,10 @@ SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|ancha|fondo|tejado|ventana|v
                      r"pared|paredes|salon|cocina|dormitorio|porche|bano|mueve|divide|entre|norte|sur|oeste|"
                      r"grande|grandes|inclinado|cual|el|la|los|las|del|al|aislamiento|fachadas?|ladrillo|hormigon|vidrio|"
                      r"zona|orientada|materiales|envolvente|tabiques|cubierta|madera|estudio|energetico|energia|"
-                     r"calefaccion|refrigeracion|demanda|ejemplo|cuanta|cuanto)\b")
+                     r"calefaccion|refrigeracion|demanda|ejemplo|cuanta|cuanto|acustico|ruido|exporta)\b")
 ENGLISH = re.compile(r"\b(the|house|floors?|render|width|depth|please|add|with|and|make|wider|bigger|"
                      r"kitchen|room|rooms|door|window|windows|redo|move|remove|steeper|it|energy|study|"
-                     r"heating|cooling|insulation|walls|made|glazing|frames|zone|facing)\b")
+                     r"heating|cooling|insulation|walls|made|glazing|frames|zone|facing|acoustic|noise|export)\b")
 LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "planta(s)"),
              (r"\bno trees\b", "sin árboles"), (r"\btrees\b", "árboles"), (r"\bstyle\b", "estilo"),
              (r"\bpitch\b", "pendiente"), (r"\bstone walls on\b", "muros de piedra"),
@@ -69,7 +69,7 @@ LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "plant
              (r"\bcm of\b", "cm de"), (r"\bm thick\b", "m de espesor"), (r"\bwindows:", "ventanas:"),
              (r"\bframe\b", "marco de"), (r"\bsite:", "emplazamiento:"),
              (r"\bclimate zone\b", "zona climática"), (r"\bnorth (\S+) deg\b", r"norte a \1°"),
-             (r"\bzone\b", "zona")] + [
+             (r"\bzone\b", "zona"), (r"\boutdoor noise\b", "ruido exterior")] + [
     (r"(?<!\w)%s(?!\w)" % re.escape(m.en.lower()), m.es.lower()) for m in materials.MATERIALS.values()] + [
     (r"(?<!\w)%s(?!\w)" % re.escape(v["en"]), v["es"]) for v in list(materials.GLAZINGS.values()) + list(materials.FRAMES.values())]
 MAX_SIDE = edits.MAX_SIDE
@@ -167,6 +167,24 @@ T = {
                  "El fichero de clima (EPW) sale del fichero climático del CTE de la zona; no está en este "
                  "servicio (el perfil energyplus de compose los tiene)."),
     "ep_files": ("EnergyPlus files of %s.", "Ficheros de EnergyPlus de %s."),
+    "a_title": ("Acoustic study (CTE DB-HR) — outdoor noise Ld %s dBA", "Estudio acústico (CTE DB-HR) — ruido exterior Ld %s dBA"),
+    "a_elems": (("Element", "kg/m2", "R_A dBA", "double leaf: f0 → ΔR"),
+                ("Elemento", "kg/m²", "R_A dBA", "doble hoja: f0 → ΔR")),
+    "a_rooms": (("Room", "Facade D2m,nT,Atr (limit)", "Roof", "T empty (s)"),
+                ("Habitación", "Fachada D2m,nT,Atr (límite)", "Cubierta", "T vacía (s)")),
+    "a_np": ("not protected", "no protegido"),
+    "a_floor": ("Floors between storeys: R_A %s dBA, impact L_n,w %s dB (information: DB-HR only limits them "
+                "between different dwellings).",
+                "Forjados entre plantas: R_A %s dBA, impacto L_n,w %s dB (información: el DB-HR solo los limita "
+                "entre viviendas distintas)."),
+    "a_note": ("An estimate (DB-HR mass law, UNE-EN ISO 12354-1 simplified, Sabine), not a certified DB-HR check. "
+               "DB-HR limits the reverberation time only in classrooms and restaurants (%s s, a reference); "
+               "furniture, rugs and curtains bring an empty room of 2 s down to about 0.5 s. Say the outdoor "
+               "noise (\"outdoor noise 68 dBA\") to check the facades.",
+               "Es una estimación (ley de masa del DB-HR, UNE-EN ISO 12354-1 simplificada, Sabine), no una "
+               "verificación certificada del DB-HR. El DB-HR solo limita el tiempo de reverberación en aulas y "
+               "restaurantes (%s s, como referencia); muebles, alfombras y cortinas bajan una sala vacía de 2 s "
+               "a unos 0,5 s. Di el ruido exterior (\"ruido exterior de 68 dBA\") para comprobar las fachadas."),
     "c_window": ("Windows", "Ventanas"), "c_door": ("Doors", "Puertas"),
     "c_site": ("Site: climate zone %s%s, north at %s°. These U values follow CTE DA DB-HE/1 and are "
                "estimates, not a certified CTE compliance check.",
@@ -321,6 +339,36 @@ class Architect:
         if "epw" in files:
             posted.append(("file", files["epw"], "text/plain", os.path.basename(files["epw"]), {}))
         turn.post(self.t("ep_files", self.summary()), posted, suggestions=T["sug"][self.lang])
+
+    def study_acoustic(self):
+        """The acoustic study (blender/physics/acoustics.py): elements, rooms, checks."""
+        r = acoustics.study(self.house)
+        e = html.escape
+        lang = self.lang
+        num = lambda v: "–" if v is None else (("%.1f" % v).replace(".", ",") if lang else "%.1f" % v)  # noqa: E731
+        ok = lambda p: "" if p is None else (" ✔" if p else " ✘")  # noqa: E731
+        head = lambda cols: "<tr>%s</tr>" % "".join("<th>%s</th>" % e(c) for c in cols)  # noqa: E731
+        rows = []
+        for element in construction.ELEMENTS:
+            d = r["elements"][element]
+            f0 = "" if d["f0"] is None else "%s Hz → %+.0f dB" % (num(d["f0"]).split(",")[0].split(".")[0], d["gain"])
+            mark = ok(d["r_a"] >= acoustics.PARTITION_LIMIT) if element == "interior_wall" else ""
+            if d.get("light"):
+                f0 = (f0 + " · " if f0 else "") + ("light: rough", "ligero: aproximado")[lang]
+            rows.append("<tr><td>%s</td><td>%s</td><td>%s%s</td><td>%s</td></tr>" % (
+                e(construction.ELEMENT_NAMES[element][lang]), e("%.0f" % d["mass"]), e(num(d["r_a"])), mark, e(f0)))
+        rooms = []
+        for room in r["rooms"]:
+            fac, roof = room.get("facade"), room.get("roof")
+            cell = lambda p: "–" if not p else "%s (%s)%s" % (num(p["d2m_nt_atr"]), num(p["limit"]), ok(p["pass"]))  # noqa: E731
+            name = room["room"] + ("" if room["protected"] else " (%s)" % self.t("a_np"))
+            rooms.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                e(name), e(cell(fac)), e(cell(roof)), e(num(room["t"]))))
+        floor = r["intermediate_floor"]
+        extra = "<p>%s</p>" % e(self.t("a_floor", num(floor["r_a"]), num(floor["ln_w"]))) if len(self.house.floors) > 1 else ""
+        return ("```html\n<div><h4>%s</h4><table>%s%s</table><table>%s%s</table>%s<p>%s</p></div>\n```" % (
+            e(self.t("a_title", num(r["ld"]))), head(T["a_elems"][lang]), "".join(rows),
+            head(T["a_rooms"][lang]), "".join(rooms), extra, e(self.t("a_note", num(r["t_reference"])))))
 
     def study_energy(self):
         """The energy study (blender/physics/energy.py): totals, a monthly chart, the CTE checks."""

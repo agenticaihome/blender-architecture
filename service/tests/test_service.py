@@ -521,3 +521,12 @@ def test_export_to_energyplus_from_the_chat(architect):
     text, files, _ = turn.posts[-1]
     assert [f[3] for f in files] == ["house.idf"] and text.startswith("Ficheros de EnergyPlus")
     assert open(files[0][1]).read().startswith("Version,")
+
+
+def test_acoustic_study_in_the_chat(architect):
+    say(architect, "ejemplo cottage")
+    turn = say(architect, "ruido exterior de 68 dBA y haz el estudio acústico")
+    assert "ruido exterior Ld 68 dBA" in turn.text
+    assert "Estudio acústico (CTE DB-HR) — ruido exterior Ld 68,0 dBA" in turn.text
+    assert "<td>tabiques</td>" in turn.text and "dormitorio" in turn.text and "T vacía (s)" in turn.text
+    assert "no una verificación certificada del DB-HR" in turn.text
