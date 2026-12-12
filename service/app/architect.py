@@ -21,7 +21,7 @@ import re
 import tempfile
 
 from blender.model import House, construction, edits
-from blender.physics import acoustics, climate, energy, energyplus, materials
+from blender.physics import acoustics, climate, daylight, energy, energyplus, materials
 from blender.model.edits import (EXAMPLES, MAX_FLOORS, OPS, STYLES, add_window,  # noqa: F401
                                  check_side, load_example, new_house, remove_window, set_area,
                                  set_floor_count, set_floor_height, set_floors, set_name,
@@ -40,10 +40,12 @@ SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|ancha|fondo|tejado|ventana|v
                      r"pared|paredes|salon|cocina|dormitorio|porche|bano|mueve|divide|entre|norte|sur|oeste|"
                      r"grande|grandes|inclinado|cual|el|la|los|las|del|al|aislamiento|fachadas?|ladrillo|hormigon|vidrio|"
                      r"zona|orientada|materiales|envolvente|tabiques|cubierta|madera|estudio|energetico|energia|"
-                     r"calefaccion|refrigeracion|demanda|ejemplo|cuanta|cuanto|acustico|ruido|exporta)\b")
+                     r"calefaccion|refrigeracion|demanda|ejemplo|cuanta|cuanto|acustico|ruido|exporta|luz|natural|"
+                     r"obstruccion|enfrente|condensaciones|humedad|moho)\b")
 ENGLISH = re.compile(r"\b(the|house|floors?|render|width|depth|please|add|with|and|make|wider|bigger|"
                      r"kitchen|room|rooms|door|window|windows|redo|move|remove|steeper|it|energy|study|"
-                     r"heating|cooling|insulation|walls|made|glazing|frames|zone|facing|acoustic|noise|export)\b")
+                     r"heating|cooling|insulation|walls|made|glazing|frames|zone|facing|acoustic|noise|export|"
+                     r"daylight|light|obstruction|condensation|mould|mold|damp)\b")
 LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "planta(s)"),
              (r"\bno trees\b", "sin árboles"), (r"\btrees\b", "árboles"), (r"\bstyle\b", "estilo"),
              (r"\bpitch\b", "pendiente"), (r"\bstone walls on\b", "muros de piedra"),
@@ -69,7 +71,8 @@ LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "plant
              (r"\bcm of\b", "cm de"), (r"\bm thick\b", "m de espesor"), (r"\bwindows:", "ventanas:"),
              (r"\bframe\b", "marco de"), (r"\bsite:", "emplazamiento:"),
              (r"\bclimate zone\b", "zona climática"), (r"\bnorth (\S+) deg\b", r"norte a \1°"),
-             (r"\bzone\b", "zona"), (r"\boutdoor noise\b", "ruido exterior")] + [
+             (r"\bzone\b", "zona"), (r"\boutdoor noise\b", "ruido exterior"),
+             (r"\bobstructions (\S+) deg\b", r"obstrucciones a \1°")] + [
     (r"(?<!\w)%s(?!\w)" % re.escape(m.en.lower()), m.es.lower()) for m in materials.MATERIALS.values()] + [
     (r"(?<!\w)%s(?!\w)" % re.escape(v["en"]), v["es"]) for v in list(materials.GLAZINGS.values()) + list(materials.FRAMES.values())]
 MAX_SIDE = edits.MAX_SIDE
@@ -185,6 +188,22 @@ T = {
                "verificación certificada del DB-HR. El DB-HR solo limita el tiempo de reverberación en aulas y "
                "restaurantes (%s s, como referencia); muebles, alfombras y cortinas bajan una sala vacía de 2 s "
                "a unos 0,5 s. Di el ruido exterior (\"ruido exterior de 68 dBA\") para comprobar las fachadas."),
+    "d_title": ("Natural light (average daylight factor, overcast sky)%s",
+                "Luz natural (factor de luz diurna medio, cielo cubierto)%s"),
+    "d_obst": (" — obstructions %s°", " — obstrucciones a %s°"),
+    "d_head": (("Room", "Windows m2 (% of floor)", "DF % (minimum)", "lux at 10 klx outside"),
+               ("Habitación", "Ventanas m² (% del suelo)", "DF % (mínimo)", "lux con 10 klx fuera")),
+    "d_kind": ({"kitchen": "kitchen", "living": "living", "bedroom": "bedroom", "other": "no minimum"},
+               {"kitchen": "cocina", "living": "estancia", "bedroom": "dormitorio", "other": "sin mínimo"}),
+    "d_note": ("An estimate with the BRE 209 / BS 8206-2 formula (glazing light transmittance %s with dirt, "
+               "sky angle, room reflectances), minimums of BS 8206-2: kitchens 2 %%, living rooms 1.5 %%, "
+               "bedrooms 1 %%. Not a simulation nor a UNE-EN 17037 check. Bigger or more windows, lighter "
+               "finishes and fewer obstructions (\"obstructions 25°\") change it.",
+               "Es una estimación con la fórmula de BRE 209 / BS 8206-2 (transmisión luminosa del vidrio %s "
+               "con suciedad, ángulo de cielo, reflectancias de la habitación), mínimos de BS 8206-2: cocinas "
+               "2 %%, estancias 1,5 %%, dormitorios 1 %%. No es una simulación ni una verificación de "
+               "UNE-EN 17037. Ventanas mayores o más, acabados más claros y menos obstrucciones "
+               "(\"obstrucción de 25 grados\") la cambian."),
     "c_window": ("Windows", "Ventanas"), "c_door": ("Doors", "Puertas"),
     "c_site": ("Site: climate zone %s%s, north at %s°. These U values follow CTE DA DB-HE/1 and are "
                "estimates, not a certified CTE compliance check.",
@@ -339,6 +358,25 @@ class Architect:
         if "epw" in files:
             posted.append(("file", files["epw"], "text/plain", os.path.basename(files["epw"]), {}))
         turn.post(self.t("ep_files", self.summary()), posted, suggestions=T["sug"][self.lang])
+
+    def study_daylight(self):
+        """The daylight study (blender/physics/daylight.py): one row per room."""
+        r = daylight.study(self.house)
+        e = html.escape
+        lang = self.lang
+        num = lambda v, d=1: ("%%.%df" % d % v).replace(".", ",") if lang else "%%.%df" % d % v  # noqa: E731
+        kinds = T["d_kind"][lang]
+        rows = []
+        for room in r["rooms"]:
+            target = kinds["other"] if room["target"] is None else "%s, %s" % (num(room["target"]), kinds[room["kind"]])
+            mark = "" if room["pass"] is None else (" ✔" if room["pass"] else " ✘")
+            rows.append("<tr><td>%s</td><td>%s (%s %%)</td><td>%s (%s)%s</td><td>%s</td></tr>" % (
+                e(room["room"]), e(num(room["window_area"])), e(num(room["window_floor_pct"], 0)),
+                e(num(room["df"], 2)), e(target), mark, e("%d" % room["illuminance_lux"])))
+        head = "".join("<th>%s</th>" % e(c) for c in T["d_head"][lang])
+        title = self.t("d_title", self.t("d_obst", num(r["obstruction"], 0)) if r["obstruction"] else "")
+        return "```html\n<div><h4>%s</h4><table><tr>%s</tr>%s</table><p>%s</p></div>\n```" % (
+            e(title), head, "".join(rows), e(self.t("d_note", num(r["transmittance"], 2))))
 
     def study_acoustic(self):
         """The acoustic study (blender/physics/acoustics.py): elements, rooms, checks."""

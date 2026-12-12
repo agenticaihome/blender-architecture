@@ -98,6 +98,20 @@ TOOLS = [
          "checks": {"type": "array", "items": {"type": "object"}}},
          "required": ["summary", "zone", "heating_kwh_m2", "cooling_kwh_m2", "monthly", "checks"]},
      "annotations": {"readOnlyHint": True}},
+    {"name": "daylight_study", "title": "Daylight study",
+     "description": "The natural light of every room: its average daylight factor under an "
+                    "overcast sky (BRE 209 / BS 8206-2 formula: glazed area, light transmittance "
+                    "of the glazing, visible sky angle with the obstructions of the site "
+                    "(set_site obstruction), area and mean reflectance of the room surfaces), "
+                    "against the usual minimums: kitchens 2 %, living rooms 1.5 %, bedrooms 1 %. "
+                    "An estimate, not a simulation.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "transmittance": {"type": "number"},
+         "theta": {"type": "number"}, "rooms": {"type": "array", "items": {"type": "object"}},
+         "checks": {"type": "array", "items": {"type": "object"}}},
+         "required": ["summary", "rooms", "checks"]},
+     "annotations": {"readOnlyHint": True}},
     {"name": "acoustic_study", "title": "Acoustic study (CTE DB-HR)",
      "description": "An estimate of the acoustics of the house with CTE DB-HR as the reference: "
                     "airborne sound insulation R_A of each element (mass law of DB-HR + the "
@@ -371,7 +385,9 @@ MODEL_TOOLS = [
            "n50": dict(NUMBER, description="Air changes per hour at 50 Pa."),
            "q50": dict(NUMBER, description="Air permeability at 50 Pa, m3/h per m2 of envelope."),
            "ld": dict(NUMBER, description="Day noise index outside, Ld in dBA (CTE DB-HR; "
-                                          "default 60).")}),
+                                          "default 60)."),
+           "obstruction": dict(NUMBER, description="Angle of the obstructions in front of the "
+                                                   "windows, degrees above the horizon (default 0).")}),
 ]
 _at = [t["name"] for t in TOOLS].index("create_house") + 1
 TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house
