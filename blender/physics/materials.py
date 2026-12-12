@@ -148,13 +148,15 @@ def air_gap_resistance(thickness: float, position: str = "vertical") -> float:
 # (DA DB-HE/1 table 10, conventional spacers); Uf (W/m2 K) of typical frames (CEC, huecos).
 
 GLAZINGS = {
-    "single": {"es": "vidrio sencillo", "en": "single glazing", "u": 5.7, "g": 0.85, "panes": 1},
+    "single": {"es": "vidrio sencillo", "en": "single glazing", "u": 5.7, "g": 0.85, "panes": 1, "tv": 0.90},
     "double": {"es": "doble acristalamiento (4/12/4)", "en": "double glazing (4/12/4)", "u": 2.8,
-               "g": 0.75, "panes": 2},
+               "g": 0.75, "panes": 2, "tv": 0.81},
     "double_low_e": {"es": "doble bajo emisivo con argón (4/16/4)", "en": "double low-e, argon (4/16/4)",
-                     "u": 1.3, "g": 0.67, "panes": 2},
-    "triple_low_e": {"es": "triple bajo emisivo", "en": "triple low-e", "u": 0.7, "g": 0.50, "panes": 3},
+                     "u": 1.3, "g": 0.67, "panes": 2, "tv": 0.78},
+    "triple_low_e": {"es": "triple bajo emisivo", "en": "triple low-e", "u": 0.7, "g": 0.50, "panes": 3,
+                     "tv": 0.70},
 }
+# tv: light transmittance at normal incidence (UNE-EN 410), typical clear products.
 FRAMES = {
     "wood": {"es": "madera", "en": "wood", "u": 2.2, "psi": "wood"},
     "pvc": {"es": "PVC (tres cámaras)", "en": "PVC (three chambers)", "u": 1.8, "psi": "wood"},
