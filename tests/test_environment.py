@@ -162,14 +162,56 @@ def test_zones():
     assert all(0.0 <= layout.rocky(x, y) <= 1.0 for x, y in far)
 
 
-def test_forest_belt_is_outside_the_garden_and_not_in_front_of_the_camera():
+def test_forest_belt_is_outside_the_garden():
     layout = Layout(cottage())
     belt = layout.forest_belt()
     assert len(belt) > 10
     for tree in belt:
-        dx, dy = tree["x"] - layout.centre[0], tree["y"] - layout.centre[1]
-        assert math.hypot(dx, dy) > layout.garden
-        assert (dx * layout_mod.VIEW[0] + dy * layout_mod.VIEW[1]) / math.hypot(dx, dy) <= 0.25
+        assert layout.centre_distance(tree["x"], tree["y"]) > layout.garden
+
+
+def _blocked(layout, tree, camera, target) -> bool:
+    """Does the segment camera -> target go through the tree (a cylinder of its crown)?"""
+    top, crown = layout_mod.TREE_SIZE[tree["kind"]]
+    top, crown = tree["z"] + top * tree["scale"], crown * tree["scale"] * 0.9
+    for i in range(1, 250):
+        t = i / 250.0
+        x, y, z = (c + (g - c) * t for c, g in zip(camera, target))
+        if z < top and math.hypot(x - tree["x"], y - tree["y"]) < crown:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("name,count", [("small_house", 6), ("cottage", 8), ("cottage", 20),
+                                        ("medieval_house", 10)])
+def test_no_tree_hides_the_house_from_the_camera_orbit(name, count):
+    """A clearing all around: from every point of the orbit the house and its pad are in
+    sight (the corners and the middles of the pad's edges, the eaves)."""
+    house = House.load(os.path.join(EXAMPLES, f"{name}.json"))
+    house.tree_count = count
+    layout = Layout(house)
+    trees = layout.trees() + layout.forest_belt()
+    assert len(trees) > count
+    px0, py0, px1, py1 = layout.pad
+    xs, ys = (px0, (px0 + px1) / 2, px1), (py0, (py0 + py1) / 2, py1)
+    edge = [(x, y) for x in xs for y in ys if (x, y) != (xs[1], ys[1])]
+    targets = [(x, y, 0.05) for x, y in edge] + [(x, y, house.total_height) for x, y in edge]
+    cx, cy = layout.centre
+    near = [t for t in trees if layout.centre_distance(t["x"], t["y"]) < layout.orbit_radius]
+    for step in range(36):
+        a = math.radians(step * 10)
+        camera = (cx + layout.orbit_radius * math.cos(a), cy + layout.orbit_radius * math.sin(a),
+                  layout.orbit_height)
+        for tree in near:
+            for target in targets:
+                assert not _blocked(layout, tree, camera, target), (step * 10, tree, target)
+
+
+def test_the_orbit_ring_frames_the_house_from_above_the_trees():
+    layout = Layout(cottage())
+    lo, hi = layout_mod.house_bounds(layout.house)
+    assert layout.orbit_radius > max(hi[0] - lo[0], hi[1] - lo[1])
+    assert layout.orbit_height > hi[2] + 2 * max(top for top, _ in layout_mod.TREE_SIZE.values())
 
 
 def test_props_stand_on_the_ground():

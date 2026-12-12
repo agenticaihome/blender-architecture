@@ -27,9 +27,19 @@ from typing import Dict, List, Optional, Tuple
 PAD = 1.2
 #: Width of the path.
 PATH_WIDTH = 1.25
-#: Direction (x, y) from the house to the camera: nothing tall is placed right in
-#: front of the house on this side, so trees never hide it in the diorama view.
-VIEW = (math.cos(math.radians(-125.0)), math.sin(math.radians(-125.0)))
+#: The camera (shared with ``generator.setup_camera_and_light``): elevation (degrees),
+#: lens and sensor (mm). The static render looks from ``VIEW_AZIMUTH`` (degrees from +X,
+#: counter-clockwise); the animation orbits at the same distance and height all around
+#: the house and ends there.
+CAMERA_ELEVATION = 42.0
+CAMERA_LENS = 50.0
+CAMERA_SENSOR = 36.0
+VIEW_AZIMUTH = -125.0
+#: Direction (x, y) from the house to the camera of the static render.
+VIEW = (math.cos(math.radians(VIEW_AZIMUTH)), math.sin(math.radians(VIEW_AZIMUTH)))
+
+#: (top, crown radius) of each tree prototype at scale 1, metres (see assets.build_assets).
+TREE_SIZE = {"tree_round": (3.6, 1.6), "tree_round_b": (4.1, 1.0), "tree_pine": (4.0, 1.4)}
 
 #: Kinds of props, in the order of the prototypes instanced by Geometry Nodes.
 KINDS = ("tree_round", "tree_round_b", "tree_pine", "bush", "rock", "rock_b", "path_stone",
@@ -80,6 +90,29 @@ def fbm(x: float, y: float, seed: int, octaves: int = 4) -> float:
 
 
 # ---------------------------------------------------------------------------
+# the camera
+# ---------------------------------------------------------------------------
+
+
+def camera_distance(radius: float, aspect: float, zoom: float = 1.0) -> float:
+    """Distance from the centre of the house at which its bounding sphere fits the frame.
+
+    ``aspect`` is height / width of the image; the narrower field of view decides.
+    """
+    fov = 2.0 * math.atan(CAMERA_SENSOR / 2.0 / CAMERA_LENS)
+    vfov = 2.0 * math.atan(math.tan(fov / 2.0) * aspect)
+    return radius / math.tan(min(fov, vfov) / 2.0) * 1.25 / max(0.1, float(zoom))
+
+
+def house_bounds(house) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    """Box (low, high corners) of the building: footprint + roof overhang, ground to ridge."""
+    x0, y0, x1, y1 = house.footprint()
+    over = max(0.0, float(house.roof.overhang))
+    top = float(house.total_height) + float(house.roof_height())
+    return (x0 - over, y0 - over, 0.0), (x1 + over, y1 + over, top)
+
+
+# ---------------------------------------------------------------------------
 # the layout
 # ---------------------------------------------------------------------------
 
@@ -117,6 +150,14 @@ class Layout:
                           max(x1 - x0, y1 - y0) / 2.0 + PAD + self.margin + 3.0)
         self.door = self._front_door()
         self.path = self._path() if terrain.path and self.door else []
+        # The ring the camera orbits on (horizontal radius, height): framed for a square
+        # image, the closest the camera ever gets, so wider images are only safer.
+        lo, hi = house_bounds(house)
+        radius = max(math.dist(lo, hi) / 2.0, 1.0)
+        distance = camera_distance(radius, aspect=1.0)
+        elevation = math.radians(CAMERA_ELEVATION)
+        self.orbit_radius = distance * math.cos(elevation)
+        self.orbit_height = (lo[2] + hi[2]) / 2.0 + distance * math.sin(elevation)
 
     # -- distances and masks -------------------------------------------------
     def pad_distance(self, x: float, y: float) -> float:
@@ -218,19 +259,41 @@ class Layout:
         return all(math.hypot(x - a, y - b) >= gap for a, b in taken)
 
     def _in_view(self, x: float, y: float) -> bool:
-        """In front of the house, on the camera side, close enough to hide it."""
+        """In front of the house on the side of the static camera: its foreground stays a lawn."""
         dx, dy = x - self.centre[0], y - self.centre[1]
         length = math.hypot(dx, dy) or 1.0
         facing = (dx * VIEW[0] + dy * VIEW[1]) / length
         return facing > 0.45 and self.pad_distance(x, y) < self.margin + 6.0
 
+    def hides_house(self, x: float, y: float, kind: str, scale: float) -> bool:
+        """Would a tree here hide the house or the flat pad around it from the orbit?
+
+        The worst camera is the one right behind the tree; the tree is fine when its top
+        stays under the line from that camera to the nearest edge of the pad (so the
+        walls, the doorstep and the bushes along them are in sight). This clears a ring
+        all around the house, wider for taller trees, from wherever the camera looks.
+        """
+        distance = self.centre_distance(x, y)
+        if distance >= self.orbit_radius:
+            return False  # behind (below) the camera, never between it and the house
+        top, crown = TREE_SIZE.get(kind, (4.0, 1.5))
+        gap = self.pad_distance(x, y)  # from the tree to the edge of the pad
+        reach = self.orbit_radius - (distance - gap)  # from the pad to the camera
+        sight = self.orbit_height * max(0.0, gap - crown * scale) / max(reach, 1e-6)
+        return self.height(x, y) + top * scale > sight
+
     def trees(self) -> List[Dict]:
-        """Exactly ``house.tree_count`` trees, denser in the forest zones."""
+        """Exactly ``house.tree_count`` trees, denser in the forest zones.
+
+        None hides the house from the orbiting camera (:meth:`hides_house`) and none
+        stands in the foreground of the static view, unless the garden is too small for
+        that many trees (last pass).
+        """
         count = max(0, int(self.house.tree_count))
         rng = random.Random(self.seed * 7919 + 17)
         reach = self.garden
         out, taken = [], []
-        for relaxed in (False, True):
+        for strict, keep_view in ((True, True), (False, True), (False, False)):
             for _ in range(6000):
                 if len(out) >= count:
                     break
@@ -240,17 +303,17 @@ class Layout:
                     continue
                 if self.path and self.path_distance(x, y) < 1.8:
                     continue
-                if not self._free(x, y, taken, 2.2 if relaxed else 2.6):
+                if not self._free(x, y, taken, 2.6 if strict else 2.2):
                     continue
-                if not relaxed:
-                    if self._in_view(x, y):
-                        continue
-                    if rng.random() > 0.12 + 0.88 * self.forest(x, y):
-                        continue
+                if strict and rng.random() > 0.12 + 0.88 * self.forest(x, y):
+                    continue
                 pine = rng.random() < 0.2 + 0.45 * self.forest(x, y)
                 kind = "tree_pine" if pine else ("tree_round", "tree_round_b")[rng.random() < 0.5]
+                scale = rng.uniform(0.8, 1.3)
+                if keep_view and (self._in_view(x, y) or self.hides_house(x, y, kind, scale)):
+                    continue
                 taken.append((x, y))
-                out.append(self._prop(kind, x, y, rng.uniform(0.8, 1.3), rng))
+                out.append(self._prop(kind, x, y, scale, rng))
         return out
 
     def bushes(self) -> List[Dict]:
@@ -331,7 +394,7 @@ class Layout:
         return out
 
     def forest_belt(self) -> List[Dict]:
-        """The woods around the garden: denser in the forest zones, none on the camera side."""
+        """The woods around the garden, denser in the forest zones; none hides the house."""
         rng = random.Random(self.seed * 4421 + 23)
         step = 3.2
         out = []
@@ -344,16 +407,16 @@ class Layout:
                     continue
                 if max(abs(x - self.centre[0]), abs(y - self.centre[1])) > self.half - 1.0:
                     continue
-                dx, dy = x - self.centre[0], y - self.centre[1]
-                if (dx * VIEW[0] + dy * VIEW[1]) / (math.hypot(dx, dy) or 1.0) > 0.25:
-                    continue
                 if self.path and self.path_distance(x, y) < 2.0:
                     continue
                 if rng.random() > 0.3 + 0.7 * self.forest(x, y):
                     continue
                 pine = rng.random() < 0.35 + 0.4 * self.forest(x, y)
                 kind = "tree_pine" if pine else ("tree_round", "tree_round_b")[rng.random() < 0.5]
-                out.append(self._prop(kind, x, y, rng.uniform(0.9, 1.5), rng))
+                scale = rng.uniform(0.9, 1.5)
+                if self.hides_house(x, y, kind, scale):
+                    continue
+                out.append(self._prop(kind, x, y, scale, rng))
         return out
 
     def props(self) -> List[Dict]:
