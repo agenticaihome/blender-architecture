@@ -68,6 +68,10 @@ def generate_house(
     if validate:
         house.validate()
 
+    # the construction animation lives on the objects, the sun, the sky and the scene
+    from ..animation import animate as animate_mod
+
+    animate_mod.clear_animation(scene)
     common.clear_house(scene)
 
     walls_coll = common.get_subcollection("Walls", scene)
