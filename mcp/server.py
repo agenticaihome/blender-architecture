@@ -34,10 +34,11 @@ for path in (os.path.join(REPO, "service"), REPO):
 
 from app import architect as arch  # noqa: E402
 from app import commands, tools  # noqa: E402
-from blender.model import edits  # noqa: E402
+from blender.model import construction, edits  # noqa: E402
+from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
@@ -125,6 +126,12 @@ class HouseSession:
 
     def tool_get_house(self):
         return self.state()
+
+    def tool_get_construction(self, materials=False):
+        data = dict({"summary": self.architect.summary()}, **construction.report(self.architect.house))
+        if materials:
+            data["materials"] = physics_materials.table()
+        return data
 
     def tool_undo(self, steps=1):
         names = self.architect.undo_steps(steps)

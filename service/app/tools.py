@@ -6,7 +6,8 @@ a command is ``{"action": <tool name>, <tool arguments>...}``, and its JSON Sche
 input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 """
 
-from blender.model import edits
+from blender.model import construction, edits
+from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
 
@@ -64,6 +65,22 @@ TOOLS = [
      "description": "The current house: a summary and its JSON model (mcp/schemas/house_schema.json).",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
      "outputSchema": HOUSE_OUT, "annotations": {"readOnlyHint": True}},
+    {"name": "get_construction", "title": "Get the construction",
+     "description": "What the house is made of: the layers of each element (exterior and "
+                    "interior walls, roof, ground floor, floors between storeys) with their "
+                    "thermal resistance and U value (CTE DA DB-HE/1), the windows (Uw by ISO "
+                    "10077-1, g), the doors and the site (CTE climate zone). explicit false: "
+                    "the house has no construction yet and these are the defaults of its style. "
+                    "materials lists the material library (lambda, density, heat capacity, mu).",
+     "inputSchema": {"type": "object", "properties": {
+         "materials": {"type": "boolean", "default": False}}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "explicit": {"type": "boolean"},
+         "elements": {"type": "object"}, "window": {"type": "object"},
+         "door_u": {"type": "number"}, "site": {"type": "object"},
+         "materials": {"type": "object"}},
+         "required": ["summary", "elements", "window", "site"]},
+     "annotations": {"readOnlyHint": True}},
     {"name": "create_house", "title": "Create a house",
      "description": "Start a new house: 10 x 8 m with one floor, or an example, then apply the "
                     "optional changes. The old house can come back with undo.",
@@ -147,6 +164,17 @@ def _tool(name, title, description, properties, required=()):
             "outputSchema": HOUSE_OUT}
 
 
+ELEMENT = {"type": "string", "enum": list(construction.ELEMENTS),
+           "description": "exterior_wall (default), interior_wall, roof, ground_floor or "
+                          "intermediate_floor."}
+LAYERS = {"type": "array", "minItems": 1, "maxItems": construction.MAX_LAYERS,
+          "description": "From the outside (or below) to the inside (or above).",
+          "items": {"type": "object", "properties": {
+              "material": {"type": "string", "enum": list(materials.MATERIALS) + [materials.AIR_GAP]},
+              "thickness": dict(NUMBER, description="Metres (0.001 to 1).")},
+              "required": ["material", "thickness"], "additionalProperties": False}}
+INSULATIONS = [k for k, m in materials.MATERIALS.items() if m.group == "insulation"]
+STRUCTURES = [k for k, m in materials.MATERIALS.items() if m.group not in ("insulation", "membrane")]
 ROOF = {"pitch": dict(NUMBER, description="Degrees, 10 to 60."),
         "overhang": dict(NUMBER, description="Metres past the walls, 0 to 2."),
         "thickness": dict(NUMBER, description="Metres, 0.05 to 0.5."),
@@ -252,6 +280,50 @@ MODEL_TOOLS = [
     _tool("add_path", "Add the path",
           "The path from the front door to the edge of the terrain (path false takes it away).",
           {"path": {"type": "boolean", "default": True}}),
+    # construction and site (blender/model/construction.py): the walls are as thick as their
+    # assembly, and the studies read them
+    _tool("set_assembly", "Set the layers of an element",
+          "What an element is made of: its layers from the outside (or below) to the inside (or "
+          "above), or preset: the construction of a style (of that element, or of all of them "
+          "and the windows when element is not given). The exterior and interior walls of the "
+          "house become as thick as their layers.",
+          {"element": ELEMENT, "layers": LAYERS,
+           "preset": {"type": "string", "enum": ["cottage", "medieval", "modern"]}}),
+    _tool("set_insulation", "Set the insulation",
+          "thickness metres of insulation in an element (default the exterior walls); 0 takes "
+          "it away. Without insulation yet, it goes just inside the main layer. The walls grow "
+          "or shrink with it.",
+          {"element": ELEMENT, "thickness": dict(NUMBER, description="Metres, 0 to 0.4."),
+           "material": {"type": "string", "enum": INSULATIONS}}, ["thickness"]),
+    _tool("set_structure", "Set the main material",
+          "The material (and thickness) of the main layer of an element (default the exterior "
+          "walls): brick, stone, concrete, wood... Stone on the exterior walls turns the stones "
+          "of the render on (stone_walls), another material turns them off.",
+          {"element": ELEMENT, "material": {"type": "string", "enum": STRUCTURES},
+           "thickness": dict(NUMBER, description="Metres.")}, ["material"]),
+    _tool("set_windows", "Set the windows",
+          "The glazing and the frame of all the windows (or measured u and g of the product), "
+          "and the U of the doors.",
+          {"glazing": {"type": "string", "enum": list(materials.GLAZINGS)},
+           "frame": {"type": "string", "enum": list(materials.FRAMES)},
+           "frame_fraction": dict(NUMBER, description="Share of the window that is frame, "
+                                                      "0.05 to 0.6 (default 0.25)."),
+           "u": dict(NUMBER, description="Measured U of the window, W/m2K."),
+           "g": dict(NUMBER, description="Measured g (solar factor) of the glazing."),
+           "door_u": dict(NUMBER, description="U of the exterior doors, W/m2K.")}),
+    _tool("set_site", "Set the site",
+          "Where the house is (CTE DB-HE climate zone, directly or from a Spanish province and "
+          "altitude), where north is, and how airtight it is.",
+          {"zone": {"type": "string", "description": "CTE climate zone: A3, B4, C2, D3, E1, "
+                                                     "alfa3... (wins over province)."},
+           "province": {"type": "string", "description": "A Spanish province (or its capital)."},
+           "altitude": dict(NUMBER, description="Metres above sea level (default: the capital's)."),
+           "north": dict(NUMBER, description="Azimuth of the model's +y (north side), degrees "
+                                             "clockwise from true north."),
+           "facing": {"type": "string", "enum": list(construction.FACING),
+                      "description": "Instead of north: where the front (south side) faces."},
+           "n50": dict(NUMBER, description="Air changes per hour at 50 Pa."),
+           "q50": dict(NUMBER, description="Air permeability at 50 Pa, m3/h per m2 of envelope.")}),
 ]
 _at = [t["name"] for t in TOOLS].index("create_house") + 1
 TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house

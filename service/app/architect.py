@@ -19,7 +19,8 @@ import json
 import os
 import re
 
-from blender.model import House, edits
+from blender.model import House, construction, edits
+from blender.physics import climate, materials
 from blender.model.edits import (EXAMPLES, MAX_FLOORS, OPS, STYLES, add_window,  # noqa: F401
                                  check_side, load_example, new_house, remove_window, set_area,
                                  set_floor_count, set_floor_height, set_floors, set_name,
@@ -36,7 +37,8 @@ SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|ancha|fondo|tejado|ventana|v
                      r"anade|pon|ponle|quiero|haz|hazla|muestra|ensename|mas|metros?|con|una|dos|tres|anima|"
                      r"construccion|construyela|puerta|puertas|terreno|camino|hierba|rocas|alero|relieve|grosor|"
                      r"pared|paredes|salon|cocina|dormitorio|porche|bano|mueve|divide|entre|norte|sur|oeste|"
-                     r"grande|grandes|inclinado|cual|el|la|los|las|del|al)\b")
+                     r"grande|grandes|inclinado|cual|el|la|los|las|del|al|aislamiento|fachadas?|ladrillo|hormigon|vidrio|"
+                     r"zona|orientada|materiales|envolvente|tabiques|cubierta|madera)\b")
 ENGLISH = re.compile(r"\b(the|house|floors?|render|width|depth|please|add|with|and|make|wider|bigger|"
                      r"kitchen|room|rooms|door|window|windows|redo|move|remove|steeper|it)\b")
 LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "planta(s)"),
@@ -56,7 +58,17 @@ LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "plant
              (r"\bno path\b", "sin camino"), (r"\bpath\b", "camino"), (r"\bno grass\b", "sin hierba"),
              (r"\bgrass\b", "hierba"), (r"\brocks\b", "rocas"), (r"\brelief\b", "relieve"),
              (r"\bterrain\b", "terreno"), (r"\bloaded\b", "cargada"),
-             (r"\bexample\b", "ejemplo"), (r"\bnew house\b", "casa nueva"), (r"\bname\b", "nombre")]
+             (r"\bexample\b", "ejemplo"), (r"\bnew house\b", "casa nueva"), (r"\bname\b", "nombre"),
+             (r"\bconstruction of\b", "construcción de"), (r"\bexterior_wall\b", "fachadas"),
+             (r"\binterior_wall\b", "tabiques"), (r"\bground_floor\b", "suelo"),
+             (r"\bintermediate_floor\b", "forjados"), (r"\bexterior walls\b", "fachadas"),
+             (r"\binterior walls\b", "tabiques"), (r"\bwithout insulation\b", "sin aislamiento"),
+             (r"\bcm of\b", "cm de"), (r"\bm thick\b", "m de espesor"), (r"\bwindows:", "ventanas:"),
+             (r"\bframe\b", "marco de"), (r"\bsite:", "emplazamiento:"),
+             (r"\bclimate zone\b", "zona climática"), (r"\bnorth (\S+) deg\b", r"norte a \1°"),
+             (r"\bzone\b", "zona")] + [
+    (r"(?<!\w)%s(?!\w)" % re.escape(m.en.lower()), m.es.lower()) for m in materials.MATERIALS.values()] + [
+    (r"(?<!\w)%s(?!\w)" % re.escape(v["en"]), v["es"]) for v in list(materials.GLAZINGS.values()) + list(materials.FRAMES.values())]
 MAX_SIDE = edits.MAX_SIDE
 
 
@@ -79,7 +91,9 @@ T = {
         "- *terrain 60*, *relief 1.5*, *no path*, *no grass*, *20 rocks*, *add 2 trees*\n"
         "- *example cottage* or *example medieval*, or paste a house JSON\n"
         "- *render* (or *render draft* / *render high*)\n"
-        "- *animate the construction*: a short video of the house being built (MP4)",
+        "- *animate the construction*: a short video of the house being built (MP4)\n"
+        "- *8 cm of insulation on the walls*, *set the walls to brick with mineral wool*, *triple glazing*, "
+        "*PVC frames*, *in Burgos at 900 m*, *climate zone D3*, *facing north*, *n50 3*, *what is it made of?*",
         "Diseño una casa pequeña y la renderizo con Blender (Cycles, en las CPU del nodo).\n\n"
         "Dime lo que quieres, por ejemplo:\n"
         "- *Una casa de 120 m2 con dos plantas y tres dormitorios, y renderiza*\n"
@@ -91,7 +105,10 @@ T = {
         "- *terreno 60*, *relieve 1.5*, *sin camino*, *sin hierba*, *20 rocas*, *añade 2 árboles*\n"
         "- *ejemplo cottage* o *ejemplo medieval*, o pega un JSON de casa\n"
         "- *renderiza* (o *renderiza borrador* / *renderiza alta*)\n"
-        "- *anima la construcción*: un vídeo corto de la casa construyéndose (MP4)"),
+        "- *anima la construcción*: un vídeo corto de la casa construyéndose (MP4)\n"
+        "- *pon 8 cm de aislamiento en las fachadas*, *paredes de ladrillo con lana mineral*, *triple vidrio*, "
+        "*carpintería de PVC*, *en Burgos a 900 m*, *zona climática D3*, *orientada al norte*, *n50 de 3*, "
+        "*¿de qué está hecha?*"),
     "unknown": ("I did not understand that. Here is what I can do.",
                 "No lo he entendido. Esto es lo que sé hacer."),
     "changed": ("Done: %s.", "Hecho: %s."),
@@ -108,6 +125,18 @@ T = {
     "refused": ("Refused: %d command(s)", "Rechazado: %d orden(es)"),
     "k_redo": ("Redo", "Rehacer"), "say_redo": ("Redo", "Rehacer"),
     "w_history": ("Undo / redo", "Deshacer / rehacer"),
+    "w_shell": ("Envelope U (W/m2K)", "Envolvente U (W/m2K)"),
+    "shell": ("walls %s · roof %s · windows %s · zone %s", "fachadas %s · cubierta %s · ventanas %s · zona %s"),
+    "c_title": ("Construction of the house%s", "Construcción de la casa%s"),
+    "c_default": (" (defaults of the style: say what it is made of to change them)",
+                  " (la del estilo, por defecto: di de qué está hecha para cambiarla)"),
+    "c_head": (("Element", "Layers (outside → inside)", "cm", "U W/m2K"),
+               ("Elemento", "Capas (exterior → interior)", "cm", "U W/m2K")),
+    "c_window": ("Windows", "Ventanas"), "c_door": ("Doors", "Puertas"),
+    "c_site": ("Site: climate zone %s%s, north at %s°. These U values follow CTE DA DB-HE/1 and are "
+               "estimates, not a certified CTE compliance check.",
+               "Emplazamiento: zona climática %s%s, norte a %s°. Las U siguen el DA DB-HE/1 del CTE y son "
+               "estimaciones, no una comprobación certificada del CTE."),
     "loaded": ("Loaded the house JSON: %s.", "He cargado el JSON de la casa: %s."),
     "badjson": ("That JSON is not a house I can build: %s.", "Ese JSON no es una casa que pueda construir: %s."),
     "rendering": ("Rendering %s (%s, %dx%d, %d samples)...\n", "Renderizando %s (%s, %dx%d, %d muestras)...\n"),
@@ -199,9 +228,51 @@ class Architect:
             (self.t("w_open"), "%d / %d" % (doors, windows)),
             (self.t("w_env"), "%d / %d" % (h.tree_count, h.seed)),
             (self.t("w_history"), "%d / %d" % (len(self.history.undo), len(self.history.redo))),
+            (self.t("w_shell"), self.shell()),
         ]
         cells = "".join("<tr><th>%s</th><td>%s</td></tr>" % (html.escape(a), html.escape(b)) for a, b in rows)
         return "```html\n<div><h4>%s</h4><table>%s</table></div>\n```" % (html.escape(h.name), cells)
+
+    def shell(self):
+        """The U values of the envelope in one line (the widget)."""
+        r = construction.report(self.house)
+        e = r["elements"]
+        return self.t("shell", "%.2f" % e["exterior_wall"]["u"], "%.2f" % e["roof"]["u"],
+                      "%.2f" % r["window"]["u_window"], r["site"]["zone_label"])
+
+    # -- the studies (a question about the house, answered with a table) ----------------------
+
+    def study(self, kind):
+        return getattr(self, "study_" + kind)()
+
+    def study_construction(self):
+        """The layers of each element and its U value (construction.report)."""
+        r = construction.report(self.house)
+        e = html.escape
+        lang = self.lang
+        rows = []
+        for element in construction.ELEMENTS:
+            data = r["elements"][element]
+            layers = " + ".join("%s %s" % (("%.1f" % (l["thickness"] * 100)).rstrip("0").rstrip("."),
+                                           l["name"].lower() if lang else
+                                           (materials.MATERIALS[l["material"]].en.lower()
+                                            if l["material"] in materials.MATERIALS else "air gap"))
+                                for l in data["layers"])
+            rows.append((construction.ELEMENT_NAMES[element][lang], layers,
+                         ("%.1f" % (data["thickness"] * 100)).rstrip("0").rstrip("."), "%.2f" % data["u"]))
+        w = r["window"]
+        rows.append((self.t("c_window"), w["description"] if lang else
+                     construction.effective(self.house).window.describe(0), "", "%.2f" % w["u_window"]))
+        rows.append((self.t("c_door"), "", "", "%.2f" % r["door_u"]))
+        head = "".join("<th>%s</th>" % e(h) for h in T["c_head"][lang])
+        body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % e(str(v)) for v in row) for row in rows)
+        site = r["site"]
+        where = ""
+        if site.get("province"):
+            where = " (%s%s)" % (site["province"], ", %g m" % site["altitude"] if site.get("altitude") is not None else "")
+        title = self.t("c_title", "" if r["explicit"] else self.t("c_default"))
+        return "```html\n<div><h4>%s</h4><table><tr>%s</tr>%s</table><p>%s</p></div>\n```" % (
+            e(title), head, body, e(self.t("c_site", site["zone_label"], where, "%g" % site["north"])))
 
     def keyboard(self):
         h = self.house
@@ -263,6 +334,8 @@ class Architect:
             lines.append(note)
         if plan.get("commands"):
             lines.append(self.commands_block(plan["commands"], plan.get("refused")))
+        if plan.get("study"):
+            lines.append(self.study(plan["study"]))
         if plan.get("json"):
             lines.append(self.t("json"))
             lines.append("```json\n%s\n```" % self.house.to_json())
@@ -352,7 +425,7 @@ class Architect:
         if u.question:
             plan["question"] = u.question
             return plan
-        plan.update((k, getattr(u, k)) for k in ("json", "render", "animate") if getattr(u, k))
+        plan.update((k, getattr(u, k)) for k in ("json", "render", "animate", "study") if getattr(u, k))
         if u.commands:
             plan["commands"] = u.commands
             try:
@@ -368,7 +441,7 @@ class Architect:
                 plan["notes"].insert(0, self.t("changed", self.local(", ".join(changes))))
             else:
                 plan["notes"].append(self.t("nochange"))
-        elif not plan.get("render") and not plan.get("animate") and not plan.get("json") \
+        elif not plan.get("render") and not plan.get("animate") and not plan.get("json") and not plan.get("study") \
                 and not plan["notes"]:
             plan["help"] = plan["unknown"] = True
         return plan

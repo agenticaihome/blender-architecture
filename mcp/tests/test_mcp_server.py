@@ -83,14 +83,15 @@ def test_initialize_and_list_tools(session):
         == server.PROTOCOLS[0]
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
-    assert names == ["get_house", "create_house", "delete_house", "modify_house", "set_house_json",
+    assert names == ["get_house", "get_construction", "create_house", "delete_house", "modify_house", "set_house_json",
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
-                     "add_tree", "add_vegetation", "add_path", "render_house", "animate_house",
+                     "add_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
+                     "set_structure", "set_windows", "set_site", "render_house", "animate_house",
                      "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[9:-3]:  # the tools of README 18 can render after the change
+    for name in names[10:-3]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -223,7 +224,9 @@ def test_structured_content_matches_the_output_schema(session):
              ("interpret", {"text": "añade un porche y ponle una puerta"}),
              ("interpret", {"text": "pon ventanas en el salón"}),
              ("execute_commands", {"commands": [{"action": "add_door"}]}),
-             ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1})]
+             ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1}),
+             ("get_construction", {"materials": True}), ("set_insulation", {"thickness": 0.1}),
+             ("set_site", {"province": "Burgos"})]
     for tool, arguments in calls:
         result = call(session, tool, **arguments)
         assert not result["isError"], (tool, result["content"][0]["text"])
@@ -383,3 +386,35 @@ def test_render_draft_with_blender(tmp_path):
     files = result["structuredContent"]["render"]["files"]
     assert set(files) == {"png", "json", "blend", "glb"}
     assert open(files["png"], "rb").read(8) == PNG[:8] and open(files["glb"], "rb").read(4) == b"glTF"
+
+
+def test_construction_tools(session):
+    """The construction and the site: tools, commands, one undo step, the walls follow."""
+    c = call(session, "get_construction")["structuredContent"]
+    assert c["explicit"] is False and c["site"]["zone_resolved"] == "D3"
+    assert set(c["elements"]) == {"exterior_wall", "interior_wall", "roof", "ground_floor",
+                                  "intermediate_floor"}
+    result = call(session, "set_insulation", thickness=0.12, material="xps")
+    assert not result["isError"], result["content"][0]["text"]
+    house = result["structuredContent"]["house"]
+    assert house["construction"]["exterior_wall"][1] == {"material": "xps", "thickness": 0.12}
+    assert house["floors"][0]["wall_thickness"] == 0.29
+    after = call(session, "get_construction")["structuredContent"]
+    assert after["explicit"] is True
+    assert after["elements"]["exterior_wall"]["u"] < c["elements"]["exterior_wall"]["u"]
+    batch = call(session, "execute_commands", commands=[
+        {"action": "set_structure", "material": "concrete", "thickness": 0.2},
+        {"action": "set_windows", "glazing": "triple_low_e", "frame": "pvc"},
+        {"action": "set_site", "zone": "E1", "facing": "north"}])
+    assert not batch["isError"], batch["content"][0]["text"]
+    assert batch["structuredContent"]["house"]["site"] == {"north": 180.0, "zone": "E1"}
+    call(session, "undo")
+    assert call(session, "get_house")["structuredContent"]["house"]["floors"][0]["wall_thickness"] == 0.29
+    bad = call(session, "set_insulation", thickness=0.1, material="granite")
+    assert bad["isError"]
+    bad = call(session, "set_site", zone="Z9")
+    assert bad["isError"] and "zone" in bad["content"][0]["text"]
+    said = call(session, "interpret", text="pon 10 cm de lana mineral en el tejado y triple vidrio")
+    assert said["structuredContent"]["commands"] == [
+        {"action": "set_insulation", "element": "roof", "thickness": 0.1, "material": "mineral_wool"},
+        {"action": "set_windows", "glazing": "triple_low_e"}]

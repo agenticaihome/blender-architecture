@@ -180,3 +180,38 @@ def test_a_parser_can_be_replaced():
     u = intents.understand("whatever", house(), parser=Fixed())
     with pytest.raises(cmds.CommandError):
         cmds.execute(house(), u.commands, EXAMPLES)
+
+
+@pytest.mark.parametrize("text, lang, commands", [
+    ("pon 8 cm de aislamiento en las fachadas", 1,
+     [{"action": "set_insulation", "element": "exterior_wall", "thickness": 0.08}]),
+    ("set the walls to brick with mineral wool", 0,
+     [{"action": "set_structure", "element": "exterior_wall", "material": "brick_perforated"},
+      {"action": "set_insulation", "element": "exterior_wall", "material": "mineral_wool", "thickness": 0.08}]),
+    ("10 cm de lana mineral en el tejado", 1,
+     [{"action": "set_insulation", "element": "roof", "thickness": 0.1, "material": "mineral_wool"}]),
+    ("sin aislamiento en el suelo", 1, [{"action": "set_insulation", "element": "ground_floor", "thickness": 0.0}]),
+    ("muros de hormigón de 20 cm", 1,
+     [{"action": "set_structure", "element": "exterior_wall", "material": "concrete", "thickness": 0.2}]),
+    ("ventanas de triple vidrio con carpintería de PVC", 1,
+     [{"action": "set_windows", "glazing": "triple_low_e", "frame": "pvc"}]),
+    ("double glazing with wooden frames", 0, [{"action": "set_windows", "glazing": "double", "frame": "wood"}]),
+    ("la casa está en Burgos a 900 m", 1, [{"action": "set_site", "province": "Burgos", "altitude": 900.0}]),
+    ("zona climática d3, orientada al norte", 1, [{"action": "set_site", "zone": "D3", "facing": "north"}]),
+    ("in Madrid at 700 m, facing south", 0,
+     [{"action": "set_site", "province": "Madrid", "altitude": 700.0, "facing": "south"}]),
+    ("n50 de 3", 1, [{"action": "set_site", "n50": 3.0}]),
+    # "muros de piedra" stays the stones of the render
+    ("muros de piedra", 1, [{"action": "modify_house", "stone_walls": True}]),
+])
+def test_construction_sentences(text, lang, commands):
+    u = understand(text, lang)
+    assert u.commands == commands
+    done, _ = cmds.execute(house(), u.commands, EXAMPLES)
+    done.validate()
+
+
+def test_construction_question_is_a_study():
+    for text, lang in (("¿de qué está hecha?", 1), ("what is it made of?", 0), ("valores U", 1)):
+        u = understand(text, lang)
+        assert u.study == "construction" and u.commands == []

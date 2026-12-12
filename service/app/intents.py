@@ -25,7 +25,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from blender.model import edits
+from blender.model import construction, edits
+from blender.physics import climate, materials
 
 from . import commands as cmds
 
@@ -78,7 +79,38 @@ CREATE_HOUSE = re.compile(r"\b(?:(?:crea|create|quiero|i want|i would like|i'd l
                           r"build|construye|disena|design|dame|give me)\s+(?:una|a|an|me a)\s+"
                           r"(?:nueva\s+|new\s+)?(?:casa|house|home|cottage)|new house|nueva casa|"
                           r"casa nueva|empezar de nuevo|start again|reset)\b")
-MERGE = ("create_terrain", "modify_roof", "add_vegetation")
+MERGE = ("create_terrain", "modify_roof", "add_vegetation", "set_site", "set_windows")
+UNITS = {"cm": 0.01, "mm": 0.001, "m": 1.0}
+#: Questions about the house that the chat answers with a study (a table), no change.
+STUDIES = [
+    ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
+                     r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
+                     r"la construccion de la casa|informe de construccion)\b"),
+]
+
+
+def _words(keys):
+    return {w: k for k in keys for w in materials.WORDS[k].split("|")}
+
+
+MATERIAL_OF = _words(materials.WORDS)
+INSULATION = "|".join(sorted(_words(k for k in materials.WORDS if materials.MATERIALS[k].group == "insulation"),
+                             key=len, reverse=True))
+# "piedra" / "stone" alone stays the stones of the render (stone_walls); "caliza", "granito"...
+STRUCTURE = "|".join(sorted((w for w, k in MATERIAL_OF.items() if materials.MATERIALS[k].group not in
+                             ("insulation", "membrane") and w not in ("piedra", "stone")), key=len, reverse=True))
+ELEMENTS = [
+    ("interior_wall", r"tabiques?|paredes interiores|muros interiores|interior walls?|partitions?"),
+    ("intermediate_floor", r"forjados?|entre plantas|between (?:the )?floors|floors? between"),
+    ("ground_floor", r"suelos?|solera|planta baja|ground floor|floor slab|slab|floor"),
+    ("roof", r"tejado|cubierta|techo|roof"),
+    ("exterior_wall", r"fachadas?|muros exteriores|paredes exteriores|paredes|muros|exterior walls?|facades?|walls?"),
+]
+ELEMENT_WORDS = "|".join(w for _, w in ELEMENTS)
+PROVINCE = "|".join(re.escape(n) for n in climate.province_names())
+FACINGS = {"norte": "north", "sur": "south", "este": "east", "oeste": "west", "noreste": "northeast",
+           "noroeste": "northwest", "sureste": "southeast", "suroeste": "southwest"}
+FACINGS.update((v, v) for v in list(FACINGS.values()))
 IT = r"(?:ponle|anadele|agregale|dale|le|les|it|to it|in it|give it)"
 
 
@@ -139,12 +171,15 @@ class Understanding:
     undo: int = 0
     redo: int = 0
     notes: List[Tuple[str, str]] = field(default_factory=list)
+    #: A study of the house to show: construction (layers and U values), ...
+    study: Optional[str] = None
     focus: Optional[str] = None  # the room the message was last about
     raw: str = ""  # the text, for the sentences of a question
 
     def to_dict(self):
         other = {k: v for k, v in (("render", self.render), ("animate", self.animate),
                                    ("json", self.json), ("help", self.help), ("undo", self.undo),
+                                   ("study", self.study),
                                    ("redo", self.redo)) if v}
         if self.notes:
             other["notes"] = [n[self.lang] for n in self.notes]
@@ -282,6 +317,10 @@ class RuleParser(Parser):
                 u.animate = "high"
             elif re.search(r"\b(normal|better|mejor)\b", low):
                 u.animate = "normal"
+        for study, pattern in STUDIES:
+            if re.search(pattern, low):
+                u.study = study
+                break
         if re.search(r"\b(flat|plano|hip|cuatro aguas|tower|torre)\b", low):
             u.notes.append(("Only a gable roof exists for now (hip and flat roofs come later).",
                             "De momento solo hay tejado a dos aguas (a cuatro aguas y plano llegan después)."))
@@ -356,6 +395,7 @@ class RuleParser(Parser):
             if m:
                 out[-1].slots["style"] = "cottage"
 
+        self.construction(c, verb, h, add)
         self.walls(c, verb, h, add)
         self.rooms(c, verb, h, u, add)
         self.openings(c, verb, h, u, add)
@@ -368,6 +408,103 @@ class RuleParser(Parser):
             else:
                 add("modify_house", **ops)
         return out
+
+    # construction and site (blender/model/construction.py) ------------------------------------
+
+    def construction(self, c, verb, h, add):
+        """Insulation, the material of the walls, the windows, the site, the airtightness."""
+        # insulation: "8 cm de aislamiento", "10 cm of mineral wool", "sin aislamiento"
+        m = c.take(r"(?:\b(?:sin|quita(?:le)? el|elimina el|no|remove the|without)\s+(?:aislamiento|aislante|"
+                   r"insulation)\b)")
+        if m:
+            add("set_insulation", element=self.element(c), thickness=0.0)
+        else:
+            m = c.find(NUM + r"\s*(cm|mm|m)\s+(?:de\s+|of\s+)?(?:(?:aislamiento|aislante|insulation)"
+                       r"(?:\s+(?:de\s+|of\s+)?(?P<m1>" + INSULATION + r"))?|(?P<m2>" + INSULATION + r"))\b") \
+                or c.find(r"\b(?:aislamiento|aislante|insulation)(?:\s+(?:de\s+|of\s+)?(?P<m1>" + INSULATION +
+                          r"))?\s+(?:de\s+|of\s+)?" + NUM + r"\s*(cm|mm|m)\b")
+            if m:
+                value, unit = (m.group(1), m.group(2)) if m.re.pattern.startswith(NUM) else (m.group(2), m.group(3))
+                material = m.groupdict().get("m1") or m.groupdict().get("m2")
+                c.cut(m)
+                slots = {"element": self.element(c), "thickness": round(num(value) * UNITS[unit], 4)}
+                if material:
+                    slots["material"] = MATERIAL_OF[material]
+                add("set_insulation", **slots)
+        # the main material: "paredes de ladrillo", "set the walls to brick with mineral wool"
+        m = c.find(r"\b(?:" + ELEMENT_WORDS + r")\s+(?:de|of|in|en|to|a|al|como|as)\s+(?:(?:el|la|the)\s+)?(?P<s>" +
+                   STRUCTURE + r")\b(?:\s+(?:de\s+|of\s+)?" + NUM + r"\s*(?P<u>cm|mm|m)\b)?")
+        if m:
+            element = self.element(c, m.group(0))
+            c.cut(m)
+            slots = {"element": element, "material": MATERIAL_OF[m.group("s")]}
+            if m.group(2) or m.group("u"):
+                slots["thickness"] = round(num(m.group(m.re.groups - 1)) * UNITS[m.group("u")], 4)
+            add("set_structure", **slots)
+            n = c.take(r"\b(?:con|with|y|and|mas|plus)\s+(?P<m>" + INSULATION + r")\b")
+            if n:
+                add("set_insulation", element=element, material=MATERIAL_OF[n.group("m")])
+        # windows: glazing and frame
+        win = {}
+        for key, words in materials.GLAZING_WORDS.items():
+            m = c.take(r"(?:\b(?:las\s+|the\s+)?(?:ventanas?|windows?|ventanales?)\s+(?:de|con|with|to|a)\s+)?\b(?:" +
+                       words + r")\b")
+            if m:
+                win["glazing"] = key
+                break
+        for key, words in materials.FRAME_WORDS.items():
+            m = c.take(r"(?:\b(?:las\s+|the\s+)?(?:ventanas?|windows?|carpinterias?|marcos?|frames?)\s+"
+                       r"(?:de|con|with|to|in|en)\s+)?\b(?:" + words + r")\b(?:\s+(?:frames?|windows?))?")
+            if m:
+                win["frame"] = key
+                break
+        if win:
+            c.take(r"\b(?:las ventanas|ventanas|the windows|windows)\b")
+            add("set_windows", **win)
+        # the site
+        site = {}
+        m = c.take(r"\b(?:zona climatica|zona|climate zone|zone)\s*[:=]?\s*(alfa\s*[1-4]|α\s*[1-4]|[a-e]\s*[1-4]c?)\b")
+        if m:
+            site["zone"] = m.group(1).replace(" ", "").upper().replace("ALFA", "alfa")
+        m = c.find(r"\b(?:en|in|esta en|is in|located in|situada en|ubicada en)\s+(?P<p>" + PROVINCE + r")\b"
+                   r"(?:[\s,]+(?:a|at)\s+" + NUM + r"\s*m(?:etros|etres|eters)?\b)?")
+        if m:
+            c.cut(m)
+            site["province"] = climate.province(m.group("p"))
+            if m.group(2):
+                site["altitude"] = num(m.group(2))
+        m = c.take(NUM + r"\s*m(?:etros|etres|eters)?\s+(?:de altitud|de altura sobre el nivel del mar|sobre el nivel "
+                   r"del mar|above sea level|de altitud sobre el nivel del mar)\b") \
+            or c.take(r"\b(?:altitud|altitude)\s*(?:de|of|=|:)?\s*" + NUM + r"\s*m?\b")
+        if m:
+            site["altitude"] = num(m.group(1))
+        m = c.take(r"\b(?:orientada|orientado|mirando|mira|da|faces|facing|oriented)\s+(?:al|hacia el|a|to the|to)?\s*"
+                   r"(norte|sur|este|oeste|noreste|noroeste|sureste|suroeste|north|south|east|west|northeast|"
+                   r"northwest|southeast|southwest)\b")
+        if m:
+            site["facing"] = FACINGS[m.group(1)]
+            c.take(r"\b(?:la fachada principal|la fachada|la puerta|la casa|the front|the house|the door)\b")
+        m = c.take(r"\b(?:norte|north)\s+(?:a|at|=|:)\s*" + NUM + r"\s*(?:grados|degrees|deg|°)")
+        if m:
+            site["north"] = num(m.group(1))
+        for key in ("n50", "q50"):
+            m = c.take(r"\b" + key + r"\s*(?:de|of|=|:|a|is)?\s*" + NUM)
+            if m:
+                site[key] = num(m.group(1))
+        if site:
+            c.take(r"\b(?:la casa|the house|esta|is)\b")
+            add("set_site", **site)
+
+    def element(self, c, text=None):
+        """The construction element a clause speaks of (exterior walls when it does not say)."""
+        low = fold(text) if text is not None else c.low
+        for element, words in ELEMENTS:
+            m = re.search(r"\b(?:" + words + r")\b", low)
+            if m:
+                if text is None:
+                    c.cut(m)
+                return element
+        return "exterior_wall"
 
     # walls ---------------------------------------------------------------------------------
 
@@ -739,6 +876,13 @@ class RuleParser(Parser):
         if n == "wall_thickness":
             return [{"action": "modify_wall", "wall": f.walls()[0].id, "thickness": s["thickness"]}
                     for f in sorted(h.floors, key=lambda f: f.level)]
+        if n == "set_insulation" and "thickness" not in s:
+            # "paredes de ladrillo con lana mineral": the insulation it has, or 8 cm
+            a = construction.effective(h).assembly(s["element"])
+            i = a.insulation()
+            s["thickness"] = float(a.layers[i].thickness) if i is not None else 0.08
+        if n in construction.TOOLS:
+            return [dict({"action": n}, **s)]
         if n == "modify_roof":
             return [dict({"action": "modify_roof"}, **s)]
         if n == "terrain":

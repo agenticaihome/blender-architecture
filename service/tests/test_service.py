@@ -485,3 +485,20 @@ def test_grpc_connect_streams_events(stub):
             out.put(None)
             break
     assert kinds[0] == "subscription_ready" and "message_created" in kinds and "message_delta" in kinds
+
+
+def test_construction_from_the_chat_and_its_table(architect):
+    turn = say(architect, "pon 12 cm de aislamiento en las fachadas y ventanas de triple vidrio")
+    assert turn.text.startswith("Hecho: fachadas:") and "12 cm de lana mineral" in turn.text
+    assert "triple bajo emisivo" in turn.text
+    h = architect.house
+    assert h.floors[0].wall_thickness == pytest.approx(h.construction.exterior_wall.thickness)
+    turn = say(architect, "la casa está en Burgos a 900 m, orientada al norte")
+    assert "zona climática E1" in turn.text and "norte a 180°" in turn.text
+    turn = say(architect, "¿de qué está hecha?")
+    assert "Construcción de la casa</h4>" in turn.text and "<td>fachadas</td>" in turn.text
+    assert "zona climática E1 (Burgos, 900 m)" in turn.text and "Envolvente U" in turn.text
+    turn = say(architect, "deshacer 2")
+    assert architect.house.site is None
+    turn = say(architect, "what is it made of?")
+    assert "<h4>Construction of the house (defaults of the style" in turn.text
