@@ -2,10 +2,12 @@
 """Headless house builder.
 
     blender --background --python build_house.py -- examples/small_house.json \
-        --out out/small_house.blend --render out/small_house.png [--gltf out/small_house.glb]
+        --out out/small_house.blend --render out/small_house.png [--gltf out/small_house.glb] \
+        [--animate out/small_house.mp4 --fps 12]
 
 Loads a house JSON, generates the geometry, optionally saves a .blend, exports
-a binary glTF and renders a preview. Everything after ``--`` is parsed by this script; Blender
+a binary glTF and renders a preview, and with ``--animate`` the construction
+animation (README section 16) as an MP4 video. Everything after ``--`` is parsed by this script; Blender
 ignores it.
 """
 
@@ -66,6 +68,24 @@ def parse_args(argv=None):
         "--no-environment",
         action="store_true",
         help="skip terrain and vegetation",
+    )
+    parser.add_argument(
+        "--animate",
+        help=(
+            "render the construction animation here: an .mp4 video (H.264), or a "
+            "directory for PNG frames"
+        ),
+    )
+    parser.add_argument("--fps", type=int, default=24, help="frames per second of --animate")
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="speed of the construction (2 = twice as fast, half the frames)",
+    )
+    parser.add_argument(
+        "--frames",
+        help="with --animate: only these frames, FIRST-LAST or FIRST-LAST:STEP (previews, tests)",
     )
     parser.add_argument(
         "--resize",
@@ -133,6 +153,56 @@ def set_engine(scene, engine: str, samples: int) -> str:
     return engine
 
 
+def render_animation(scene, args, animation) -> int:
+    """Render the frames of the construction to an MP4 (or PNG frames in a directory)."""
+    target = args.animate if os.path.isabs(args.animate) else os.path.join(REPO, args.animate)
+    engine = set_engine(scene, args.engine, args.samples)
+    first, last, step = animation["frame_start"], animation["frame_end"], 1
+    if args.frames:
+        span, _, every = args.frames.partition(":")
+        a, _, b = span.partition("-")
+        first, last = max(first, int(a)), min(last, int(b or a))
+        step = max(1, int(every or 1))
+    scene.frame_start, scene.frame_end, scene.frame_step = first, last, step
+    # the scene is the same from frame to frame but the house: keep what Cycles can
+    scene.render.use_persistent_data = True
+    video = target.lower().endswith((".mp4", ".mkv", ".mov"))
+    settings = scene.render.image_settings
+    if video:
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        if hasattr(settings, "media_type"):  # Blender 5: images and videos are separate
+            settings.media_type = "VIDEO"
+        settings.file_format = "FFMPEG"
+        ffmpeg = scene.render.ffmpeg
+        ffmpeg.format = "MPEG4"
+        ffmpeg.codec = "H264"
+        ffmpeg.constant_rate_factor = "MEDIUM"
+        ffmpeg.ffmpeg_preset = "GOOD"
+        ffmpeg.gopsize = int(animation["fps"])
+        ffmpeg.audio_codec = "NONE"
+        scene.render.filepath = target
+    else:
+        os.makedirs(target, exist_ok=True)
+        if hasattr(settings, "media_type"):
+            settings.media_type = "IMAGE"
+        settings.file_format = "PNG"
+        scene.render.filepath = os.path.join(target, "frame_####")
+    count = len(range(first, last + 1, step))
+    print(f"[build_house] rendering {count} frame(s) {first}-{last} with {engine} -> {target}")
+    rendering = time.time()
+    bpy.ops.render.render(animation=True)
+    seconds = time.time() - rendering
+    print(f"[build_house] animation rendered in {seconds:.1f}s "
+          f"({seconds / max(1, count):.2f} s/frame)")
+    scene.frame_set(animation["frame_end"])
+    if video:
+        if not os.path.exists(target):
+            print(f"[build_house] ERROR: render produced no video at {target}")
+            return 4
+        print(f"[build_house] wrote {target} ({os.path.getsize(target)} bytes)")
+    return 0
+
+
 def main() -> int:
     args = parse_args()
     started = time.time()
@@ -181,6 +251,19 @@ def main() -> int:
         f"{rig['camera'].location.z:.2f})"
     )
 
+    animation = None
+    if args.animate:
+        from blender.animation import animate as animate_mod, timeline
+
+        animation = animate_mod.animate_house(
+            house, scene, timeline.Timing(fps=args.fps, speed=args.speed)
+        )
+        print(
+            f"[build_house] animation: frames {animation['frame_start']}-"
+            f"{animation['frame_end']} at {animation['fps']} fps, "
+            f"{len(animation['events'])} events at {time.time() - started:.1f}s"
+        )
+
     if args.out:
         out = args.out if os.path.isabs(args.out) else os.path.join(REPO, args.out)
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
@@ -222,6 +305,11 @@ def main() -> int:
         else:
             print(f"[build_house] ERROR: render produced no file at {png}")
             return 4
+
+    if animation is not None:
+        code = render_animation(scene, args, animation)
+        if code:
+            return code
 
     print(f"[build_house] done in {time.time() - started:.1f}s")
     return 0

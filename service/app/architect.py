@@ -4,7 +4,8 @@ It works as the basic bot of Copa-ai/personal-nutrition (docs/chat-arquitectura.
 reads plain sentences in English or Spanish, changes the parametric model of this repository
 (`blender.model.House`), and answers with an HTML widget (chat.md 5.4) and a keyboard form
 (chat.md 5.5), both as text in a `TextContent`. A render runs the unchanged
-`build_house.py` in headless Blender and posts the PNG, the house JSON and the .blend.
+`build_house.py` in headless Blender and posts the PNG, the house JSON and the .blend; the
+construction video (README section 16) is the same with `--animate`: an MP4.
 
 One instance is one conversation and one house (chat.md section 2, "Session"). Each change
 is checked by `House.validate()` before it is kept; a change that fails keeps the old house.
@@ -19,7 +20,7 @@ import unicodedata
 
 from blender.model import Door, Floor, House, Room, ValidationError, Window
 
-from .render import QUALITY, RenderError
+from .render import ANIMATION, QUALITY, RenderError
 
 NUM = r"(\d+(?:[.,]\d+)?)"
 WORDS = {
@@ -33,7 +34,8 @@ PRESETS = {"small": "small_house", "pequena": "small_house", "cottage": "cottage
            "medieval": "medieval_house"}
 SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|fondo|tejado|ventana|renderiza|hola|ayuda|"
                      r"dormitorios?|habitaciones?|arboles|estilo|piedra|nueva|deshacer|quita|"
-                     r"anade|pon|quiero|haz|muestra|ensename|mas|metros|con|una|dos|tres)\b")
+                     r"anade|pon|quiero|haz|muestra|ensename|mas|metros|con|una|dos|tres|anima|construccion|"
+                     r"construyela)\b")
 LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "planta(s)"),
              (r"\bno trees\b", "sin árboles"), (r"\btrees\b", "árboles"), (r"\bstyle\b", "estilo"),
              (r"\bpitch\b", "pendiente"), (r"\bstone walls on\b", "muros de piedra"),
@@ -52,14 +54,16 @@ T = {
         "- *12 x 9*, *3 floors*, *pitch 40*, *style medieval*, *stone walls on*, *8 trees*\n"
         "- *add a window*, *bigger*, *another layout*, *undo*, *json*\n"
         "- *example cottage* or *example medieval*, or paste a house JSON\n"
-        "- *render* (or *render draft* / *render high*)",
+        "- *render* (or *render draft* / *render high*)\n"
+        "- *animate the construction*: a short video of the house being built (MP4)",
         "Diseño una casa pequeña y la renderizo con Blender (Cycles, en las CPU del nodo).\n\n"
         "Dime lo que quieres, por ejemplo:\n"
         "- *Una casa de 120 m2 con dos plantas y tres dormitorios, y renderiza*\n"
         "- *12 x 9*, *3 plantas*, *pendiente 40*, *estilo medieval*, *muros de piedra*, *8 árboles*\n"
         "- *añade una ventana*, *más grande*, *otra variación*, *deshacer*, *json*\n"
         "- *ejemplo cottage* o *ejemplo medieval*, o pega un JSON de casa\n"
-        "- *renderiza* (o *renderiza borrador* / *renderiza alta*)"),
+        "- *renderiza* (o *renderiza borrador* / *renderiza alta*)\n"
+        "- *anima la construcción*: un vídeo corto de la casa construyéndose (MP4)"),
     "unknown": ("I did not understand that. Here is what I can do.",
                 "No lo he entendido. Esto es lo que sé hacer."),
     "changed": ("Done: %s.", "Hecho: %s."),
@@ -77,6 +81,12 @@ T = {
     "result": ("Your house: %s. The image, the house JSON and the Blender scene (.blend) are attached.",
                "Tu casa: %s. Van adjuntos la imagen, el JSON de la casa y la escena de Blender (.blend)."),
     "renderfail": ("The render failed: %s", "El render ha fallado: %s"),
+    "animating": ("Building %s in a video (%s, %dx%d, %d fps)...\n",
+                  "Construyendo %s en un vídeo (%s, %dx%d, %d fps)...\n"),
+    "animated": ("%d frames (%.1f s of video) rendered in %.0f s.",
+                 "%d fotogramas (%.1f s de vídeo) renderizados en %.0f s."),
+    "anim_result": ("Your house being built: %s. The video (MP4) and the house JSON are attached.",
+                    "Tu casa construyéndose: %s. Van adjuntos el vídeo (MP4) y el JSON de la casa."),
     "json": ("The model of the house (send it back as text to load it again):",
              "El modelo de la casa (envíalo de nuevo como texto para cargarlo):"),
     "form": ("Change the house", "Cambia la casa"),
@@ -88,10 +98,14 @@ T = {
     "f_t": ("Trees", "Árboles"), "f_stone": ("Stone walls", "Muros de piedra"),
     "k_render": ("Render", "Renderizar"), "say_render": ("Render", "Renderiza"),
     "k_draft": ("Quick draft", "Borrador rápido"), "say_draft": ("Render draft", "Renderiza borrador"),
+    "k_animate": ("Construction video", "Vídeo de la construcción"),
+    "say_animate": ("Animate the construction", "Anima la construcción"),
     "k_undo": ("Undo", "Deshacer"), "say_undo": ("Undo", "Deshacer"),
     "k_window": ("Add a window", "Añadir ventana"), "say_window": ("Add a window", "Añade una ventana"),
     "sug": (("Render", "Add a floor", "Another layout"), ("Renderiza", "Añade una planta", "Otra variación")),
-    "sug_after": (("Render high", "Add a window", "Undo"), ("Renderiza alta", "Añade una ventana", "Deshacer")),
+    "sug_after": (("Render high", "Animate the construction", "Add a window"),
+                  ("Renderiza alta", "Anima la construcción", "Añade una ventana")),
+    "sug_anim": (("Render", "Add a floor", "Undo"), ("Renderiza", "Añade una planta", "Deshacer")),
     "title": ("House %s x %s m, %d floor(s)", "Casa %s x %s m, %d planta(s)"),
     "w_size": ("Footprint", "Planta"), "w_floors": ("Floors", "Plantas"), "w_rooms": ("Rooms", "Habitaciones"),
     "w_area": ("Built area", "Superficie"), "w_roof": ("Roof", "Tejado"), "w_style": ("Style", "Estilo"),
@@ -194,8 +208,10 @@ class Architect:
             % (on, e(self.t("f_stone"))),
             '<div><button data-say="%s" data-send>%s</button></div>' % (e(self.t("say_apply")), e(self.t("apply"))),
             '<div><button data-say="%s" data-send>%s</button> <button data-say="%s" data-send>%s</button> '
+            '<button data-say="%s" data-send>%s</button> '
             '<button data-say="%s">%s</button> <button data-say="%s">%s</button></div>'
             % (e(self.t("say_render")), e(self.t("k_render")), e(self.t("say_draft")), e(self.t("k_draft")),
+               e(self.t("say_animate")), e(self.t("k_animate")),
                e(self.t("say_window")), e(self.t("k_window")), e(self.t("say_undo")), e(self.t("k_undo"))),
             "```",
         ])
@@ -221,6 +237,10 @@ class Architect:
             lines.append(self.t("json"))
             lines.append("```json\n%s\n```" % self.house.to_json())
         turn.set_title(self.title())
+        if plan.get("animate"):
+            if lines:
+                turn.write("\n\n".join(lines) + "\n\n")
+            return self.animate(turn, plan["animate"])
         if plan.get("render"):
             if lines:
                 turn.write("\n\n".join(lines) + "\n\n")
@@ -256,6 +276,29 @@ class Architect:
                   suggestions=T["sug_after"][self.lang],
                   metadata={"render_seconds": "%.1f" % result["seconds"], "quality": quality})
 
+    def animate(self, turn, quality):
+        """The construction video (README 16): build_house.py --animate, an MP4."""
+        width, height, samples, fps = ANIMATION[quality]
+        turn.write(self.t("animating", self.summary(), quality, width, height, fps))
+        turn.progress(0.05, "Blender")
+        try:
+            result = self.renderer.animate(self.house.to_json(), quality,
+                                           progress=turn.progress, cancelled=turn.cancelled)
+        except RenderError as error:
+            turn.check()
+            turn.fail(self.t("renderfail", error))
+            return
+        turn.check()
+        frames = result["frames"] or 0
+        turn.write(self.t("animated", frames, frames / float(result["fps"]), result["seconds"]))
+        turn.finish()
+        files = [("file", result["mp4"], "video/mp4", "construction.mp4", {}),
+                 ("file", result["json"], "application/json", "house.json", {})]
+        turn.post(self.t("anim_result", self.summary()) + "\n\n" + self.keyboard(), files,
+                  suggestions=T["sug_anim"][self.lang],
+                  metadata={"render_seconds": "%.1f" % result["seconds"], "quality": quality,
+                            "frames": str(frames), "fps": str(result["fps"])})
+
     # -- reading the user ---------------------------------------------------------
 
     def read(self, text, low):
@@ -280,6 +323,14 @@ class Architect:
                 plan["render"] = "draft"
             elif re.search(r"\b(high|alta|hd|detail\w*|detalle)\b", low):
                 plan["render"] = "high"
+        if re.search(r"\b(anima\w*|video|videos|time[ -]?lapse|construccion|construction|build it|"
+                     r"construyela|watch it (?:being )?built)\b", low):
+            plan.pop("render", None)
+            plan["animate"] = "draft"
+            if re.search(r"\b(high|alta|hd)\b", low):
+                plan["animate"] = "high"
+            elif re.search(r"\b(normal|better|mejor)\b", low):
+                plan["animate"] = "normal"
         if re.search(r"\b(flat|plano|hip|cuatro aguas|tower|torre)\b", low):
             plan["notes"].append(self.t("roof"))
         try:
@@ -289,7 +340,8 @@ class Architect:
             return plan
         if changes:
             plan["notes"].append(self.t("changed", self.local(", ".join(changes))))
-        elif not plan.get("render") and not plan.get("json") and not plan["notes"]:
+        elif not plan.get("render") and not plan.get("animate") and not plan.get("json") \
+                and not plan["notes"]:
             plan["help"] = plan["unknown"] = True
         return plan
 

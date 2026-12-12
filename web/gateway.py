@@ -49,6 +49,7 @@ pb, rpc = grpc.protos_and_services("chat.proto")
 
 SHA3_256_TYPE = bytes.fromhex("a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a")
 HEX = re.compile(r"[0-9a-f]{64}")
+RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 MAX_BODY = 64 << 10
 log = logging.getLogger("web")
 
@@ -323,8 +324,18 @@ class Handler(BaseHTTPRequestHandler):
         except grpc.RpcError as error:
             status = 404 if error.code() == grpc.StatusCode.NOT_FOUND else 502
             return self.reply(status, {"error": error.details()})
-        self.reply(200, body, self.mime(name),
-                   [("Content-Disposition", 'inline; filename="%s"' % name)])
+        headers = [("Content-Disposition", 'inline; filename="%s"' % name), ("Accept-Ranges", "bytes")]
+        # a <video> (the construction MP4) asks for byte ranges to seek; Safari needs them to play
+        wanted = RANGE.fullmatch(self.headers.get("Range") or "")
+        if wanted and (wanted.group(1) or wanted.group(2)) and body:
+            first = int(wanted.group(1)) if wanted.group(1) else max(0, len(body) - int(wanted.group(2)))
+            last = int(wanted.group(2)) if wanted.group(1) and wanted.group(2) else len(body) - 1
+            last = min(last, len(body) - 1)
+            if first > last:
+                return self.reply(416, b"", self.mime(name), [("Content-Range", "bytes */%d" % len(body))])
+            return self.reply(206, body[first:last + 1], self.mime(name),
+                              headers + [("Content-Range", "bytes %d-%d/%d" % (first, last, len(body)))])
+        self.reply(200, body, self.mime(name), headers)
 
     def out_file(self, path):
         """A file of ./out, or a list of the entries of a directory of it."""

@@ -30,6 +30,7 @@
   .bar { height:8px; background:#e6e1d6; border-radius:4px; overflow:hidden; margin:6px 0 2px; }
   .bar > div { height:100%; background:var(--accent); transition:width .3s; }
   .renders img { max-width:100%; border-radius:8px; display:block; margin:6px 0; cursor:zoom-in; }
+  .renders video { max-width:100%; border-radius:8px; display:block; margin:6px 0; background:#000; }
   model-viewer { width:100%; height:420px; background:#eef0ea; border-radius:8px; margin:6px 0; }
   .files a { display:inline-block; margin:4px 10px 4px 0; padding:4px 10px; border:1px solid #cfc7b5; border-radius:14px;
              color:var(--ink); text-decoration:none; font-size:13px; background:#fffdf8; }
@@ -175,6 +176,10 @@ function render(m, liveKeyboard, lastAnswer) {
       const mv = document.createElement("model-viewer");
       for (const [k, v] of [["src", ref.url], ["camera-controls", ""], ["auto-rotate", ""], ["shadow-intensity", "1"], ["alt", "Modelo 3D de la casa"]]) mv.setAttribute(k, v);
       renders.appendChild(mv);
+    } else if (/^video\//.test(ref.mime_type || "") || /\.mp4$/i.test(name)) {
+      const v = document.createElement("video");  // the construction video (README 16)
+      for (const [k, val] of [["src", ref.url], ["controls", ""], ["autoplay", ""], ["muted", ""], ["loop", ""], ["playsinline", ""]]) v.setAttribute(k, val);
+      v.muted = true; renders.appendChild(v);
     }
     const a = document.createElement("a"); a.href = ref.url; a.download = name; a.textContent = `⬇ ${name} · ${size(ref.size_bytes)}`;
     files.appendChild(a);

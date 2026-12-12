@@ -30,6 +30,7 @@ spec.loader.exec_module(server)
 from blender.model import House  # noqa: E402  (server.py put the repository on sys.path)
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+MP4 = b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
 
 
@@ -47,6 +48,16 @@ class FakeRenderer:
         for key, data in (("blend", b"BLENDER"), ("png", PNG), ("glb", b"glTF")):
             open(paths[key], "wb").write(data)
         return dict(paths, seconds=1.25, log=[])
+
+    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0):
+        self.calls.append((json.loads(house_json), quality, speed))
+        self.count += 1
+        run = os.path.join(self.work, "render-%03d" % self.count)
+        os.makedirs(run)
+        paths = {k: os.path.join(run, "house." + k) for k in ("json", "mp4")}
+        open(paths["json"], "w").write(house_json)
+        open(paths["mp4"], "wb").write(MP4)
+        return dict(paths, seconds=12.5, frames=96, fps=24, log=[])
 
 
 @pytest.fixture
@@ -72,7 +83,7 @@ def test_initialize_and_list_tools(session):
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
     assert names == ["get_house", "create_house", "modify_house", "set_house_json", "undo",
-                     "render_house", "export_house"]
+                     "render_house", "animate_house", "export_house"]
     assert rpc(session, "ping")["result"] == {}
     assert rpc(session, "nope")["error"]["code"] == -32601
     assert rpc(session, "tools/call", {"name": "nope"})["error"]["code"] == -32602
@@ -133,6 +144,18 @@ def test_render_and_export(session, tmp_path):
     assert len(session.renderer.calls) == 1  # no Blender for the JSON
     glb = call(session, "export_house", formats=["glb"])["structuredContent"]
     assert list(glb["files"]) == ["glb"] and len(session.renderer.calls) == 2
+
+
+def test_animate_house(session, tmp_path):
+    call(session, "create_house", example="cottage")
+    result = call(session, "animate_house", speed=2)
+    assert not result["isError"], result["content"][0]["text"]
+    data = result["structuredContent"]
+    assert set(data["files"]) == {"mp4", "json"} and (data["frames"], data["fps"]) == (96, 24)
+    assert open(data["files"]["mp4"], "rb").read(12)[4:8] == b"ftyp"
+    assert session.renderer.calls[-1][1:] == ("draft", 2.0)
+    assert call(session, "animate_house", speed=9)["isError"]
+    assert call(session, "animate_house", quality="ultra")["isError"]
 
 
 def test_stdio(tmp_path):
