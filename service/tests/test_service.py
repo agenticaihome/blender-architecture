@@ -204,6 +204,40 @@ def test_json_round_trip(architect):
     assert "Loaded" in turn.text and architect.house.width == house.width
 
 
+def test_rooms_doors_walls_roof_and_terrain_from_sentences(architect):
+    """The sentences of the MCP tools of README 18 (blender.model.edits), in both languages."""
+    say(architect, "ejemplo cottage")
+    h = architect.house
+    turn = say(architect, "Añade una habitación de 4 x 3")
+    assert "Hecho" in turn.text and "habitación room_4 4 x 3 m" in turn.text
+    assert (architect.house.width, architect.house.depth) == (16, 10)  # not a 4 x 3 house
+    assert architect.house.floors[0].room("room_4").bounds == (12, 0, 16, 3)
+    doors = len(architect.house.floors[0].doors)
+    say(architect, "añade una puerta")
+    assert len(architect.house.floors[0].doors) == doors + 1
+    say(architect, "quita la habitación room_4")
+    assert "room_4" not in [r.name for r in architect.house.floors[0].rooms]
+    say(architect, "grosor de pared 30 cm, alero 0,8")
+    assert (architect.house.floors[0].wall_thickness, architect.house.roof.overhang) == (0.3, 0.8)
+    say(architect, "terreno 60, relieve 1.5, sin camino, sin hierba, 20 rocas")
+    t = architect.house.terrain
+    assert (t.size, t.relief, t.path, t.grass, t.rocks) == (60, 1.5, False, False, 20)
+    trees = architect.house.tree_count
+    say(architect, "añade 2 árboles")
+    assert architect.house.tree_count == trees + 2
+    say(architect, "8 árboles")  # a number of trees is still the number of trees
+    assert architect.house.tree_count == 8
+    say(architect, "add a room, remove a door, overhang 0.5, terrain 50, with a path")
+    h = architect.house
+    assert "room_4" in [r.name for r in h.floors[0].rooms] and h.terrain.path
+    assert (h.roof.overhang, h.terrain.size, len(h.floors[0].doors)) == (0.5, 50, doors)
+    turn = say(architect, "quita la habitación nada")
+    assert "No puedo hacerlo" in turn.text and "no room 'nada'" in turn.text
+    for _ in range(9):
+        say(architect, "deshacer")
+    architect.house.validate()
+
+
 def test_examples_load_and_windows(architect):
     say(architect, "example medieval")
     assert architect.house.name == "medieval_house"
