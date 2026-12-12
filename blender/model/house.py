@@ -24,7 +24,10 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from . import construction as _construction
+from .construction import Construction, Site
 
 EPS = 1e-6
 #: Coordinates are snapped to this many decimals before being used as dict
@@ -295,11 +298,22 @@ class Floor:
     rooms: List[Room] = field(default_factory=list)
     doors: List[Door] = field(default_factory=list)
     windows: List[Window] = field(default_factory=list)
+    #: Thickness of the interior walls (shared by two rooms); None = ``wall_thickness``.
+    #: A house with a construction sets it from its interior wall assembly.
+    interior_wall_thickness: Optional[float] = None
+
+    def thickness_of(self, owners: int) -> float:
+        """Thickness of a wall with that many owner rooms (2 = interior)."""
+        if owners >= 2 and self.interior_wall_thickness is not None:
+            return float(self.interior_wall_thickness)
+        return float(self.wall_thickness)
 
     # -- basic validation ---------------------------------------------------
     def validate(self) -> None:
         _require_positive(self.height, f"floor {self.level} height")
         _require_positive(self.wall_thickness, f"floor {self.level} wall_thickness")
+        if self.interior_wall_thickness is not None:
+            _require_positive(self.interior_wall_thickness, f"floor {self.level} interior_wall_thickness")
         if not self.rooms:
             raise ValidationError(f"floor {self.level} has no rooms")
 
@@ -402,7 +416,7 @@ class Floor:
                     start=start,
                     end=end,
                     height=float(self.height),
-                    thickness=float(self.wall_thickness),
+                    thickness=self.thickness_of(len(owners)),
                     level=self.level,
                     base_z=float(base_z),
                     rooms=tuple(name for name, _ in owners),
@@ -434,7 +448,7 @@ class Floor:
 
     # -- serialisation ------------------------------------------------------
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data = {
             "level": self.level,
             "height": _round(self.height),
             "wall_thickness": _round(self.wall_thickness),
@@ -442,6 +456,9 @@ class Floor:
             "doors": [door.to_dict() for door in self.doors],
             "windows": [window.to_dict() for window in self.windows],
         }
+        if self.interior_wall_thickness is not None:
+            data["interior_wall_thickness"] = _round(self.interior_wall_thickness)
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Floor":
@@ -449,6 +466,8 @@ class Floor:
             level=int(data.get("level", 0)),
             height=float(data.get("height", 2.8)),
             wall_thickness=float(data.get("wall_thickness", 0.25)),
+            interior_wall_thickness=(None if data.get("interior_wall_thickness") is None
+                                     else float(data["interior_wall_thickness"])),
             rooms=[Room.from_dict(item) for item in data.get("rooms", [])],
             doors=[
                 Door(
@@ -653,6 +672,11 @@ class House:
     tree_count: int = 6
     seed: int = 0
     terrain: Terrain = field(default_factory=Terrain)
+    #: What the walls, roof, floors and windows are made of (blender/model/construction.py);
+    #: None = the default of the style, fitted to the wall thickness (construction.effective).
+    construction: Optional[Construction] = None
+    #: Where the house is: climate zone, north, airtightness; None = the default site.
+    site: Optional[Site] = None
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -762,6 +786,12 @@ class House:
 
         self.roof.validate()
         self.terrain.validate()
+        try:
+            _construction.check(self)
+        except ValidationError:
+            raise
+        except ValueError as error:
+            raise ValidationError(str(error)) from None
 
         for storey in self.floors:
             storey.validate()
@@ -847,7 +877,7 @@ class House:
 
     # -- serialisation ------------------------------------------------------
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data = {
             "schema_version": SCHEMA_VERSION,
             "house": {
                 "name": self.name,
@@ -864,6 +894,11 @@ class House:
             "roof": self.roof.to_dict(),
             "terrain": self.terrain.to_dict(),
         }
+        if self.construction is not None:
+            data["construction"] = self.construction.to_dict()
+        if self.site is not None:
+            data["site"] = self.site.to_dict()
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "House":
@@ -893,7 +928,12 @@ class House:
         else:
             floors = [Floor.from_dict(item) for item in floors_data]
 
-        return cls(
+        try:
+            built = Construction.from_dict(data["construction"]) if data.get("construction") else None
+            site = Site.from_dict(data["site"]) if data.get("site") else None
+        except (TypeError, ValueError) as error:
+            raise ValidationError(str(error)) from None
+        house = cls(
             name=head.get("name", "house"),
             width=float(head.get("width", 10.0)),
             depth=float(head.get("depth", 8.0)),
@@ -905,7 +945,11 @@ class House:
             tree_count=int(head.get("tree_count", 6)),
             seed=int(head.get("seed", 0)),
             terrain=Terrain.from_dict(data.get("terrain") or {}),
+            construction=built,
+            site=site,
         )
+        _construction.apply(house)  # the walls are as thick as their assemblies
+        return house
 
     def to_json(self, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)

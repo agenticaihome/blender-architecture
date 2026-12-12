@@ -28,6 +28,9 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from .house import EPS, Door, Floor, House, Roof, Room, Terrain, Window
+from . import construction
+# the changes of the construction and the site are tools too (blender/model/construction.py)
+from .construction import set_assembly, set_insulation, set_site, set_structure, set_windows  # noqa: F401
 
 #: Limits of the edits (the chat uses the same ones).
 MAX_SIDE = 40.0
@@ -438,11 +441,23 @@ def modify_wall(h: House, wall: str, offset: Optional[float] = None,
         done.append(_note("moved wall %s %s m" % (wall, g(offset)), removed))
     if thickness is not None:
         thickness = float(thickness)
-        if not 0.1 <= thickness <= 0.6:
-            raise ValueError("a wall is 0.1 to 0.6 m thick")
-        if abs(thickness - float(f.wall_thickness)) > EPS:
-            f.wall_thickness = thickness
-            done.append("walls of floor %d %s m thick" % (f.level, g(thickness)))
+        if h.construction is not None:
+            # the construction sets the thickness: its main layer takes the difference
+            element = "exterior_wall" if w.exterior else "interior_wall"
+            if not 0.05 <= thickness <= 1.0:
+                raise ValueError("a wall is 0.05 to 1 m thick")
+            a = h.construction.assembly(element)
+            if abs(thickness - a.thickness) > EPS:
+                setattr(h.construction, element, construction.fit(a, thickness))
+                construction.apply(h)
+                done.append("%s %s m thick (%s)" % (element.replace("_", " ") + "s", g(thickness),
+                                                     h.construction.assembly(element).describe()))
+        else:
+            if not 0.1 <= thickness <= 0.6:
+                raise ValueError("a wall is 0.1 to 0.6 m thick")
+            if abs(thickness - float(f.wall_thickness)) > EPS:
+                f.wall_thickness = thickness
+                done.append("walls of floor %d %s m thick" % (f.level, g(thickness)))
     if height is not None:
         height = float(height)
         if not 2.4 <= height <= 4.5:
@@ -899,6 +914,7 @@ def snap(h, grid=1000.0):
             r.x, r.y, r.width, r.depth = x0, y0, round(x1 - x0, 3), round(y1 - y0, 3)
     h.width = round(float(h.width) * grid) / grid
     h.depth = round(float(h.depth) * grid) / grid
+    construction.apply(h)  # new floors too: the walls are as thick as their assemblies
 
 
 def check_side(value):
@@ -918,6 +934,7 @@ def set_floors(h, n):
         level = top.level + 1
         rename = lambda wall: re.sub(r"^L\d+_", "L%d_" % level, wall)  # noqa: E731
         floor = Floor(level=level, height=top.height, wall_thickness=top.wall_thickness,
+                      interior_wall_thickness=top.interior_wall_thickness,
                       rooms=[Room(name=r.name if top.level else "upper_%s" % r.name, x=r.x, y=r.y,
                                   width=r.width, depth=r.depth) for r in top.rooms])
         names = {r.name: floor.rooms[i].name for i, r in enumerate(top.rooms)}
