@@ -30,6 +30,9 @@ with the static value at the end of the day:
 * ``SUNSET``: the sun goes down and warms, the sky (``AIG_SkyTint``, ``AIG_Sky``)
   darkens to dusk, the exposure opens a little;
 * ``LIGHT_WINDOW``: the window's glass ``aig_light`` 0 -> 1 (its emission).
+
+The camera orbits the house slowly during the whole animation (:func:`orbit`,
+``Timing.orbit`` degrees per second) and stops on the view of the static render.
 """
 
 from __future__ import annotations
@@ -47,6 +50,8 @@ from . import timeline as tl
 GROUP = "AIG_Build"
 MODIFIER = "AIG_Build"
 SCENE_KEY = "aig_animation"
+#: empty at the centre of the house that carries the camera round (see orbit)
+PIVOT = "AIG_CameraOrbit"
 
 #: how far (m) a piece may appear after the plane passes it: stones, tiles
 STONE_JITTER = 0.18
@@ -337,6 +342,58 @@ def sunset(first: int, last: int, scene: Optional["bpy.types.Scene"] = None) -> 
     _own(scene)
 
 
+def orbit(first: int, last: int, degrees: float,
+          scene: Optional["bpy.types.Scene"] = None) -> Optional["bpy.types.Object"]:
+    """The camera turns ``degrees`` round the house at a constant speed and ends on its pose.
+
+    The camera of the static render (generator.setup_camera_and_light) is parented to
+    an empty at the centre of the house that turns about Z with linear keys from
+    ``-degrees`` to 0: same distance and height all along (the whole house stays in
+    the frame), counter-clockwise, and the last frame is the static render.
+    """
+    import math
+
+    scene = scene or bpy.context.scene
+    cam = scene.camera
+    if cam is None or degrees <= 0.0 or "aig_centre" not in cam:
+        return None
+    pivot = bpy.data.objects.new(PIVOT, None)
+    for coll in cam.users_collection:
+        coll.objects.link(pivot)
+    pivot.location = Vector(cam["aig_centre"])
+    pivot.empty_display_size = 0.5
+    pivot["aig_type"] = "camera_orbit"  # not exported to the glTF (prepared_for_gltf)
+    bpy.context.view_layer.update()
+    world = cam.matrix_world.copy()
+    cam.parent = pivot
+    cam.matrix_parent_inverse = pivot.matrix_world.inverted()
+    cam.matrix_world = world
+    for frame, angle in ((first, -math.radians(degrees)), (last, 0.0)):
+        pivot.rotation_euler = (0.0, 0.0, angle)
+        pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=float(frame))
+    for fcurve in _fcurves(pivot):
+        for point in fcurve.keyframe_points:
+            point.interpolation = "LINEAR"
+    _own(pivot)
+    return pivot
+
+
+def _remove_orbit() -> None:
+    """Back to the static camera: unparent it on its last (static) pose, drop the pivot."""
+    pivot = bpy.data.objects.get(PIVOT)
+    if pivot is None:
+        return
+    pivot.animation_data_clear()
+    pivot.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    for child in list(pivot.children):
+        world = child.matrix_world.copy()
+        child.parent = None
+        child.matrix_parent_inverse.identity()
+        child.matrix_world = world
+    bpy.data.objects.remove(pivot)
+
+
 # ---------------------------------------------------------------------------
 # the whole house
 # ---------------------------------------------------------------------------
@@ -372,6 +429,7 @@ def clear_animation(scene: Optional["bpy.types.Scene"] = None) -> int:
     cleared = 0
     if SCENE_KEY in scene:
         scene.frame_set(scene.frame_start)  # the day: the sun and the sky keep their first keys
+    _remove_orbit()
     coll = bpy.data.collections.get(common.HOUSE_COLLECTION)
     for obj in (coll.all_objects if coll is not None else []):
         mod = obj.modifiers.get(MODIFIER)
@@ -408,7 +466,8 @@ def animate_house(house, scene: Optional["bpy.types.Scene"] = None,
                   timing: Optional[tl.Timing] = None) -> Dict[str, object]:
     """Keyframe the construction of the generated ``house``; the scene ends on the static house.
 
-    Returns ``events`` (with their frames), ``frame_start``/``frame_end`` and ``fps``.
+    Returns ``events`` (with their frames), ``frame_start``/``frame_end``, ``fps`` and
+    ``orbit_degrees`` (how far the camera turns, see :func:`orbit`).
     """
     import json
 
@@ -427,6 +486,9 @@ def animate_house(house, scene: Optional["bpy.types.Scene"] = None,
                      "objects": len(objects)})
     start, end = tl.frame_range(events, timing)
     day = tl.frame_of(tl.day_end(events), fps)
+    degrees = tl.orbit_degrees(start, end, timing)
+    if orbit(start, end, degrees, scene) is None:
+        degrees = 0.0
     scene.render.fps = fps
     scene.render.fps_base = 1.0
     scene.frame_start, scene.frame_end = start, end
@@ -435,4 +497,4 @@ def animate_house(house, scene: Optional["bpy.types.Scene"] = None,
     bpy.context.view_layer.update()
     scene.frame_set(end)  # the saved .blend and the glTF show the finished house
     return {"events": done, "frame_start": start, "frame_end": end, "fps": fps,
-            "frame_day_end": min(day, end)}
+            "frame_day_end": min(day, end), "orbit_degrees": round(degrees, 2)}

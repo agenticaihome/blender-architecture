@@ -75,6 +75,10 @@ class Timing:
     sunset: float = 1.4
     light: float = 0.3
     light_stagger: float = 0.12
+    #: the camera orbits the house at this many degrees per second of video, at a
+    #: constant speed during the whole animation, and stops on the view of the static
+    #: render (0 = fixed camera)
+    orbit: float = 10.0
 
     def validate(self) -> None:
         if not 1 <= int(self.fps) <= 60:
@@ -83,6 +87,10 @@ class Timing:
             raise ValueError("speed must be 0.1-10")
         for f in fields(self):
             if f.name in ("growth", "evening"):
+                continue
+            if f.name == "orbit":
+                if not 0.0 <= float(self.orbit) <= 90.0:
+                    raise ValueError("orbit must be 0-90 degrees per second")
                 continue
             if f.name not in ("fps", "speed") and not 0.0 <= float(getattr(self, f.name)) <= 30.0:
                 raise ValueError(f"{f.name} must be 0-30 s")
@@ -253,6 +261,13 @@ def frame_range(events: List[Event], timing: Optional[Timing] = None) -> Tuple[i
     """First and last frame of the whole animation (the hold included)."""
     timing = timing or Timing()
     return 1, frame_of(total_seconds(events, timing), int(timing.fps))
+
+
+def orbit_degrees(frame_start: int, frame_end: int, timing: Optional[Timing] = None) -> float:
+    """How far (degrees) the camera turns from the first to the last frame (at most 360)."""
+    timing = timing or Timing()
+    seconds = max(0, int(frame_end) - int(frame_start)) / float(timing.fps)
+    return min(360.0, float(timing.orbit) * seconds)
 
 
 def summary(events: List[Event]) -> Dict[str, int]:

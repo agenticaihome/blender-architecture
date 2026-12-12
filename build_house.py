@@ -94,6 +94,13 @@ def parse_args(argv=None):
         help="with --animate: end on the finished house in daylight (no SUNSET, LIGHT_WINDOW)",
     )
     parser.add_argument(
+        "--orbit",
+        type=float,
+        default=10.0,
+        help="with --animate: the camera orbits the house at this many degrees per second "
+        "and stops on the static view (0 = fixed camera)",
+    )
+    parser.add_argument(
         "--frames",
         help="with --animate: only these frames, FIRST-LAST or FIRST-LAST:STEP (previews, tests)",
     )
@@ -268,12 +275,14 @@ def main() -> int:
         animation = animate_mod.animate_house(
             house, scene, timeline.Timing(fps=args.fps, speed=args.speed,
                                           growth=not args.no_growth,
-                                          evening=not args.no_evening)
+                                          evening=not args.no_evening,
+                                          orbit=args.orbit)
         )
         print(
             f"[build_house] animation: frames {animation['frame_start']}-"
             f"{animation['frame_end']} at {animation['fps']} fps, "
-            f"{len(animation['events'])} events at {time.time() - started:.1f}s"
+            f"{len(animation['events'])} events, camera orbit "
+            f"{animation['orbit_degrees']:.0f} deg at {time.time() - started:.1f}s"
         )
 
     if args.out:

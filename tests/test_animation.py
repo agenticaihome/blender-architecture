@@ -134,3 +134,16 @@ def test_timing_is_validated(bad):
 def test_timing_round_trip():
     timing = tl.Timing(fps=12, speed=1.5, wall=2.0)
     assert tl.Timing.from_dict(timing.to_dict()) == timing
+
+
+def test_the_camera_orbit_is_slow_constant_and_an_argument():
+    timing = tl.Timing()
+    assert 0 < timing.orbit <= 15  # degrees per second: a slow orbit
+    assert tl.orbit_degrees(1, 241, timing) == pytest.approx(100.0)  # 10 s at 24 fps
+    assert tl.orbit_degrees(1, 121, timing) == pytest.approx(50.0)  # constant speed
+    assert tl.orbit_degrees(1, 241, tl.Timing(orbit=0)) == 0.0
+    assert tl.orbit_degrees(1, 10000, tl.Timing(orbit=90)) == 360.0
+    with pytest.raises(ValueError):
+        tl.Timing.from_dict({"orbit": 91})
+    # the camera is not part of the house model (decision 1 of the review of #9)
+    assert "orbit" not in example("cottage").to_dict()
