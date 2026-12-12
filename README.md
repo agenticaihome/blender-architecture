@@ -1240,7 +1240,7 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 | Física del edificio (CTE) | Estado |
 |---|---|
 | Construcción | ✅ capas (material + espesor) de fachadas, tabiques, cubierta, solera y forjados; ventanas (vidrio, marco, U, g); emplazamiento (zona climática DB-HE por provincia y altitud, norte, n50); el grosor de los muros sale de sus capas; U de cada elemento (DA DB-HE/1) |
-| Energía (CTE DB-HE, mensual) | ⏳ |
+| Energía (CTE DB-HE, mensual) | ✅ envolvente leída del modelo (U·A + puentes térmicos ψ·L medidos), ventilación DB-HS 3 + infiltración n50, demanda mensual de calefacción y refrigeración (UNE-EN ISO 13790, clima de referencia del CTE, Anejo D) y comprobaciones DB-HE (U, K, q_sol;jul, n50) |
 | Exportación a EnergyPlus | ⏳ |
 | Acústica (CTE DB-HR) | ⏳ |
 | Luz natural | ⏳ |
@@ -1433,6 +1433,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | Herramienta | Qué hace |
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
+| `energy_study` | estudio energético: demanda mensual de calefacción y refrigeración, pérdidas por elemento y comprobaciones del DB-HE con ✔/✘. Ver [Energía](#energía-cte-db-he-método-mensual) |
 | `get_construction` | capas de cada elemento con su R y su U, ventanas (Uw, g), puertas y emplazamiento (zona climática); `materials: true` añade la biblioteca de materiales. Ver [Construcción](#construcción-y-emplazamiento) |
 | `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
 | `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms` (+ `language`: nombres de las habitaciones en `en` o `es`), `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
@@ -1921,6 +1922,61 @@ la temperatura y la humedad medias de cada mes y la radiación mensual por orien
 
 ```bash
 docker compose run --rm blender pytest tests/test_construction.py
+```
+
+### Energía (CTE DB-HE, método mensual)
+
+`blender/physics/envelope.py` + `energy.py`, `energy_study` (MCP) y *estudio energético* /
+*¿cuánta energía gasta?* / *energy study* (chat: totales, un gráfico mensual en texto, las
+pérdidas por elemento y la tabla de comprobaciones).
+
+* **Envolvente, del modelo**: una sola zona calefactada (todas las habitaciones y el bajo
+  cubierta, porque las cubiertas por defecto se aíslan en los faldones). Muros exteriores de
+  cada planta (longitud × altura menos huecos), orientados por el lado de su habitación y
+  girados por `site.north` (8 orientaciones); los dos hastiales; la cubierta (planta superior /
+  cos(pendiente)); lo que una planta no cubre de la de abajo es cubierta plana y lo que vuela,
+  suelo al exterior; la solera (tabla 3 del DA DB-HE/1); ventanas (Uw de cada tamaño) y puertas.
+* **Puentes térmicos**: método simplificado 3.2.1 del DA DB-HE/3: las **longitudes se miden en
+  el modelo** (esquinas, encuentro con la solera, frentes de forjado, alero, contorno de huecos,
+  tabiques que llegan a fachada) y cada tipo tiene una ψ representativa según dónde está el
+  aislante de la fachada (por fuera, por dentro o sin él; un forjado de madera no lo corta).
+  Son valores del orden de los de UNE-EN ISO 14683 y del atlas de puentes térmicos del CTE,
+  elegidos por nosotros (`envelope.PSI`), no un cálculo 2D.
+* **Ventilación e infiltración**: caudal mínimo de la tabla 2.1 del DB-HS 3 (12 / 24 / 33 l/s
+  con 0-1 / 2 / 3+ dormitorios: las habitaciones que se llaman dormitorio o bedroom) +
+  infiltración n50/20, con `n50` del emplazamiento, de `q50`, o el de referencia del Anejo H
+  (`n50 = 0,629 (Co·Ao + Ch·Ah) / V`, Co = 16, Ch = 9 en C/D/E y 27 en α/A/B).
+* **Demanda mensual**: UNE-EN ISO 13790 (método mensual cuasiestacionario): pérdidas
+  `(H_tr + H_ve)(θ_int − θ_e)·t`, ganancias internas + solares, factores de utilización con la
+  constante de tiempo `τ = C_m / H` (C_m: capas interiores hasta 10 cm o hasta el aislante,
+  UNE-EN ISO 13786). Condiciones del **Anejo D** (residencial): calefacción de octubre a mayo a
+  19 °C de media diaria (20 °C de día, 17 °C de noche), refrigeración de junio a septiembre a
+  26 °C (media de las horas en que funciona), ganancias internas sensibles 4,81 W/m² (media
+  semanal de la tabla b). Clima: el de referencia de la zona (temperatura media mensual,
+  radiación mensual por orientación). Ganancia solar por ventana: `0,9·g⊥·(1 − marco)·A·H_sol`.
+* **Comprobaciones del DB-HE 2019** (edificio nuevo residencial): U de cada elemento (tabla
+  3.1.1.a), `K = H_tr / A` frente a `K_lim` interpolado en V/A (3.1.1.b), `q_sol;jul` ≤ 2,00
+  kWh/m²·mes (3.1.2) y `n50` (3.1.3.b, solo si la superficie útil pasa de 120 m²). El DB-HE
+  2019 no limita la demanda (limita la energía primaria, HE0, que necesita las instalaciones):
+  la demanda se da, no se comprueba.
+
+**Limitaciones**: una zona; sin sombras de obstáculos ni del alero, sin persianas ni toldos
+(el modelo no los tiene todavía), sin ganancias solares en los opacos ni pérdidas al cielo; el
+terreno a la temperatura exterior del mes; refrigeración sin intermitencia (algo por encima);
+materiales genéricos. El [export a EnergyPlus](#estudios) (siguiente PR) da una segunda opinión
+horaria.
+
+Comprobado a mano (`tests/test_energy.py`): la **casa caja** `House.simple(10, 8)` con la
+construcción `modern` en D3: muros 95,55 m² × 0,3668 = 35,05 W/K, hastiales 22,41 m² → 8,22,
+cubierta 97,66 m² × 0,2584 = 25,24, solera 80 m² × 0,5116 = 40,93, ventanas 3,36 m² × 1,640 =
+5,51, puerta 4,16, puentes 18,31 → **H_tr = 137,41 W/K**, A = 300,87 m², **K = 0,457 W/m²K**
+(K_lim 0,487 en D3 ✔); V = 336,0 m³; n50 (Anejo H) 6,55 h⁻¹. Con eso, calefacción **25 / 103 /
+135 kWh/m²·año** en A3 / D3 / E1 y refrigeración 7,7 kWh/m²·año en D3. También a mano: el
+método mensual sin ganancias (`H·Δθ·t`) y con ganancias iguales a las pérdidas (η = a/(a+1)),
+las consignas (19 y 26 °C) y las ganancias internas (4,81 W/m²) del Anejo D.
+
+```bash
+docker compose run --rm blender pytest tests/test_energy.py
 ```
 
 ---
