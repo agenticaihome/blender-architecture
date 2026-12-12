@@ -85,17 +85,17 @@ class AIG_HouseProperties(PropertyGroup):
     style: EnumProperty(
         name="Style",
         items=[
-            ("cottage", "Cottage", "Stone walls"),
-            ("medieval", "Medieval", "Stone walls"),
-            ("modern", "Modern", "Plaster walls"),
+            ("cottage", "Cottage", "Sandstone walls, terracotta tiles, timber-framed gables"),
+            ("medieval", "Medieval", "Grey stone walls, slate tiles, timber-framed gables"),
+            ("modern", "Modern", "Plaster walls, dark tiles, single-pane windows"),
         ],
         default="cottage",
     )
     stone_walls: BoolProperty(
-        name="Stone Scatter",
+        name="Stone Walls",
         description=(
-            "Add the experimental Geometry Nodes stone scatter to walls "
-            "(Milestone 2 preview - off by default)"
+            "Real stones on the exterior walls, laid by Geometry Nodes "
+            "(one mesh per wall)"
         ),
         default=False,
     )

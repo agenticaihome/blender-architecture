@@ -1,8 +1,9 @@
 """Stylized material palette (README section 13).
 
-Milestone 1 keeps every material a single flat-ish Principled BSDF so the
-render reads like a diorama without depending on textures. Procedural
-variation (stone joints, wood grain, tile noise) is Milestone 2.
+Every material is procedural (no image textures): stone and mortar
+(:mod:`.stone`, with the Geometry Nodes of the stone walls), wood (:mod:`.wood`)
+and roof tiles (:mod:`.roof`, with the Geometry Nodes of the tiles). The
+colours of stone and tiles follow the style of the house.
 """
 
 from .palette import PALETTE, MaterialSpec, get_or_create, get_palette, reset_cache

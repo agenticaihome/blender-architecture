@@ -185,6 +185,63 @@ def boolean_difference(
     return target
 
 
+def soft_box_bmesh(size, centre=(0.0, 0.0, 0.0), bevel: float = 0.012) -> "bmesh.types.BMesh":
+    """A box with bevelled edges (README section 3: soft, stylised shapes)."""
+    bm = box_bmesh(size, centre)
+    bevel = min(bevel, min(size) * 0.3)
+    if bevel > 0:
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=1, affect="EDGES",
+                        profile=0.5)
+    return bm
+
+
+#: Wooden lintel over an opening of a stone wall, and the sill under a window.
+LINTEL_H = 0.16
+LINTEL_OVER = 0.18
+LINTEL_PROUD = 0.06
+SILL_H = 0.05
+SILL_OVER = 0.07
+SILL_PROUD = 0.06
+
+
+def _wall_piece(wall, coll, name, u0, u1, z_mid, height, proud, key, kind, piece):
+    from ..materials import palette, wood
+
+    u0, u1 = max(0.0, u0), min(float(wall.length), u1)
+    if u1 - u0 <= 0.05:
+        return None
+    centre = ((u0 + u1) / 2.0 - wall.length / 2.0, 0.0, z_mid)
+    size = (u1 - u0, float(wall.thickness) + 2 * proud, height)
+    obj = new_mesh_object(name, soft_box_bmesh(size, centre), coll)
+    obj.matrix_world = wall_matrix(wall)
+    palette.assign(obj, key)
+    shade_flat(obj)
+    wood.tag_pieces(obj.data, [piece] * len(obj.data.polygons))
+    obj["aig_type"] = kind
+    obj["aig_wall_id"] = wall.id
+    return obj
+
+
+def lintel(wall, opening, coll, name):
+    """A wooden beam over ``opening``, or None when there is no room under the wall top."""
+    u0, u1 = opening.span(wall.length)
+    _, top = opening.z_span()
+    if top + LINTEL_H > float(wall.height) - 0.01:
+        return None
+    return _wall_piece(wall, coll, name, u0 - LINTEL_OVER, u1 + LINTEL_OVER, top + LINTEL_H / 2.0,
+                       LINTEL_H, LINTEL_PROUD, "BEAM", "lintel", (u0 * 7.7) % 1.0)
+
+
+def sill(wall, opening, coll, name):
+    """A sill under a window (None for an opening at floor level)."""
+    u0, u1 = opening.span(wall.length)
+    bottom, _ = opening.z_span()
+    if bottom < SILL_H + 0.01:
+        return None
+    return _wall_piece(wall, coll, name, u0 - SILL_OVER, u1 + SILL_OVER, bottom - SILL_H / 2.0,
+                       SILL_H, SILL_PROUD, "BEAM", "window_sill", (u1 * 3.3) % 1.0)
+
+
 def shade_flat(obj: "bpy.types.Object") -> None:
     """Stylised diorama look: no smoothing anywhere."""
     for polygon in obj.data.polygons:
@@ -208,6 +265,24 @@ def wall_matrix(wall) -> Matrix:
     return Matrix.Translation(Vector((cx, cy, wall.base_z))) @ Euler(
         (0.0, 0.0, wall.angle), "XYZ"
     ).to_matrix().to_4x4()
+
+
+def outward_axis(wall, floor) -> Tuple[float, float, float]:
+    """The local axis (``(0, +-1, 0)``) of the wall face that looks out of its room.
+
+    Local +Y is the left of start -> end. An exterior wall has one room; its
+    outside is the side away from that room's centre. Interior walls get -Y.
+    """
+    if not wall.rooms:
+        return (0.0, -1.0, 0.0)
+    try:
+        rx, ry = floor.room(wall.rooms[0]).centre
+    except KeyError:
+        return (0.0, -1.0, 0.0)
+    cx, cy = wall.centre
+    left = (-math.sin(wall.angle), math.cos(wall.angle))
+    side = (rx - cx) * left[0] + (ry - cy) * left[1]
+    return (0.0, -1.0 if side > 0 else 1.0, 0.0)
 
 
 def wall_local_to_world(wall, local: Sequence[float]) -> Vector:

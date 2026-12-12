@@ -28,6 +28,12 @@ from . import common, door, roof as roof_mod, room as room_mod, wall as wall_mod
 
 SCENE_KEY = "aig_house"
 
+#: Styles whose walls are stone (the STONE material, or real stones with
+#: ``stone_walls``); the others are plaster.
+STONE_STYLES = ("medieval", "cottage")
+#: Styles with single-pane windows (no glazing bars).
+PLAIN_WINDOW_STYLES = ("modern",)
+
 
 def store_model(house, scene: Optional["bpy.types.Scene"] = None) -> None:
     scene = scene or bpy.context.scene
@@ -72,7 +78,11 @@ def generate_house(
         "environment": [],
     }
 
-    wall_material = "STONE" if house.style in ("medieval", "cottage") else "PLASTER"
+    style = house.style
+    wall_material = "STONE" if style in STONE_STYLES else "PLASTER"
+    stone = bool(house.stone_walls)
+    # Stone walls (drawn or real) need a wooden lintel over every opening.
+    lintels = stone or wall_material == "STONE"
 
     for storey in sorted(house.floors, key=lambda f: f.level):
         base_z = house.base_z(storey.level)
@@ -90,19 +100,24 @@ def generate_house(
                     coll=walls_coll,
                     staging=staging,
                     material=wall_material,
-                    stone=bool(house.stone_walls),
+                    stone=stone,
+                    style=style,
+                    outward=common.outward_axis(w, storey),
                 )
             )
             for opening in openings:
                 if opening.kind == "door":
                     created["openings"].extend(
-                        door.build_door(w, opening, coll=openings_coll)
+                        door.build_door(w, opening, coll=openings_coll, lintel=lintels)
                     )
                 else:
                     from . import window as window_mod
 
                     created["openings"].extend(
-                        window_mod.build_window(w, opening, coll=openings_coll)
+                        window_mod.build_window(
+                            w, opening, coll=openings_coll, lintel=lintels,
+                            muntins=style not in PLAIN_WINDOW_STYLES,
+                        )
                     )
 
     created["roof"].extend(roof_mod.build_roof(house, coll=roof_coll))
@@ -122,6 +137,43 @@ def generate_house(
     return created
 
 
+def set_detail(level: int, scene: Optional["bpy.types.Scene"] = None) -> Dict[str, int]:
+    """Set the ``Detail`` (subdivision of stones and tiles) of every generated modifier.
+
+    Returns the previous levels by object name, to restore them. Used to export a
+    light glTF for the web viewer: the render keeps the rounded stones.
+    """
+    previous: Dict[str, int] = {}
+    coll = bpy.data.collections.get(common.HOUSE_COLLECTION)
+    if coll is None:
+        return previous
+    from ..materials import nodes as nd
+
+    for obj in coll.all_objects:
+        for mod in obj.modifiers:
+            if mod.type == "NODES" and mod.node_group and mod.node_group.name.startswith("AIG_"):
+                try:
+                    previous[obj.name] = int(nd.get_modifier_input(mod, "Detail"))
+                except KeyError:
+                    continue
+                nd.set_modifier_input(mod, "Detail", int(level))
+                obj.update_tag()
+    return previous
+
+
+def restore_detail(previous: Dict[str, int]) -> None:
+    from ..materials import nodes as nd
+
+    for name, level in previous.items():
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            continue
+        for mod in obj.modifiers:
+            if mod.type == "NODES":
+                nd.set_modifier_input(mod, "Detail", int(level))
+        obj.update_tag()
+
+
 # ---------------------------------------------------------------------------
 # camera + light, so a render is one call away
 # ---------------------------------------------------------------------------
@@ -131,6 +183,7 @@ def setup_camera_and_light(
     house,
     scene: Optional["bpy.types.Scene"] = None,
     angle_deg: float = 42.0,
+    zoom: float = 1.0,
 ) -> Dict[str, "bpy.types.Object"]:
     """Diorama-ish 3/4 view framing the whole house, plus a sun.
 
@@ -161,7 +214,7 @@ def setup_camera_and_light(
     fov = 2.0 * math.atan(cam_data.sensor_width / 2.0 / cam_data.lens)
     aspect = scene.render.resolution_y / max(1, scene.render.resolution_x)
     vfov = 2.0 * math.atan(math.tan(fov / 2.0) * aspect)
-    distance = radius / math.tan(min(fov, vfov) / 2.0) * 1.25
+    distance = radius / math.tan(min(fov, vfov) / 2.0) * 1.25 / max(0.1, float(zoom))
 
     azimuth = math.radians(-125.0)     # looking from the south-east
     elevation = math.radians(angle_deg)
