@@ -223,3 +223,9 @@ def test_energy_question_is_a_study():
         assert u.study == "energy" and u.commands == []
     u = understand("la casa está en Burgos y haz el estudio energético", 1)
     assert u.study == "energy" and u.commands == [{"action": "set_site", "province": "Burgos"}]
+
+
+def test_energyplus_is_an_export():
+    for text, lang in (("exporta a EnergyPlus", 1), ("export the house to energyplus", 0), ("dame el IDF", 1)):
+        u = understand(text, lang)
+        assert u.export == "energyplus" and u.study is None and u.commands == []

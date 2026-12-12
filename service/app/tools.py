@@ -149,6 +149,20 @@ TOOLS = [
          "evening": {"type": "boolean", "default": True}},
          "additionalProperties": False},
      "outputSchema": ANIMATION_OUT},
+    {"name": "export_energyplus", "title": "Export to EnergyPlus",
+     "description": "Write the house as an EnergyPlus model (house.idf: one zone, the "
+                    "constructions of its assemblies, windows, the thermostat and internal gains "
+                    "of CTE DB-HE Anejo D, ideal loads) and, when the CTE climate files are here "
+                    "(CTE_CLIMATE_DIR), the EPW of its climate zone. run: also simulate it when "
+                    "EnergyPlus is installed (compose profile energyplus) and compare the annual "
+                    "demand with energy_study.",
+     "inputSchema": {"type": "object", "properties": {"run": {"type": "boolean", "default": False}},
+                     "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "zone": {"type": "string"},
+         "files": {"type": "object", "additionalProperties": {"type": "string"}},
+         "run": {"type": ["object", "null"]}},
+         "required": ["summary", "files"]}},
     {"name": "export_house", "title": "Export the house",
      "description": "Write the house as files: json (no Blender), blend (Blender scene) and glb "
                     "(binary glTF). blend and glb come from a draft render.",

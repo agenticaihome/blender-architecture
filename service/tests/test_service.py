@@ -513,3 +513,11 @@ def test_energy_study_in_the_chat(architect):
     assert "no una verificación certificada" in turn.text
     turn = say(architect, "energy study")
     assert "Energy study" in turn.text and "<td>K</td>" in turn.text
+
+
+def test_export_to_energyplus_from_the_chat(architect):
+    turn = say(architect, "exporta la casa a EnergyPlus")
+    assert "Modelo de EnergyPlus de la casa (zona climática D3)" in turn.text
+    text, files, _ = turn.posts[-1]
+    assert [f[3] for f in files] == ["house.idf"] and text.startswith("Ficheros de EnergyPlus")
+    assert open(files[0][1]).read().startswith("Version,")

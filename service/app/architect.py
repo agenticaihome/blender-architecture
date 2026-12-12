@@ -18,9 +18,10 @@ import html
 import json
 import os
 import re
+import tempfile
 
 from blender.model import House, construction, edits
-from blender.physics import climate, energy, materials
+from blender.physics import climate, energy, energyplus, materials
 from blender.model.edits import (EXAMPLES, MAX_FLOORS, OPS, STYLES, add_window,  # noqa: F401
                                  check_side, load_example, new_house, remove_window, set_area,
                                  set_floor_count, set_floor_height, set_floors, set_name,
@@ -153,6 +154,19 @@ T = {
                "Es una estimación (UNE-EN ISO 13790 con el clima de referencia del CTE y las condiciones del "
                "Anejo D del DB-HE), no una verificación certificada del DB-HE. Di dónde está la casa (\"en "
                "Burgos\", \"zona C2\") y de qué está hecha para afinarla."),
+    "ep_done": ("EnergyPlus model of the house (climate zone %s): one zone, the constructions of its "
+                "assemblies, the thermostat and gains of CTE DB-HE Anejo D, ideal loads. Run it with "
+                "EnergyPlus 26.2 (`docker compose --profile energyplus run --rm energyplus python3 -m "
+                "blender.physics.energyplus house.json --run` compares it with the monthly study).",
+                "Modelo de EnergyPlus de la casa (zona climática %s): una zona, las construcciones de sus "
+                "capas, el termostato y las ganancias del Anejo D del DB-HE, cargas ideales. Se simula con "
+                "EnergyPlus 26.2 (`docker compose --profile energyplus run --rm energyplus python3 -m "
+                "blender.physics.energyplus house.json --run` lo compara con el estudio mensual)."),
+    "ep_noepw": ("The weather file (EPW) comes from the CTE climate file of the zone; it is not in this "
+                 "service (the compose profile energyplus has them).",
+                 "El fichero de clima (EPW) sale del fichero climático del CTE de la zona; no está en este "
+                 "servicio (el perfil energyplus de compose los tiene)."),
+    "ep_files": ("EnergyPlus files of %s.", "Ficheros de EnergyPlus de %s."),
     "c_window": ("Windows", "Ventanas"), "c_door": ("Doors", "Puertas"),
     "c_site": ("Site: climate zone %s%s, north at %s°. These U values follow CTE DA DB-HE/1 and are "
                "estimates, not a certified CTE compliance check.",
@@ -295,6 +309,19 @@ class Architect:
         return "```html\n<div><h4>%s</h4><table><tr>%s</tr>%s</table><p>%s</p></div>\n```" % (
             e(title), head, body, e(self.t("c_site", site["zone_label"], where, "%g" % site["north"])))
 
+    def export_energyplus(self, turn):
+        """house.idf (and the EPW of the zone when the CTE climate files are here) as files."""
+        base = getattr(self.renderer, "work", None) or getattr(self.renderer, "tmp", None) or tempfile.gettempdir()
+        folder = tempfile.mkdtemp(prefix="energyplus-", dir=base if os.path.isdir(base) else None)
+        files = energyplus.export(self.house, folder)
+        zone = climate.label(energy.study(self.house)["zone"])
+        turn.write(self.t("ep_done", zone) + ("" if "epw" in files else " " + self.t("ep_noepw")))
+        turn.finish()
+        posted = [("file", files["idf"], "text/plain", "house.idf", {})]
+        if "epw" in files:
+            posted.append(("file", files["epw"], "text/plain", os.path.basename(files["epw"]), {}))
+        turn.post(self.t("ep_files", self.summary()), posted, suggestions=T["sug"][self.lang])
+
     def study_energy(self):
         """The energy study (blender/physics/energy.py): totals, a monthly chart, the CTE checks."""
         r = energy.study(self.house)
@@ -402,6 +429,10 @@ class Architect:
             lines.append(self.t("json"))
             lines.append("```json\n%s\n```" % self.house.to_json())
         turn.set_title(self.title())
+        if plan.get("export") == "energyplus":
+            if lines:
+                turn.write("\n\n".join(lines) + "\n\n")
+            return self.export_energyplus(turn)
         if plan.get("animate"):
             if lines:
                 turn.write("\n\n".join(lines) + "\n\n")
@@ -487,7 +518,7 @@ class Architect:
         if u.question:
             plan["question"] = u.question
             return plan
-        plan.update((k, getattr(u, k)) for k in ("json", "render", "animate", "study") if getattr(u, k))
+        plan.update((k, getattr(u, k)) for k in ("json", "render", "animate", "study", "export") if getattr(u, k))
         if u.commands:
             plan["commands"] = u.commands
             try:
@@ -503,7 +534,7 @@ class Architect:
                 plan["notes"].insert(0, self.t("changed", self.local(", ".join(changes))))
             else:
                 plan["notes"].append(self.t("nochange"))
-        elif not plan.get("render") and not plan.get("animate") and not plan.get("json") and not plan.get("study") \
+        elif not any(plan.get(k) for k in ("render", "animate", "json", "study", "export")) \
                 and not plan["notes"]:
             plan["help"] = plan["unknown"] = True
         return plan
