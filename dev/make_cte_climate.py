@@ -3,7 +3,7 @@
     python3 dev/make_cte_climate.py <dir with zonaXX.met> <monthlyraddata.rs> blender/physics/climate_data.py
 
 * zonaXX.met: the CTE DB-HE reference climates ("Archivos climaticos CTE DB-HE", 2014-04-18,
-  published by the Ministerio with the DB-HE; 32 files, hourly).
+  32 files, hourly): https://www.codigotecnico.org/pdf/Documentos/HE/CTEdatosMET_20140418.zip
 * monthlyraddata.rs: https://github.com/pachi/cteenergymodel (MIT),
   bemodel/src/climatedata/monthlyraddata.rs.
 """
@@ -45,8 +45,9 @@ Sources:
 
 * ``t`` (mean dry-bulb temperature, deg C) and ``rh`` (mean relative humidity, %%) per month:
   averages of the hourly reference climate files of the CTE (``zonaXX.met``, "Archivos
-  climaticos CTE DB-HE", Ministerio de Fomento, version 2014-04-18), which DB-HE 2019 Anejo B
-  section 2 names as the reference climate of each climate zone.
+  climaticos CTE DB-HE", Ministerio de Fomento, version 2014-04-18: the zip
+  https://www.codigotecnico.org/pdf/Documentos/HE/CTEdatosMET_20140418.zip), which DB-HE 2019
+  Anejo B section 2 names as the reference climate of each climate zone.
 * ``rad``: mean monthly solar irradiation (direct + diffuse, kWh/m2 per month) on a vertical
   surface facing N, NE, E, SE, S, SW, W, NW and on a horizontal one (HZ), computed from the same
   files by R. Villar Burke (IETcc-CSIC) in cteenergymodel, ``bemodel/src/climatedata/
@@ -68,6 +69,3 @@ ZONES = {
             o.write('            %r: %s,\n' % (k, d['rad'][k]))
         o.write('        }},\n')
     o.write('}\n')
-# sanity: compare met HZ with pachi HZ for D3
-print('D3 met HZ', data['D3']['hz_met'][:6]); print('D3 rad HZ', data['D3']['rad']['HZ'][:6])
-print('D3 t', data['D3']['t']); print('E1 t', data['E1']['t']); print('A3 t', data['A3']['t']); print(len(data))
