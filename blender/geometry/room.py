@@ -16,6 +16,9 @@ from . import common
 
 #: Thickness of the floor slab, drawn below floor level.
 SLAB = 0.12
+#: The boards sit this much above the level: a top face exactly on the flat ground
+#: under the house (z 0) renders black in Cycles, which shows while the walls rise.
+LIFT = 0.02
 
 
 def build_room_floor(
@@ -30,7 +33,7 @@ def build_room_floor(
     obj = common.make_box(
         f"AIG_floor_{room.name}",
         (float(room.width), float(room.depth), SLAB),
-        (cx, cy, base_z - SLAB / 2.0),
+        (cx, cy, base_z + LIFT - SLAB / 2.0),
         coll,
     )
     palette.assign(obj, material)
