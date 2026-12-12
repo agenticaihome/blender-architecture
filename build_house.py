@@ -24,6 +24,7 @@ if REPO not in sys.path:
 import bpy  # noqa: E402
 
 from blender.geometry import common, generator  # noqa: E402
+from blender.materials import palette  # noqa: E402
 from blender.model import House, ValidationError  # noqa: E402
 
 
@@ -186,14 +187,16 @@ def main() -> int:
         # Blocky stones and tiles in the glTF: the file stays small for the web viewer.
         detail = generator.set_detail(0, scene)
         try:
-            # The camera and the light stay out: a web viewer brings its own.
-            bpy.ops.export_scene.gltf(
-                filepath=glb,
-                export_format="GLB",
-                export_cameras=False,
-                export_lights=False,
-                export_apply=True,
-            )
+            # The camera and the light stay out: a web viewer brings its own. glTF has
+            # no procedural textures: each material goes out with its average colour.
+            with palette.flat_for_export():
+                bpy.ops.export_scene.gltf(
+                    filepath=glb,
+                    export_format="GLB",
+                    export_cameras=False,
+                    export_lights=False,
+                    export_apply=True,
+                )
             print(f"[build_house] exported {glb} ({os.path.getsize(glb)} bytes)")
         except Exception as exc:  # noqa: BLE001 - a missing glTF must not stop the render
             print(f"[build_house] WARNING: glTF export failed: {exc}")

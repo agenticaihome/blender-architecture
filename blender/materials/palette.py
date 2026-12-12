@@ -14,6 +14,7 @@ spec stays the viewport colour and the fallback.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
@@ -119,6 +120,52 @@ def _build(mat, key: str, style: Optional[str]) -> bool:
     return True
 
 
+def _flat_color(spec: MaterialSpec, style: Optional[str]):
+    """The average colour of a procedural material (its stones, tiles...)."""
+    from . import roof, stone
+
+    if spec.key in ("STONE", "STONE_BLOCK"):
+        return stone.colors(style)[1]
+    if spec.key in ("ROOF", "ROOF_RIDGE"):
+        return roof.colors(style)[1]
+    if spec.key == "MORTAR":
+        return stone.MORTAR_COLOR
+    return spec.color
+
+
+@contextlib.contextmanager
+def flat_for_export():
+    """Temporarily feed each procedural material its flat colour, for the glTF export.
+
+    glTF has no procedural textures: a Base Color driven by nodes is exported as
+    white. Inside this block the Principled BSDF of every ``AIG_`` material takes
+    ``diffuse_color`` instead; the node links come back afterwards.
+    """
+    saved = []
+    for mat in bpy.data.materials:
+        if not mat.name.startswith(PREFIX) or not mat.use_nodes or mat.node_tree is None:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.bl_idname != "ShaderNodeBsdfPrincipled":
+                continue
+            socket = node.inputs.get("Base Color")
+            if socket is None or not socket.is_linked:
+                continue
+            links = [(link.from_socket, link.to_socket) for link in socket.links]
+            for link in list(socket.links):
+                mat.node_tree.links.remove(link)
+            old = tuple(socket.default_value)
+            socket.default_value = tuple(mat.diffuse_color)
+            saved.append((mat, socket, links, old))
+    try:
+        yield
+    finally:
+        for mat, socket, links, old in saved:
+            socket.default_value = old
+            for source, target in links:
+                mat.node_tree.links.new(source, target)
+
+
 def material_name(key: str, style: Optional[str] = None) -> str:
     spec = PALETTE.get(key.upper(), PALETTE["PLASTER"])
     suffix = _styled(spec.key, style)
@@ -140,7 +187,8 @@ def get_or_create(key: str, style: Optional[str] = None) -> "bpy.types.Material"
 
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
-    mat.diffuse_color = spec.color  # viewport / Workbench colour
+    # viewport / Workbench colour, and the flat colour of the glTF export
+    mat.diffuse_color = _flat_color(spec, style)
     if _build(mat, spec.key, _styled(spec.key, style)):
         return mat
 

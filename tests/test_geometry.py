@@ -751,3 +751,26 @@ def test_render_smoke_with_stone_walls():
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     assert os.path.getsize(path) > 0
+
+
+def test_gltf_export_keeps_the_colours_of_the_procedural_materials():
+    """glTF has no procedural textures: every material goes out with its flat colour."""
+    import json
+    import struct
+    import tempfile
+
+    stone_cottage()
+    path = os.path.join(tempfile.mkdtemp(), "house.glb")
+    with palette.flat_for_export():
+        bsdf = bpy.data.materials["AIG_ROOF"].node_tree.nodes["Principled BSDF"]
+        assert not bsdf.inputs["Base Color"].is_linked
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_apply=True)
+    assert bsdf.inputs["Base Color"].is_linked, "the shader was not restored"
+    with open(path, "rb") as handle:
+        data = handle.read()
+    length = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20 + length])
+    colours = {m["name"]: m.get("pbrMetallicRoughness", {}).get("baseColorFactor", [1, 1, 1, 1])
+               for m in doc["materials"]}
+    for name in ("AIG_ROOF", "AIG_STONE_BLOCK", "AIG_WOOD"):
+        assert name in colours and colours[name][:3] != [1, 1, 1], (name, colours.get(name))
