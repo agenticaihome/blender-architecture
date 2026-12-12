@@ -114,7 +114,7 @@ TOOLS = [
                     "windows, doors, the roof tiled from the eaves up, then the garden grows on "
                     "the bare earth and (evening, default true) the sun sets and the windows "
                     "light up. Cycles on the CPU; draft: 480x360, 4 samples, 24 fps (180-250 "
-                    "frames, about 1-1.5 min on 12 threads); normal: 640x480, 8; high: 960x720, "
+                    "frames, about 1.5 min on 8 CPUs); normal: 640x480, 8; high: 960x720, "
                     "16. speed 2 = half the frames. Writes house.mp4 and house.json.",
      "inputSchema": {"type": "object", "properties": {
          "quality": {"type": "string", "enum": list(ANIMATION), "default": "draft"},
