@@ -1,0 +1,222 @@
+"""Tests of the operations of README section 18 (blender.model.edits), pure Python."""
+
+import copy
+import os
+import sys
+
+import pytest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+from blender.model import House, edits  # noqa: E402
+
+EXAMPLES = os.path.join(REPO, "examples")
+
+
+def cottage():
+    # salon (0,0) 7x6, cocina (7,0) 5x6, dormitorio (0,6) 12x4; footprint 12 x 10
+    return House.load(os.path.join(EXAMPLES, "cottage.json"))
+
+
+def run(h, operation, *args, **kwargs):
+    """Like Architect.apply: on a copy, kept only if the house validates."""
+    work = copy.deepcopy(h)
+    text = operation(work, *args, **kwargs)
+    work.validate()
+    House.from_json(work.to_json()).validate()
+    return work, text
+
+
+def openings(h, level=0):
+    f = h.floor(level)
+    walls = f.wall_map()
+    out = []
+    for op in f.openings:
+        wall = walls[op.wall]
+        x = wall.start[0] + (wall.end[0] - wall.start[0]) * op.position
+        y = wall.start[1] + (wall.end[1] - wall.start[1]) * op.position
+        out.append((op.kind, round(x, 3), round(y, 3)))
+    return sorted(out)
+
+
+def room(h, name, level=0):
+    r = h.floor(level).room(name)
+    return (r.x, r.y, r.width, r.depth)
+
+
+# -- rooms -------------------------------------------------------------------------------
+
+
+def test_create_room_builds_on_to_the_east_and_grows_the_footprint():
+    h, text = run(cottage(), edits.create_room, width=4, depth=3)
+    assert room(h, "room_4") == (12, 0, 4, 3)
+    assert (h.width, h.depth) == (16, 10)
+    # the window of the kitchen's east wall is inside the house now: removed, and said so
+    assert "removed: window on L0_cocina:east" in text
+    assert ("window", 12.0, 3.0) not in openings(h)
+    h, _ = run(h, edits.create_room, name="porch", x=0, y=10, width=5, depth=2)
+    assert room(h, "porch") == (0, 10, 5, 2) and h.depth == 12
+
+
+@pytest.mark.parametrize("kwargs,message", [
+    (dict(name="shed", x=1, y=1), "overlap"),
+    (dict(name="salon"), "already has a room"),
+    (dict(name="a:b"), "room name"),
+    (dict(width=0.5), "1.5 to 40"),
+    (dict(x=-5, y=0), "0 or more"),
+    (dict(x=38, y=0), "at most 40"),
+    (dict(level=3), "no floor 3"),
+])
+def test_create_room_errors(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        run(cottage(), edits.create_room, **kwargs)
+
+
+def test_delete_resize_and_move_a_room_keep_the_openings_in_place():
+    h = cottage()
+    before = openings(h)
+    h, _ = run(h, edits.create_room, name="shed", width=3, depth=3)
+    h, text = run(h, edits.resize_room, "shed", width=4)
+    assert room(h, "shed") == (12, 0, 4, 3) and h.width == 16
+    h, text = run(h, edits.move_room, "shed", dy=2)
+    assert room(h, "shed") == (12, 2, 4, 3) and text == "room shed at (12, 2)"
+    assert run(h, edits.move_room, "shed", y=2)[1] is None  # nothing changed
+    h, text = run(h, edits.delete_room, "shed")
+    assert text == "deleted room shed"
+    # every opening but the one that went inside is where it was
+    assert set(openings(h)) == set(before) - {("window", 12.0, 3.0)}
+    with pytest.raises(ValueError, match="only room"):
+        run(House.simple(10, 8), edits.delete_room, House.simple(10, 8).floors[0].rooms[0].name)
+    with pytest.raises(ValueError, match="no room 'attic'"):
+        run(cottage(), edits.delete_room, "attic")
+
+
+def test_a_bigger_room_keeps_its_windows_where_they_were():
+    h, _ = run(cottage(), edits.resize_room, "dormitorio", depth=5)
+    assert h.depth == 11
+    kinds = openings(h)
+    # the two north windows moved out with the wall (same place along it), the rest stayed
+    assert ("window", 3.6, 11.0) in kinds and ("window", 8.4, 11.0) in kinds
+    assert ("door", 2.45, 0.0) in kinds
+
+
+# -- walls -------------------------------------------------------------------------------
+
+
+def test_create_wall_splits_a_room_and_delete_wall_joins_it_again():
+    h = cottage()
+    before = openings(h)
+    h, text = run(h, edits.create_wall, "salon", x=3)
+    assert room(h, "salon") == (0, 0, 3, 6) and room(h, "salon_2") == (3, 0, 4, 6)
+    assert openings(h) == before  # the door and the windows did not move
+    wall = next(w for w in edits.walls(h) if set(w["rooms"]) == {"salon", "salon_2"})
+    assert not wall["exterior"] and wall["start"] == [3.0, 0.0] and wall["length"] == 6
+    h, _ = run(h, edits.add_door, wall["id"])
+    h, text = run(h, edits.delete_wall, wall["id"])
+    assert room(h, "salon") == (0, 0, 7, 6) and "salon_2" not in [r.name for r in h.floors[0].rooms]
+    assert "door on %s" % wall["id"] in text
+    assert openings(h) == before
+
+
+@pytest.mark.parametrize("operation,args,message", [
+    (edits.create_wall, ("salon",), "give x"),
+    (edits.delete_wall, ("L0_salon:south",), "exterior wall"),
+    (edits.delete_wall, ("L0_nope:south",), "no wall"),
+])
+def test_wall_errors(operation, args, message):
+    with pytest.raises(ValueError, match=message):
+        run(cottage(), operation, *args)
+    with pytest.raises(ValueError, match="1.5 m on each side"):
+        run(cottage(), edits.create_wall, "salon", x=6.5)
+    # dormitorio (12 m) and salon (7 m) do not make a rectangle
+    wall = next(w["id"] for w in edits.walls(cottage()) if set(w["rooms"]) == {"dormitorio", "salon"})
+    with pytest.raises(ValueError, match="rectangle"):
+        run(cottage(), edits.delete_wall, wall)
+
+
+def test_modify_wall_moves_the_rooms_on_both_sides_and_sets_its_floor():
+    h = cottage()
+    wall = next(w["id"] for w in edits.walls(h) if set(w["rooms"]) == {"cocina", "salon"})
+    h, text = run(h, edits.modify_wall, wall, offset=-1)
+    assert room(h, "salon") == (0, 0, 6, 6) and room(h, "cocina") == (6, 0, 6, 6)
+    # the line between the ground rooms and the bedroom: all of it moves, no gap opens
+    line = next(w["id"] for w in edits.walls(h) if set(w["rooms"]) == {"dormitorio", "salon"})
+    h, _ = run(h, edits.modify_wall, line, offset=0.5)
+    assert room(h, "salon")[3] == room(h, "cocina")[3] == 6.5 and room(h, "dormitorio")[1] == 6.5
+    # an exterior wall moves out: the footprint grows
+    h, _ = run(h, edits.modify_wall, "L0_dormitorio:north", offset=1)
+    assert room(h, "dormitorio")[3] == 4.5 and h.depth == 11
+    h, text = run(h, edits.modify_wall, "L0_salon:west", thickness=0.3, height=3.2)
+    assert (h.floors[0].wall_thickness, h.floors[0].height) == (0.3, 3.2)
+    with pytest.raises(ValueError, match="at least 1.5"):
+        run(h, edits.modify_wall, wall, offset=5.5)
+    with pytest.raises(ValueError, match="0.1 to 0.6"):
+        run(h, edits.modify_wall, wall, thickness=1)
+
+
+# -- doors and windows -------------------------------------------------------------------
+
+
+def test_windows_and_doors_on_a_wall_or_anywhere():
+    h = cottage()
+    h, text = run(h, edits.add_window, "L0_cocina:south", position=0.5, width=1.2, sill=1.0)
+    assert text == "a window on L0_cocina:south"
+    w = h.floors[0].windows[-1]
+    assert (w.wall, w.position, w.width, w.sill) == ("L0_cocina:south", 0.5, 1.2, 1.0)
+    h, text = run(h, edits.add_door)
+    assert text.startswith("a door on L0_") and len(h.floors[0].doors) == 2
+    h, text = run(h, edits.remove_door)
+    assert text == "one door less" and len(h.floors[0].doors) == 1
+    h, text = run(h, edits.remove_window, "L0_dormitorio:north", position=0.8)
+    assert text == "removed the window at 0.7 of L0_dormitorio:north"
+    assert [o.position for o in h.floors[0].windows if o.wall == "L0_dormitorio:north"] == [0.3]
+    with pytest.raises(ValueError, match="no door"):
+        run(h, edits.remove_door, "L0_cocina:east")
+    with pytest.raises(ValueError, match="overlapping"):
+        run(h, edits.add_window, "L0_salon:south", position=0.35)  # on the door
+    with pytest.raises(ValueError, match="give the wall"):
+        run(h, edits.add_window, position=0.5)
+
+
+# -- roof and environment ----------------------------------------------------------------
+
+
+def test_roof():
+    h, text = run(cottage(), edits.create_roof, pitch=45)
+    assert (h.roof.type, h.roof.pitch, h.roof.overhang) == ("gable", 45, 0.5)
+    h, text = run(h, edits.modify_roof, overhang=0.9, ridge_axis="y")
+    assert text == "gable roof, pitch 45, overhang 0.9 m, ridge y"
+    assert run(h, edits.modify_roof, pitch=45)[1] is None
+    for kwargs, message in ((dict(type="hip"), "only gable"), (dict(pitch=80), "10 to 60"),
+                            (dict(overhang=3), "0 to 2")):
+        with pytest.raises(ValueError, match=message):
+            run(h, edits.create_roof, **kwargs)
+
+
+def test_environment():
+    h, text = run(cottage(), edits.create_terrain, size=60, relief=1.5, path=False, garden=8)
+    assert (h.terrain.size, h.terrain.relief, h.terrain.path, h.terrain_margin) == (60, 1.5, False, 8)
+    h, text = run(h, edits.add_path)
+    assert text == "path" and h.terrain.path
+    before = h.tree_count
+    h, text = run(h, edits.add_tree, 3)
+    assert h.tree_count == before + 3
+    h, text = run(h, edits.add_vegetation, grass=False, rocks=20, trees=4)
+    assert (h.terrain.grass, h.terrain.rocks, h.tree_count) == (False, 20, 4)
+    assert text == "no grass, 20 rocks, 4 trees"
+    for operation, kwargs, message in ((edits.create_terrain, dict(size=5), "10 to 400"),
+                                       (edits.add_tree, dict(count=100), "at most 60"),
+                                       (edits.add_vegetation, dict(rocks=-1), "0 to 500")):
+        with pytest.raises(ValueError, match=message):
+            run(h, operation, **kwargs)
+
+
+def test_walls_list_every_wall_with_its_openings():
+    listed = edits.walls(cottage())
+    ids = [w["id"] for w in listed]
+    assert len(ids) == len(set(ids)) and "L0_salon:south" in ids
+    south = next(w for w in listed if w["id"] == "L0_salon:south")
+    assert (south["exterior"], south["doors"], south["windows"], south["length"]) == (True, 1, 1, 7)
+    assert sum(w["windows"] + w["doors"] for w in listed) == len(cottage().floors[0].openings)

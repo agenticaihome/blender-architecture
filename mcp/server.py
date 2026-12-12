@@ -32,9 +32,10 @@ for path in (os.path.join(REPO, "service"), REPO):
         sys.path.insert(0, path)
 
 from app import architect as arch  # noqa: E402
+from blender.model import edits  # noqa: E402
 from app.render import ANIMATION, QUALITY, Renderer, RenderError  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
@@ -62,7 +63,12 @@ CHANGES = {
 }
 HOUSE_OUT = {"type": "object", "properties": {
     "summary": {"type": "string"}, "changes": {"type": "array", "items": {"type": "string"}},
-    "house": {"type": "object"}}, "required": ["summary", "house"]}
+    "house": {"type": "object"},
+    "walls": {"type": "array", "items": {"type": "object"},
+              "description": "The walls (derived from the rooms): id, level, exterior, rooms, "
+                             "length, start, end and how many windows and doors they have."},
+    "render": {"type": "object", "description": "With render: quality, seconds and files."}},
+    "required": ["summary", "house", "walls"]}
 FILES_OUT = {"type": "object", "properties": {
     "summary": {"type": "string"}, "quality": {"type": "string"}, "seconds": {"type": "number"},
     "files": {"type": "object", "additionalProperties": {"type": "string"}}},
@@ -130,7 +136,122 @@ TOOLS = [
          "default": ["json", "blend", "glb"]}}, "additionalProperties": False},
      "outputSchema": FILES_OUT},
 ]
+# -- the tools of README section 18: rooms, walls, openings, roof, environment ----------------
+# They call blender.model.edits (the same functions as the sentences of the chat) through
+# Architect.apply: the change is kept only if House.validate() passes, and undo goes back.
+
+LEVEL = {"type": "integer", "minimum": 0, "description": "Floor level (0 = ground floor)."}
+ROOM = {"type": "string", "description": "Room name (see house.floors[].rooms)."}
+WALL = {"type": "string", "description": "Wall id, such as L0_living:south (see walls)."}
+POSITION = dict(NUMBER, minimum=0, maximum=1,
+                description="Along the wall: 0 = its start, 1 = its end (default: the middle "
+                            "of its largest free part).")
+RENDER = {"type": "string", "enum": list(QUALITY),
+          "description": "Render the house after the change (as render_house) and return the PNG."}
+
+
+def _tool(name, title, description, properties, required=()):
+    properties = dict(properties, render=RENDER)
+    schema = {"type": "object", "properties": properties, "additionalProperties": False}
+    if required:
+        schema["required"] = list(required)
+    return {"name": name, "title": title, "description": description, "inputSchema": schema,
+            "outputSchema": HOUSE_OUT}
+
+
+ROOF = {"pitch": dict(NUMBER, description="Degrees, 10 to 60."),
+        "overhang": dict(NUMBER, description="Metres past the walls, 0 to 2."),
+        "thickness": dict(NUMBER, description="Metres, 0.05 to 0.5."),
+        "ridge_axis": {"type": "string", "enum": ["auto", "x", "y"],
+                       "description": "auto: along the longer side of the house."}}
+MODEL_TOOLS = [
+    _tool("delete_house", "Delete the house",
+          "Throw the house away and start again from the default one (10 x 8 m, one floor). "
+          "undo brings it back.", {}),
+    # rooms
+    _tool("create_room", "Create a room",
+          "A new rectangular room. Without x and y it is built on to the east side of its floor. "
+          "The footprint of the house grows to hold it; the new room must not overlap another.",
+          {"name": dict(ROOM, description="Name: a letter, then letters, digits, _ or - "
+                                          "(default room_N)."),
+           "level": LEVEL, "x": dict(NUMBER, description="West side, metres (>= 0)."),
+           "y": dict(NUMBER, description="South side, metres (>= 0)."),
+           "width": dict(NUMBER, description="Along X, metres (1.5 to 40, default 4)."),
+           "depth": dict(NUMBER, description="Along Y, metres (1.5 to 40, default 3).")}),
+    _tool("delete_room", "Delete a room",
+          "Remove a room (not the last one of its floor), with the doors and windows of the walls "
+          "that go with it.", {"name": ROOM, "level": LEVEL}, ["name"]),
+    _tool("resize_room", "Resize a room",
+          "New width and/or depth; the south-west corner stays. Doors and windows keep their place.",
+          {"name": ROOM, "level": LEVEL, "width": NUMBER, "depth": NUMBER}, ["name"]),
+    _tool("move_room", "Move a room",
+          "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls.",
+          {"name": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER},
+          ["name"]),
+    # walls
+    _tool("create_wall", "Create a wall",
+          "A wall across a room, at x (it runs south-north) or at y (west-east): the room is split "
+          "in two and the part east / north of the wall is a new room.",
+          {"room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER,
+           "name": dict(ROOM, description="Name of the new room (default <room>_2).")}, ["room"]),
+    _tool("modify_wall", "Modify a wall",
+          "offset: move the wall that many metres (+ = east for a south-north wall, north for a "
+          "west-east one); the rooms on both sides follow. thickness (0.1 to 0.6 m) and height "
+          "(2.4 to 4.5 m) are the ones of the whole floor of the wall.",
+          {"wall": WALL, "offset": NUMBER, "thickness": NUMBER, "height": NUMBER}, ["wall"]),
+    _tool("delete_wall", "Delete a wall",
+          "Remove an interior wall: its two rooms become one (they must make a rectangle). "
+          "Exterior walls close the house: move them, or delete their room.",
+          {"wall": WALL}, ["wall"]),
+    # openings
+    _tool("add_window", "Add a window",
+          "A window on a wall (default: the largest free part of an exterior wall).",
+          {"wall": WALL, "position": POSITION, "width": NUMBER, "height": NUMBER,
+           "sill": dict(NUMBER, description="Height of its bottom above the floor, metres.")}),
+    _tool("remove_window", "Remove a window",
+          "The window of the wall nearest to position (default: the last window of the house).",
+          {"wall": WALL, "position": POSITION}),
+    _tool("add_door", "Add a door",
+          "A door on a wall (default: the largest free part of an exterior wall of the ground "
+          "floor). On an interior wall it joins two rooms.",
+          {"wall": WALL, "position": POSITION, "width": NUMBER, "height": NUMBER}),
+    _tool("remove_door", "Remove a door",
+          "The door of the wall nearest to position (default: the last door of the house).",
+          {"wall": WALL, "position": POSITION}),
+    # roof
+    _tool("create_roof", "Create the roof",
+          "A new roof over the whole house, with the default values for what is not given. Only "
+          "gable roofs exist yet (README section 12).",
+          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
+    _tool("modify_roof", "Modify the roof", "Change some values of the roof.",
+          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
+    # environment
+    _tool("create_terrain", "Create the terrain",
+          "A new terrain (README section 14), with the default values for what is not given: "
+          "size 50 m, resolution 64, relief 0.8 m, a path, grass, 10 rocks.",
+          {"size": dict(NUMBER, description="Side of the terrain, metres (10 to 400)."),
+           "resolution": {"type": "integer", "description": "Grid cells per side (8 to 256)."},
+           "relief": dict(NUMBER, description="Height of the hills, metres (0 to 10)."),
+           "path": {"type": "boolean"}, "grass": {"type": "boolean"},
+           "rocks": {"type": "integer", "description": "0 to 500."},
+           "garden": dict(NUMBER, description="Garden around the house, metres (0 to 30).")}),
+    _tool("add_tree", "Add trees",
+          "More trees in the garden (at most 60); where they stand comes from the seed.",
+          {"count": {"type": "integer", "minimum": 1, "default": 1}}),
+    _tool("add_vegetation", "Add vegetation",
+          "Grass and flowers on or off (default on), and how many rocks and trees.",
+          {"grass": {"type": "boolean"}, "rocks": {"type": "integer"},
+           "trees": {"type": "integer"}}),
+    _tool("add_path", "Add the path",
+          "The path from the front door to the edge of the terrain (path false takes it away).",
+          {"path": {"type": "boolean", "default": True}}),
+]
+_at = [t["name"] for t in TOOLS].index("create_house") + 1
+TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house
+_at = [t["name"] for t in TOOLS].index("undo") + 1
+TOOLS[_at:_at] = MODEL_TOOLS[1:]  # then the model tools, before render / animate / export
 TOOL = {t["name"]: t for t in TOOLS}
+MODEL_NAMES = {t["name"] for t in MODEL_TOOLS} - {"delete_house"}
 TYPES = {"number": (int, float), "integer": (int,), "string": (str,), "boolean": (bool,),
          "object": (dict,), "array": (list,)}
 
@@ -191,10 +312,30 @@ class HouseSession:
 
     def state(self, changes=None):
         a = self.architect
-        data = {"summary": a.summary(), "house": a.house.to_dict()}
+        data = {"summary": a.summary(), "house": a.house.to_dict(), "walls": edits.walls(a.house)}
         if changes is not None:
             data["changes"] = changes
         return data
+
+    def edit(self, operation, render=None, **arguments):
+        """One operation of blender.model.edits on the house, kept if the house validates."""
+        changes = self.architect.apply(lambda h: [c for c in [operation(h, **arguments)] if c])
+        data = self.state(changes)
+        if render:
+            shot = self.tool_render_house(render)
+            data["render"] = {k: shot[k] for k in ("quality", "seconds", "files")}
+            data["_image"] = shot["_image"]
+        return data
+
+    def tool_delete_house(self, render=None):
+        return self.edit(lambda h: arch.new_house(h), render)
+
+    def __getattr__(self, name):
+        # tool_create_room, tool_add_window... -> blender.model.edits.create_room...
+        if name.startswith("tool_") and name[5:] in MODEL_NAMES:
+            operation = getattr(edits, name[5:])
+            return lambda render=None, **arguments: self.edit(operation, render, **arguments)
+        raise AttributeError(name)
 
     def tool_get_house(self):
         return self.state()

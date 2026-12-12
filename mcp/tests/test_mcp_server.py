@@ -70,8 +70,8 @@ def rpc(session, method, params=None, id_=1):
     return server.handle(session, {"jsonrpc": "2.0", "id": id_, "method": method, "params": params or {}})
 
 
-def call(session, name, **arguments):
-    reply = rpc(session, "tools/call", {"name": name, "arguments": arguments})
+def call(session, tool, **arguments):
+    reply = rpc(session, "tools/call", {"name": tool, "arguments": arguments})
     return reply["result"]
 
 
@@ -83,8 +83,16 @@ def test_initialize_and_list_tools(session):
         == server.PROTOCOLS[0]
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
-    assert names == ["get_house", "create_house", "modify_house", "set_house_json", "undo",
-                     "render_house", "animate_house", "export_house"]
+    assert names == ["get_house", "create_house", "delete_house", "modify_house", "set_house_json",
+                     "undo", "create_room", "delete_room", "resize_room", "move_room",
+                     "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
+                     "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
+                     "add_tree", "add_vegetation", "add_path", "render_house", "animate_house",
+                     "export_house"]
+    tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
+    for name in names[6:-3]:  # the tools of README 18 can render after the change
+        assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
+        assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
     assert rpc(session, "nope")["error"]["code"] == -32601
     assert rpc(session, "tools/call", {"name": "nope"})["error"]["code"] == -32602
@@ -107,6 +115,73 @@ def test_create_modify_undo_use_the_chat_rules(session):
     assert changed["structuredContent"]["changes"][:2] == ["pitch 40", "style medieval"]
     back = call(session, "undo")["structuredContent"]
     assert back["house"] == data["house"]
+
+
+def test_room_wall_opening_roof_and_environment_tools(session):
+    """README 18: the tools change the house with blender.model.edits, validated, undoable."""
+    call(session, "create_house", example="cottage")
+    made = call(session, "create_room", name="shed", width=4, depth=3)
+    assert not made["isError"], made["content"][0]["text"]
+    data = made["structuredContent"]
+    assert data["changes"][0].startswith("room shed 4 x 3 m at (12, 0) on floor 0")
+    assert House.from_dict(data["house"]).width == 16
+    walls = {w["id"]: w for w in data["walls"]}
+    inner = next(w for w in walls.values() if set(w["rooms"]) == {"cocina", "shed"})
+    assert not inner["exterior"]
+
+    door = call(session, "add_door", wall=inner["id"])["structuredContent"]
+    assert door["changes"] == ["a door on %s" % inner["id"]]
+    split = call(session, "create_wall", room="shed", y=1.5, name="store")["structuredContent"]
+    assert {"shed", "store"} <= {r["name"] for r in split["house"]["floors"][0]["rooms"]}
+    joined = next(w["id"] for w in split["walls"] if set(w["rooms"]) == {"shed", "store"})
+    call(session, "delete_wall", wall=joined)
+    call(session, "modify_wall", wall="L0_shed:east", offset=1)
+    call(session, "resize_room", name="shed", depth=4)
+    call(session, "move_room", name="shed", dy=0)
+    call(session, "add_window", wall="L0_shed:east", position=0.5)
+    call(session, "remove_window", wall="L0_shed:east")
+    call(session, "remove_door")
+    call(session, "create_roof", pitch=40)
+    call(session, "modify_roof", overhang=0.8)
+    call(session, "create_terrain", size=60, relief=1.2)
+    call(session, "add_tree", count=2)
+    call(session, "add_vegetation", rocks=25, grass=False)
+    last = call(session, "add_path", path=False)["structuredContent"]
+    h = House.from_dict(last["house"])
+    assert h.floors[0].room("shed").bounds == (12, 0, 17, 4) and h.width == 17
+    assert (h.roof.pitch, h.roof.overhang, h.terrain.size, h.terrain.relief) == (40, 0.8, 60, 1.2)
+    assert (h.terrain.rocks, h.terrain.grass, h.terrain.path) == (25, False, False)
+
+    # an invalid change is an error result and changes nothing
+    for name, arguments, text in (
+            ("create_room", {"name": "x", "x": 0, "y": 0}, "overlap"),
+            ("delete_wall", {"wall": "L0_salon:south"}, "exterior wall"),
+            ("create_roof", {"pitch": 80}, "10 to 60"),
+            ("delete_room", {"name": "attic"}, "no room 'attic'"),
+            ("add_window", {"wall": "L0_salon:south", "position": 0.35}, "overlapping"),
+            ("move_room", {"name": "shed", "x": "far"}, "type number"),
+            ("create_room", {"render": "ultra"}, "one of")):
+        result = call(session, name, **arguments)
+        assert result["isError"] and text in result["content"][0]["text"], (name, text)
+    assert call(session, "get_house")["structuredContent"]["house"] == last["house"]
+
+    # undo goes back one tool at a time; delete_house starts again
+    assert call(session, "undo")["structuredContent"]["house"]["terrain"]["path"] is True
+    fresh = call(session, "delete_house")["structuredContent"]
+    assert fresh["changes"] == ["new house"] and House.from_dict(fresh["house"]).width == 10
+    assert House.from_dict(call(session, "undo")["structuredContent"]["house"]).width == 17
+
+
+def test_a_model_tool_renders_after_the_change(session):
+    result = call(session, "add_tree", count=1, render="draft")
+    assert not result["isError"]
+    data = result["structuredContent"]
+    assert data["render"]["quality"] == "draft" and set(data["render"]["files"]) == {
+        "png", "json", "blend", "glb"}
+    assert result["content"][1]["type"] == "image"
+    assert base64.b64decode(result["content"][1]["data"]) == PNG
+    rendered = json.loads(open(data["render"]["files"]["json"]).read())
+    assert rendered == data["house"]  # the render is of the changed house
 
 
 def test_arguments_are_checked(session):
@@ -239,5 +314,14 @@ def test_render_draft_with_blender(tmp_path):
     result = call(session, "render_house", quality="draft")
     assert not result["isError"], result["content"][0]["text"]
     files = result["structuredContent"]["files"]
+    assert set(files) == {"png", "json", "blend", "glb"}
+    assert open(files["png"], "rb").read(8) == PNG[:8] and open(files["glb"], "rb").read(4) == b"glTF"
+    # a tool of README 18 that renders: a room built on to the house, with a door to it
+    call(session, "create_room", name="porch", width=3, depth=2.6)
+    wall = next(w["id"] for w in call(session, "get_house")["structuredContent"]["walls"]
+                if "porch" in w["rooms"] and not w["exterior"])
+    result = call(session, "add_door", wall=wall, render="draft")
+    assert not result["isError"], result["content"][0]["text"]
+    files = result["structuredContent"]["render"]["files"]
     assert set(files) == {"png", "json", "blend", "glb"}
     assert open(files["png"], "rb").read(8) == PNG[:8] and open(files["glb"], "rb").read(4) == b"glTF"

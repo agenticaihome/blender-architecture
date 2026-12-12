@@ -18,7 +18,8 @@ import os
 import re
 import unicodedata
 
-from blender.model import Door, Floor, House, Room, ValidationError, Window
+from blender.model import Door, Floor, House, Room, ValidationError, Window, edits
+from blender.model.edits import add_window, remove_window  # noqa: F401 - shared with the MCP
 
 from .render import ANIMATION, QUALITY, RenderError
 
@@ -35,15 +36,23 @@ PRESETS = {"small": "small_house", "pequena": "small_house", "cottage": "cottage
 SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|fondo|tejado|ventana|renderiza|hola|ayuda|"
                      r"dormitorios?|habitaciones?|arboles|estilo|piedra|nueva|deshacer|quita|"
                      r"anade|pon|quiero|haz|muestra|ensename|mas|metros|con|una|dos|tres|anima|construccion|"
-                     r"construyela)\b")
+                     r"construyela|puerta|terreno|camino|hierba|rocas|alero|relieve|grosor|pared|paredes)\b")
 LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "planta(s)"),
              (r"\bno trees\b", "sin árboles"), (r"\btrees\b", "árboles"), (r"\bstyle\b", "estilo"),
              (r"\bpitch\b", "pendiente"), (r"\bstone walls on\b", "muros de piedra"),
              (r"\bstone walls off\b", "sin muros de piedra"), (r"\bseed\b", "semilla"),
              (r"\ba window on\b", "una ventana en"), (r"\bone window less\b", "una ventana menos"),
+             (r"\ba door on\b", "una puerta en"), (r"\bone door less\b", "una puerta menos"),
+             (r"\bdeleted room\b", "habitación quitada"), (r"\broom (?=\S+ \S+ x)", "habitación "),
+             (r"\bon floor\b", "en la planta"), (r"\bremoved\b", "quitado"),
+             (r"\bwalls of floor (\d+) (\S+) m thick\b", r"paredes de la planta \1 de \2 m"),
+             (r"\boverhang\b", "alero"), (r"\bgable roof\b", "tejado a dos aguas"),
+             (r"\bno path\b", "sin camino"), (r"\bpath\b", "camino"), (r"\bno grass\b", "sin hierba"),
+             (r"\bgrass\b", "hierba"), (r"\brocks\b", "rocas"), (r"\brelief\b", "relieve"),
+             (r"\bterrain\b", "terreno"),
              (r"\bexample\b", "ejemplo"), (r"\bnew house\b", "casa nueva"), (r"\bname\b", "nombre")]
 MIN_ROOM = 2.6  # a room narrower than this has no room for a 1.4 m window
-MAX_SIDE = 40.0
+MAX_SIDE = edits.MAX_SIDE
 MAX_FLOORS = 4
 
 T = {
@@ -52,7 +61,9 @@ T = {
         "Tell me what you want, for example:\n"
         "- *A house of 120 m2 with two floors and three bedrooms, then render*\n"
         "- *12 x 9*, *3 floors*, *pitch 40*, *style medieval*, *stone walls on*, *8 trees*\n"
-        "- *add a window*, *bigger*, *another layout*, *undo*, *json*\n"
+        "- *add a window*, *add a door*, *bigger*, *another layout*, *undo*, *json*\n"
+        "- *add a room 4 x 3*, *remove room bedroom_2*, *wall thickness 0.3*, *overhang 0.8*\n"
+        "- *terrain 60*, *relief 1.5*, *no path*, *no grass*, *20 rocks*, *add 2 trees*\n"
         "- *example cottage* or *example medieval*, or paste a house JSON\n"
         "- *render* (or *render draft* / *render high*)\n"
         "- *animate the construction*: a short video of the house being built (MP4)",
@@ -60,7 +71,9 @@ T = {
         "Dime lo que quieres, por ejemplo:\n"
         "- *Una casa de 120 m2 con dos plantas y tres dormitorios, y renderiza*\n"
         "- *12 x 9*, *3 plantas*, *pendiente 40*, *estilo medieval*, *muros de piedra*, *8 árboles*\n"
-        "- *añade una ventana*, *más grande*, *otra variación*, *deshacer*, *json*\n"
+        "- *añade una ventana*, *añade una puerta*, *más grande*, *otra variación*, *deshacer*, *json*\n"
+        "- *añade una habitación de 4 x 3*, *quita la habitación dormitorio_2*, *grosor de pared 0.3*, *alero 0.8*\n"
+        "- *terreno 60*, *relieve 1.5*, *sin camino*, *sin hierba*, *20 rocas*, *añade 2 árboles*\n"
         "- *ejemplo cottage* o *ejemplo medieval*, o pega un JSON de casa\n"
         "- *renderiza* (o *renderiza borrador* / *renderiza alta*)\n"
         "- *anima la construcción*: un vídeo corto de la casa construyéndose (MP4)"),
@@ -443,6 +456,63 @@ class Architect:
         plan["notes"].append(self.t("loaded", self.summary()))
         return plan
 
+    def edit_parts(self, h, low, done):
+        """The sentences of the room, door, wall, roof and terrain tools (blender.model.edits).
+        Return the sentence without the parts that were read."""
+        def cut(m):
+            return low[:m.start()] + " " + low[m.end():]
+
+        room = r"(?:room|habitacion|cuarto)"
+        m = re.search(r"\b(?:add|anade|another|otra|otro|pon|crea|create|new|nueva|nuevo)\s+"
+                      r"(?:a |an |una |un |otra |otro |another |new |nueva |nuevo )?" + room + r"\b"
+                      r"(?:\s*(?:de|of)?\s*" + NUM + r"\s*(?:m)?\s*(?:x|×|por|by)\s*" + NUM + r"\s*m?\b)?", low)
+        if m:
+            size = (num(m.group(1)), num(m.group(2))) if m.group(1) else (4.0, 3.0)
+            done.append(edits.create_room(h, width=size[0], depth=size[1]))
+            low = cut(m)
+        m = re.search(r"\b(?:remove|delete|quita|elimina|borra)\s+(?:the |la |el )?" + room +
+                      r"\s+([a-z][a-z0-9_-]*)", low)
+        if m and m.group(1) not in WORDS:
+            names = {r.name.lower(): r.name for f in h.floors for r in f.rooms}
+            done.append(edits.delete_room(h, names.get(m.group(1), m.group(1))))
+            low = cut(m)
+        if re.search(r"\b(add|another|one more|anade|otra|pon|mas)\b.{0,10}\b(door|puerta)s?\b", low):
+            done.append(edits.add_door(h))
+        elif re.search(r"\b(remove|delete|one less|quita|elimina|borra)\b.{0,10}\b(door|puerta)s?\b", low):
+            done.append(edits.remove_door(h))
+        thickness = value_after(low, r"wall thickness|walls? (?:are |is )?thick|grosor de (?:las |los )?"
+                                     r"(?:paredes|pared|muros|muro)|espesor de (?:las |los )?(?:paredes|pared|muros|muro)")
+        if thickness:
+            thickness = thickness / 100.0 if thickness > 1 else thickness  # "30 cm"
+            for f in sorted(h.floors, key=lambda f: f.level):
+                done.append(edits.modify_wall(h, f.walls()[0].id, thickness=thickness))
+        overhang = value_after(low, r"overhang|eaves|alero|aleros|voladizo")
+        if overhang is not None:
+            done.append(edits.modify_roof(h, overhang=overhang))
+        terrain = {"size": value_after(low, r"terrain|terreno"),
+                   "relief": value_after(low, r"relief|hills|relieve|colinas")}
+        terrain = {k: v for k, v in terrain.items() if v is not None}
+        if terrain:
+            values = dict(h.terrain.to_dict(), **terrain)
+            done.append(edits.create_terrain(h, **values))
+        if re.search(r"\b(no path|without (?:a )?path|sin camino|quita el camino)\b", low):
+            done.append(edits.add_path(h, False))
+        elif re.search(r"\b(add a path|with a path|con camino|anade un camino|pon un camino)\b", low):
+            done.append(edits.add_path(h, True))
+        if re.search(r"\b(no grass|without grass|sin hierba|sin cesped)\b", low):
+            done.append(edits.add_vegetation(h, grass=False))
+        elif re.search(r"\b(add grass|with grass|con hierba|anade hierba|pon hierba)\b", low):
+            done.append(edits.add_vegetation(h, grass=True))
+        m = re.search(COUNT + r"\s+(?:rocks?|rocas?)\b", low)
+        if m:
+            done.append(edits.add_vegetation(h, grass=None, rocks=count(m.group(1))))
+        m = re.search(r"\b(?:add|anade|plant|planta|one more|otro)\s+" + COUNT + r"?\s*(?:more |mas )?"
+                      r"(?:trees?|arboles?)\b", low)
+        if m:
+            done.append(edits.add_tree(h, count(m.group(1)) if m.group(1) else 1))
+            low = cut(m)
+        return low
+
     def edit(self, h, low):
         """Apply every change that the text names, in a fixed order. Return the change list."""
         done = []
@@ -451,6 +521,9 @@ class Architect:
             done.append(load_example(h, self.examples, PRESETS[m.group(1)]))
         elif re.search(r"\b(new house|nueva casa|reset|empezar de nuevo|start again)\b", low):
             done.append(new_house(h))
+        # Rooms, doors, walls, roof and terrain (the MCP tools of README 18): read first and
+        # cut out of the sentence, so "add a room 4 x 3" is not also a 4 x 3 house.
+        low = self.edit_parts(h, low, done)
 
         m = re.search(r"\b(?:name|nombre|call it|llamala)\s*[:=]?\s*\"?([a-z0-9][a-z0-9 _-]{0,39})", low)
         if m and re.search(r"\b(name|nombre|call it|llamala)\b", low):
@@ -653,15 +726,6 @@ def set_seed(h, seed):
     return "seed %d" % h.seed
 
 
-def remove_window(h):
-    """Take away the last window of the highest floor that has one."""
-    for f in sorted(h.floors, key=lambda f: -f.level):
-        if f.windows:
-            f.windows.pop()
-            return "one window less"
-    return None
-
-
 def snap(h, grid=1000.0):
     """Put every room edge on a 1 mm grid. Two rooms that touch keep the same edge, so the
     rounding of `to_dict` (5 decimals) cannot make them overlap by 0.00001 m."""
@@ -773,23 +837,3 @@ def set_rooms(h, n, bedrooms, lang):
         ends = (("west", row[0]), ("east", row[-1])) if along_x else (("south", row[0]), ("north", row[-1]))
         for end, name in ends:
             f.windows.append(Window(wall=level + name + ":" + end, position=0.5))
-
-
-def add_window(h):
-    """Put a window in the middle of the largest free part of an exterior wall."""
-    best = None
-    for f in sorted(h.floors, key=lambda f: f.level):
-        for wall in f.walls(base_z=h.base_z(f.level)):
-            if not wall.exterior:
-                continue
-            spans = sorted(op.span(wall.length) for op in f.openings_for(wall.id))
-            edges = [0.3] + [x for s in spans for x in s] + [wall.length - 0.3]
-            for lo, hi in zip(edges[0::2], edges[1::2]):
-                gap = hi - lo
-                if gap >= 1.4 + 0.6 and (best is None or gap > best[0]):
-                    best = (gap, f, wall, (lo + hi) / 2 / wall.length)
-    if best is None:
-        raise ValueError("no exterior wall has room for one more window")
-    _, f, wall, position = best
-    f.windows.append(Window(wall=wall.id, position=round(position, 4)))
-    return "a window on %s" % wall.id
