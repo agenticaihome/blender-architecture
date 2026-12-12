@@ -8,7 +8,7 @@ Two Geometry Nodes groups, no object per plant:
   prototype (``aig_kind``) turned and scaled, and the instances are realized, so
   the props also go to the glTF of the web viewer.
 * the same group on ``AIG_forest``, the woods around the garden (forest zones,
-  never on the camera side), left as instances: cheap to render and not in the
+  none hiding the house from the camera), left as instances: cheap to render and not in the
   glTF.
 * ``AIG_Grass`` - on the terrain: grass tufts and flowers scattered with the
   density of the ``aig_grass`` zone (none on the path, none under the house, less

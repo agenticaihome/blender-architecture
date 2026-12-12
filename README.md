@@ -1192,8 +1192,8 @@ walls, roof, windows, doors y el addon de Blender. El **Milestone 2 (Visual
 Quality)** también: piedra, madera y tejas; terreno, hierba, árboles e iluminación. Y el
 **Milestone 3 (Animation)**: la construcción en vídeo (cimientos, muros, ventanas, puertas
 y tejado), el jardín que crece sobre la tierra de la obra y la primera tarde, con el sol
-que se pone y las ventanas que se encienden; un MP4 desde el chat, el MCP y la línea de
-órdenes.
+que se pone y las ventanas que se encienden, con la cámara en una órbita lenta alrededor de
+la casa; un MP4 desde el chat, el MCP y la línea de órdenes.
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1532,8 +1532,10 @@ Escena Blender
   `cerca de casa → hierba baja` (y arbustos junto a las paredes), `zona rocosa → poca
   vegetación` (rocas, tierra), `bosque → árboles densos` (y setas bajo ellos), nada en el
   camino ni bajo la casa. `tree_count` son los árboles del jardín, exactos; más allá, el
-  bosque rodea el jardín sin tapar nunca la casa desde la cámara. Sin agua todavía, no
-  hay vegetación húmeda.
+  bosque rodea el jardín. Ningún árbol tapa la casa ni la explanada desde ningún punto de
+  la órbita de la cámara (un claro en anillo alrededor de la casa, más ancho para los
+  árboles altos: `Layout.hides_house`), así que tampoco desde la vista estática. Sin agua
+  todavía, no hay vegetación húmeda.
 * **Iluminación.** Sol cálido algo bajo con sombras suaves, cielo en degradado (el
   mismo color de horizonte al que se funde el suelo con la distancia), AgX con algo más
   de contraste. Cycles en CPU con pocos rebotes, muestreo adaptativo, sin mapa de
@@ -1626,16 +1628,29 @@ Escena Blender (frame 1: el solar vacío … la casa y el jardín … la primera
   repetirla da la misma animación, y `generate_house` (que vuelve a crear los objetos) no
   deja ninguno (tampoco en el sol, el cielo ni la exposición). El terreno, sus rocas y el
   bosque de alrededor están desde el primer fotograma.
+* **La cámara orbita despacio** alrededor de la casa durante todo el vídeo (construcción,
+  jardín y tarde): a velocidad constante (`Timing.orbit`, 10° por segundo de vídeo, de
+  75° a 100° según la casa; `--orbit 0` deja la cámara fija), a la misma distancia y
+  altura que la del render estático, así que la casa entera queda siempre en el encuadre,
+  en sentido antihorario. Acaba exactamente
+  en la vista del render estático: el último fotograma es la imagen de `renderiza`. La
+  cámara cuelga de un vacío en el centro de la casa (`AIG_CameraOrbit`) con dos
+  fotogramas clave lineales; `clear_animation` lo quita y deja la cámara en su sitio.
 * **Tiempos** (`timeline.Timing`): `fps`, `speed` (2 = el doble de rápido, la mitad de
-  fotogramas), `growth` y `evening` (`--no-growth`, `--no-evening`) y la duración de cada
-  paso en segundos. Por defecto, de 7,5 a 10 s de vídeo: `small_house` 181 fotogramas a
-  24 fps, `cottage` 200, `medieval_house` (dos plantas) 245; sin jardín ni tarde, 115,
-  134 y 176.
+  fotogramas), `growth` y `evening` (`--no-growth`, `--no-evening`), `orbit` y la
+  duración de cada paso en segundos. Por defecto, de 7,5 a 10 s de vídeo: `small_house`
+  181 fotogramas a 24 fps, `cottage` 200, `medieval_house` (dos plantas) 245; sin jardín
+  ni tarde, 115, 134 y 176.
+* **La animación está fuera del modelo de la casa.** `Timing` es un argumento de quien
+  pide el vídeo (`animate_house(house, timing=…)`, `build_house.py --fps --speed --orbit
+  --no-growth --no-evening`, `speed` y `evening` en el chat y el MCP), no un campo de
+  `House`: `house.json` y `mcp/schemas/house_schema.json` no lo llevan, y la misma casa
+  se puede animar de muchas maneras.
 * **Salida.** `build_house.py --animate x.mp4` (H.264; o un directorio para PNG,
   `--frames` para unos pocos), Cycles en CPU con `use_persistent_data`. El `.blend`
   guardado lleva la animación y se abre en el último fotograma.
 
-Tiempos de Blender (Alienware, 12 hilos; la cámara y el entorno de siempre):
+Tiempos de Blender del Milestone 3 (Alienware, 12 hilos, cámara fija):
 
 | | fotogramas | borrador 480×360, 4 spp | normal 640×480, 8 spp |
 |---|---|---|---|
@@ -1644,10 +1659,18 @@ Tiempos de Blender (Alienware, 12 hilos; la cámara y el entorno de siempre):
 | `medieval_house` | 245 | 80 s (0,33 s/fotograma) | — |
 | solo la construcción (`--no-growth --no-evening`) | 126 / 146 / 191 | 41 / 58 / 65 s | 125 / 155 / — s |
 
-El chat usa el borrador: 1–1,5 minutos en el Alienware, 0,4–0,5 MB de vídeo. Con los 2
-CPU del servicio Celaut (`-t 2`) cada fotograma tarda unas 3 veces más (0,99 s/fotograma
-en `small_house`): de 3 a 4 minutos según la casa. `--fps 12` o `--speed 2` lo dejan en
-la mitad.
+**El vídeo del chat en el servicio Celaut.** El servicio pide **8 CPU** (y 3 GiB, ver
+[Empaquetado](#servicio-celaut-chat)). El vídeo borrador entero (construcción, jardín y
+tarde, con la órbita), medido de punta a punta en un contenedor limitado como el del nodo
+(`docker run --cpus N`, `blender -t N`; Alienware, Ryzen 5 5600X de 6 núcleos / 12 hilos):
+
+| CPU | `small_house` (181 f) | `cottage` (200 f) | `medieval_house` (245 f) |
+|---|---|---|---|
+| 4 | 103 s | 133 s | 137 s |
+| 8 | 74 s | 94 s | 97 s |
+
+Con 2 CPU eran de 3 a 4 minutos; con 8, alrededor de minuto y medio. `--fps 12` o
+`--speed 2` lo dejan en la mitad.
 
 ### Próximo objetivo
 
@@ -1710,12 +1733,15 @@ con `FileService.DownloadFile` por su hash SHA3-256.
 teclado) ejecuta `build_house.py --animate`: el progreso son los fotogramas
 (`Frame n/N`) y el segundo mensaje trae `video/mp4` (`construction.mp4`, 0,4–0,6 MB) y
 `house.json`. chat.proto no tiene una parte de vídeo, así que va como `FileReference`;
-el visor web lo muestra en un `<video>` (la pasarela sirve rangos de bytes). El usuario solo envía
+el visor web lo muestra en un `<video>` (la pasarela sirve rangos de bytes). **De momento el
+vídeo es solo para la web**: no se propone una parte de vídeo para chat.md, y un cliente
+de chat que no lo muestre lo ve como un archivo más. El usuario solo envía
 texto: `accepted_mime_types` está vacío y una subida recibe `unsupported_media`.
 
 **Empaquetado.** `.service/` en la raíz:
 `service.json` (slot `http2`/`grpc`/`chat` en el puerto 50051, `linux/amd64`,
-2 CPU, 2 GiB, 4 GiB de disco, sin red ni variables), `pack_config.json` (lista
+8 CPU, 3 GiB, 4 GiB de disco, sin red ni variables; con 8 CPU el vídeo borrador del chat
+tarda alrededor de minuto y medio, y un render `alta` llega a unos 2 GiB de memoria), `pack_config.json` (lista
 `include`) y el `Dockerfile` (Blender 5.1.2 oficial comprobado por sha256, sin
 los kernels de GPU; los stubs de `chat.proto` se generan en una etapa de
 construcción; un render de 1 muestra en la construcción comprueba las

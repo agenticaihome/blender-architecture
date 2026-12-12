@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 import bpy
+from mathutils import Vector
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
@@ -216,6 +217,58 @@ def test_animate_again_and_regenerate_are_idempotent():
     props = bpy.data.objects["AIG_vegetation"].modifiers["AIG_Props"]
     from blender.materials import nodes as nd
     assert nd.get_modifier_input(props, "Grow") == 1.0
+
+
+def test_the_camera_orbits_slowly_and_ends_on_the_static_view():
+    import math
+
+    from blender.environment import layout as layout_mod
+
+    house = _fresh("small_house", environment=True)
+    rig = generator.setup_camera_and_light(house)
+    cam = rig["camera"]
+    bpy.context.view_layer.update()
+    static = cam.matrix_world.copy()
+    centre = cam["aig_centre"]
+    result = animate.animate_house(house)
+    scene = bpy.context.scene
+    start, end = result["frame_start"], result["frame_end"]
+    degrees = result["orbit_degrees"]
+    assert degrees == round(timeline.Timing().orbit * (end - start) / result["fps"], 2) > 30
+    pivot = bpy.data.objects[animate.PIVOT]
+    assert cam.parent == pivot and pivot.get("aig_type") == "camera_orbit"
+    keys = [p for c in animate._fcurves(pivot) for p in c.keyframe_points]
+    assert len(keys) == 2 and all(p.interpolation == "LINEAR" for p in keys)
+
+    def pose(frame):
+        scene.frame_set(frame)
+        loc = cam.matrix_world.translation
+        dx, dy, dz = loc.x - centre[0], loc.y - centre[1], loc.z - centre[2]
+        return math.degrees(math.atan2(dy, dx)), math.hypot(dx, dy), dz
+
+    azimuths, radii, heights = zip(*(pose(f) for f in range(start, end + 1)))
+    # the last frame is the static render, the first one ``degrees`` before it
+    scene.frame_set(end)
+    assert all(abs(a - b) < 1e-4 for ra, rb in zip(cam.matrix_world, static) for a, b in zip(ra, rb))
+    assert abs(azimuths[-1] - layout_mod.VIEW_AZIMUTH) < 0.01
+    turned = [(b - a) % 360.0 for a, b in zip(azimuths, azimuths[1:])]
+    assert abs(sum(turned) - degrees) < 0.01
+    # constant speed, same distance and height: the whole house stays in the frame
+    assert max(turned) - min(turned) < 1e-3
+    assert max(radii) - min(radii) < 1e-3 and max(heights) - min(heights) < 1e-3
+    # the camera always looks at the centre of the house
+    for frame in (start, (start + end) // 2, end):
+        scene.frame_set(frame)
+        forward = cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
+        to_centre = (Vector(centre) - cam.matrix_world.translation).normalized()
+        assert forward.dot(to_centre) > 0.9999
+    # back to the fixed camera: no pivot, the static pose
+    animate.clear_animation()
+    assert animate.PIVOT not in bpy.data.objects and cam.parent is None
+    assert all(abs(a - b) < 1e-4 for ra, rb in zip(cam.matrix_world, static) for a, b in zip(ra, rb))
+    # orbit 0 = the camera does not move
+    assert animate.animate_house(house, timing=timeline.Timing(orbit=0))["orbit_degrees"] == 0
+    assert animate.PIVOT not in bpy.data.objects
 
 
 def test_short_animation_renders_to_mp4():

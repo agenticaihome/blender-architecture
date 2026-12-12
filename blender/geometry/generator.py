@@ -209,7 +209,7 @@ def prepared_for_gltf(house, scene: Optional["bpy.types.Scene"] = None):
     scene = scene or bpy.context.scene
     detail = set_detail(0, scene)
     hidden = [o for o in scene.objects
-              if o.get("aig_type") in ("terrain", "terrain_far", "forest", "path")]
+              if o.get("aig_type") in ("terrain", "terrain_far", "forest", "path", "camera_orbit")]
     crops = []
     if any(o.get("aig_type") == "terrain" for o in hidden):
         small = copy.deepcopy(house)
@@ -288,7 +288,7 @@ def restore_detail(previous: Dict[str, int]) -> None:
 def setup_camera_and_light(
     house,
     scene: Optional["bpy.types.Scene"] = None,
-    angle_deg: float = 42.0,
+    angle_deg: float = layout_mod.CAMERA_ELEVATION,
     zoom: float = 1.0,
 ) -> Dict[str, "bpy.types.Object"]:
     """Diorama-ish 3/4 view framing the whole house, plus a sun.
@@ -311,16 +311,17 @@ def setup_camera_and_light(
 
     # -- camera -------------------------------------------------------------
     cam_data = bpy.data.cameras.get("AIG_Camera") or bpy.data.cameras.new("AIG_Camera")
-    cam_data.lens = 50.0
+    cam_data.lens = layout_mod.CAMERA_LENS
+    cam_data.sensor_width = layout_mod.CAMERA_SENSOR
     cam = bpy.data.objects.get("AIG_Camera")
     if cam is None:
         cam = bpy.data.objects.new("AIG_Camera", cam_data)
     common.link(cam, coll)
+    cam.parent = None  # an orbit of a previous animation (animate.orbit) is gone
+    cam.matrix_parent_inverse = Matrix.Identity(4)
 
-    fov = 2.0 * math.atan(cam_data.sensor_width / 2.0 / cam_data.lens)
     aspect = scene.render.resolution_y / max(1, scene.render.resolution_x)
-    vfov = 2.0 * math.atan(math.tan(fov / 2.0) * aspect)
-    distance = radius / math.tan(min(fov, vfov) / 2.0) * 1.25 / max(0.1, float(zoom))
+    distance = layout_mod.camera_distance(radius, aspect, zoom)
 
     # from the south-west, the side the layout keeps free of trees
     azimuth = math.atan2(layout_mod.VIEW[1], layout_mod.VIEW[0])
@@ -335,6 +336,7 @@ def setup_camera_and_light(
     cam.location = centre + direction * distance
     # point the camera's -Z at the centre
     cam.rotation_euler = (centre - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam["aig_centre"] = tuple(centre)  # what the animation orbits around
     scene.camera = cam
 
     # -- sun, sky and render settings (README 25, Milestone 2 "Lighting") -----
