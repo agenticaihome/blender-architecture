@@ -28,6 +28,7 @@ from ..environment import layout as layout_mod
 from ..environment import lighting
 from ..environment import terrain as terrain_mod
 from ..environment import vegetation as vegetation_mod
+from ..animation import timeline
 from ..materials import palette
 from . import common, door, roof as roof_mod, room as room_mod, wall as wall_mod
 
@@ -91,10 +92,12 @@ def generate_house(
 
     for storey in sorted(house.floors, key=lambda f: f.level):
         base_z = house.base_z(storey.level)
+        # the construction animation finds each element by its target (animation/timeline.py)
+        index = {id(op): i for i, op in enumerate(storey.openings)}
 
-        created["floors"].extend(
-            room_mod.build_floor_slabs(storey, base_z=base_z, coll=floors_coll)
-        )
+        slabs = room_mod.build_floor_slabs(storey, base_z=base_z, coll=floors_coll)
+        tag(slabs, timeline.floor_target(storey.level), storey.level)
+        created["floors"].extend(slabs)
 
         for w in storey.walls(base_z=base_z):
             openings = storey.openings_for(w.id)
@@ -110,22 +113,26 @@ def generate_house(
                     outward=common.outward_axis(w, storey),
                 )
             )
+            tag(created["walls"][-1:], timeline.wall_target(w.id), storey.level)
             for opening in openings:
                 if opening.kind == "door":
-                    created["openings"].extend(
-                        door.build_door(w, opening, coll=openings_coll, lintel=lintels)
-                    )
+                    parts = door.build_door(w, opening, coll=openings_coll, lintel=lintels)
                 else:
                     from . import window as window_mod
 
-                    created["openings"].extend(
-                        window_mod.build_window(
-                            w, opening, coll=openings_coll, lintel=lintels,
-                            muntins=style not in PLAIN_WINDOW_STYLES,
-                        )
+                    parts = window_mod.build_window(
+                        w, opening, coll=openings_coll, lintel=lintels,
+                        muntins=style not in PLAIN_WINDOW_STYLES,
                     )
+                tag(parts, timeline.opening_target(storey.level, index[id(opening)]),
+                    storey.level)
+                created["openings"].extend(parts)
 
-    created["roof"].extend(roof_mod.build_roof(house, coll=roof_coll))
+    top = max(f.level for f in house.floors)
+    for obj in roof_mod.build_roof(house, coll=roof_coll):
+        part = str(obj.get("aig_type", "")).replace("roof_", "")
+        tag([obj], timeline.roof_target(part), top)
+        created["roof"].append(obj)
 
     if environment:
         created["environment"].extend(build_environment(house, scene))
@@ -139,6 +146,13 @@ def generate_house(
 
     store_model(house, scene)
     return created
+
+
+def tag(objects, target: str, level: int) -> None:
+    """Mark generated objects with the timeline target they belong to (and their storey)."""
+    for obj in objects:
+        obj["aig_target"] = target
+        obj["aig_level"] = int(level)
 
 
 def build_environment(house, scene: Optional["bpy.types.Scene"] = None) -> List["bpy.types.Object"]:
