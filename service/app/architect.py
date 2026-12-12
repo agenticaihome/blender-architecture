@@ -18,8 +18,14 @@ import os
 import re
 import unicodedata
 
-from blender.model import Door, Floor, House, Room, ValidationError, Window, edits
-from blender.model.edits import add_window, remove_window  # noqa: F401 - shared with the MCP
+from blender.model import House, ValidationError, edits
+# The changes of the whole house (create_house / modify_house) are in blender.model.edits,
+# with the other operations of README section 18.
+from blender.model.edits import (EXAMPLES, MAX_FLOORS, MIN_ROOM, OPS, STYLES,  # noqa: F401
+                                 add_window, check_side, load_example, new_house, remove_window,
+                                 set_area, set_floor_count, set_floor_height, set_floors,
+                                 set_name, set_pitch, set_room_count, set_rooms, set_seed,
+                                 set_size, set_stone, set_style, set_trees, snap)
 
 from .render import ANIMATION, QUALITY, RenderError
 
@@ -29,8 +35,6 @@ WORDS = {
     "uno": 1, "una": 1, "un": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6,
 }
 COUNT = r"(\d+|" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")"
-STYLES = {"cottage": "cottage", "rustic": "cottage", "rustico": "cottage", "rustica": "cottage",
-          "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern"}
 PRESETS = {"small": "small_house", "pequena": "small_house", "cottage": "cottage",
            "medieval": "medieval_house"}
 SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|fondo|tejado|ventana|renderiza|hola|ayuda|"
@@ -51,9 +55,7 @@ LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "plant
              (r"\bgrass\b", "hierba"), (r"\brocks\b", "rocas"), (r"\brelief\b", "relieve"),
              (r"\bterrain\b", "terreno"),
              (r"\bexample\b", "ejemplo"), (r"\bnew house\b", "casa nueva"), (r"\bname\b", "nombre")]
-MIN_ROOM = 2.6  # a room narrower than this has no room for a 1.4 m window
 MAX_SIDE = edits.MAX_SIDE
-MAX_FLOORS = 4
 
 T = {
     "help": (
@@ -126,8 +128,6 @@ T = {
     "w_area": ("Built area", "Superficie"), "w_roof": ("Roof", "Tejado"), "w_style": ("Style", "Estilo"),
     "w_open": ("Doors / windows", "Puertas / ventanas"), "w_env": ("Trees / seed", "Árboles / semilla"),
     "gable": ("gable, %g deg", "a dos aguas, %g grados"),
-    "toosmall": ("%d rooms do not fit on a %s m side (each room needs %.1f m)",
-                 "%d habitaciones no caben en un lado de %s m (cada una necesita %.1f m)"),
 }
 
 
@@ -615,225 +615,7 @@ class Architect:
         return [c for c in done if c]
 
 
-#: The changes of `Architect.change`, as the MCP server describes them to a client.
-OPS = ("example", "new", "name", "floors", "width", "depth", "area", "rooms", "bedrooms",
-       "floor_height", "roof_pitch", "style", "stone_walls", "trees", "seed", "add_windows",
-       "remove_windows")
-EXAMPLES = sorted(set(PRESETS.values()))
-
-
-# Each change below checks its value, changes the house and returns the text of the change
-# for the answer, or None when nothing changed. A value out of range is a ValueError.
-
-def load_example(h, examples, name):
-    if name not in EXAMPLES:
-        raise ValueError("the examples are %s" % ", ".join(EXAMPLES))
-    loaded = House.load(os.path.join(examples, name + ".json"))
-    h.__dict__.update(copy.deepcopy(loaded.__dict__))
-    return "example " + name
-
-
-def new_house(h):
-    h.__dict__.update(House.simple(width=10.0, depth=8.0).__dict__)
-    return "new house"
-
-
-def set_name(h, name):
-    name = str(name).strip().replace(" ", "_")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", name):
-        raise ValueError("a name is 1 to 40 letters, digits, _ or -")
-    h.name = name
-    return "name " + h.name
-
-
-def set_floor_count(h, floors):
-    floors = int(floors)
-    if floors == len(h.floors):
-        return None
-    if not 1 <= floors <= MAX_FLOORS:
-        raise ValueError("a house has 1 to %d floors" % MAX_FLOORS)
-    set_floors(h, floors)
-    return "%d floor(s)" % floors
-
-
-def set_size(h, width, depth):
-    h.resize(check_side(width), check_side(depth))
-    return "%s x %s m" % (g(h.width), g(h.depth))
-
-
-def set_area(h, total):
-    """The built area, shared by the floors; the footprint keeps its proportion."""
-    total = float(total)
-    if not 20 <= total <= 1200:
-        raise ValueError("the area must be 20 to 1200 m2")
-    footprint = total / len(h.floors)
-    ratio = float(h.width) / float(h.depth)
-    width = round((footprint * ratio) ** 0.5, 1)  # 0.1 m: the step of the sliders
-    h.resize(check_side(width), check_side(round(footprint / width, 1)))
-    return "%s m2 (%s x %s m)" % (g(total), g(h.width), g(h.depth))
-
-
-def set_room_count(h, n, bedrooms, lang=0):
-    set_rooms(h, int(n), bool(bedrooms), lang)
-    return "%d %s" % (int(n), "bedrooms" if bedrooms else "rooms")
-
-
-def set_floor_height(h, height):
-    height = float(height)
-    if not 2.4 <= height <= 4.5:
-        raise ValueError("a floor is 2.4 to 4.5 m high")
-    for f in h.floors:
-        f.height = height
-    return "floor height %s m" % g(height)
-
-
-def set_pitch(h, pitch):
-    pitch = float(pitch)
-    if not 10 <= pitch <= 60:
-        raise ValueError("the roof pitch is 10 to 60 degrees")
-    h.roof.pitch = pitch
-    return "pitch %s" % g(pitch)
-
-
-def set_style(h, style):
-    style = STYLES.get(str(style).lower())
-    if style is None:
-        raise ValueError("the styles are cottage, medieval and modern")
-    if style == h.style:
-        return None
-    h.style = style
-    return "style " + h.style
-
-
-def set_stone(h, on):
-    on = bool(on)
-    if on == h.stone_walls:
-        return None
-    h.stone_walls = on
-    return "stone walls " + ("on" if on else "off")
-
-
-def set_trees(h, n):
-    n = int(n)
-    if not 0 <= n <= 60:
-        raise ValueError("0 to 60 trees")
-    h.tree_count = n
-    return "%d trees" % n
-
-
-def set_seed(h, seed):
-    h.seed = int(seed)
-    return "seed %d" % h.seed
-
-
-def snap(h, grid=1000.0):
-    """Put every room edge on a 1 mm grid. Two rooms that touch keep the same edge, so the
-    rounding of `to_dict` (5 decimals) cannot make them overlap by 0.00001 m."""
-    for f in h.floors:
-        for r in f.rooms:
-            x0, y0 = round(float(r.x) * grid) / grid, round(float(r.y) * grid) / grid
-            x1 = round((float(r.x) + float(r.width)) * grid) / grid
-            y1 = round((float(r.y) + float(r.depth)) * grid) / grid
-            r.x, r.y, r.width, r.depth = x0, y0, round(x1 - x0, 3), round(y1 - y0, 3)
-    h.width = round(float(h.width) * grid) / grid
-    h.depth = round(float(h.depth) * grid) / grid
-
-
 def value_after(low, names):
     m = re.search(r"\b(?:" + names + r")\b\s*(?:of|de|a|to|=|:|is|es)?\s*" + NUM, low) \
         or re.search(NUM + r"\s*m?\s+(?:" + names + r")\b", low)
     return num(m.group(1)) if m else None
-
-
-def check_side(value):
-    value = float(value)
-    if not 5.0 <= value <= MAX_SIDE:
-        raise ValueError("a side of the house is 5 to %g m, not %s" % (MAX_SIDE, g(value)))
-    return round(value, 2)
-
-
-def set_floors(h, n):
-    """Add copies of the top floor (no doors) or remove the top floors."""
-    h.floors.sort(key=lambda f: f.level)
-    while len(h.floors) > n:
-        h.floors.pop()
-    while len(h.floors) < n:
-        top = h.floors[-1]
-        level = top.level + 1
-        rename = lambda wall: re.sub(r"^L\d+_", "L%d_" % level, wall)  # noqa: E731
-        floor = Floor(level=level, height=top.height, wall_thickness=top.wall_thickness,
-                      rooms=[Room(name=r.name if top.level else "upper_%s" % r.name, x=r.x, y=r.y,
-                                  width=r.width, depth=r.depth) for r in top.rooms])
-        names = {r.name: floor.rooms[i].name for i, r in enumerate(top.rooms)}
-        for w in top.windows:
-            wall = rename(w.wall)
-            for old, new in names.items():
-                wall = wall.replace("_%s:" % old, "_%s:" % new)
-            floor.windows.append(Window(wall=wall, position=w.position, width=w.width, height=w.height, sill=w.sill))
-        # A door of the ground floor becomes a window above it.
-        for d in top.doors:
-            wall = rename(d.wall)
-            for old, new in names.items():
-                wall = wall.replace("_%s:" % old, "_%s:" % new)
-            floor.windows.append(Window(wall=wall, position=d.position))
-        walls = floor.wall_map()
-        kept = []
-        for w in floor.windows:  # drop a copy whose wall is gone or that overlaps a kept one
-            wall = walls.get(w.wall)
-            if wall is None:
-                continue
-            lo, hi = w.span(wall.length)
-            if lo < 0 or hi > wall.length or any(
-                    k.wall == w.wall and min(hi, k.span(wall.length)[1]) > max(lo, k.span(wall.length)[0])
-                    for k in kept):
-                continue
-            kept.append(w)
-        floor.windows = kept
-        h.floors.append(floor)
-
-
-def set_rooms(h, n, bedrooms, lang):
-    """Lay out every floor again as a row of rooms along the longer side.
-
-    Bedrooms: one floor gets a living room and n bedrooms; more floors get a living room and a
-    kitchen on the ground floor and the bedrooms shared out above."""
-    if not 1 <= n <= 8:
-        raise ValueError("1 to 8 rooms")
-    names = {}
-    living, kitchen, bed, room = (("living", "kitchen", "bedroom", "room"),
-                                  ("salon", "cocina", "dormitorio", "habitacion"))[lang]
-    floors = sorted(h.floors, key=lambda f: f.level)
-    if not bedrooms:
-        for f in floors:
-            names[f.level] = ["%s_%d" % (room, i + 1) for i in range(n)] if n > 1 else ["main" if f.level == 0 else "upper_%d" % f.level]
-    elif len(floors) == 1:
-        names[0] = [living] + ["%s_%d" % (bed, i + 1) for i in range(n)]
-    else:
-        names[floors[0].level] = [living, kitchen]
-        upper = floors[1:]
-        for i, f in enumerate(upper):
-            share = n // len(upper) + (1 if i < n % len(upper) else 0)
-            first = sum(n // len(upper) + (1 if j < n % len(upper) else 0) for j in range(i))
-            names[f.level] = ["%s_%d" % (bed, first + k + 1) for k in range(max(1, share))]
-    along_x = float(h.width) >= float(h.depth)
-    side = float(h.width if along_x else h.depth)
-    for f in floors:
-        row = names[f.level]
-        if side / len(row) < MIN_ROOM:
-            raise ValueError(T["toosmall"][lang] % (len(row), g(side), MIN_ROOM))
-        step = side / len(row)
-        f.rooms = [Room(name=name, x=i * step if along_x else 0.0, y=0.0 if along_x else i * step,
-                        width=step if along_x else float(h.width), depth=float(h.depth) if along_x else step)
-                   for i, name in enumerate(row)]
-        f.doors, f.windows = [], []
-        level = "L%d_" % f.level
-        front, back = ("south", "north") if along_x else ("west", "east")
-        if f.level == floors[0].level:
-            f.doors.append(Door(wall=level + row[0] + ":" + front, position=0.5))
-        for i, name in enumerate(row):
-            f.windows.append(Window(wall=level + name + ":" + back, position=0.5))
-            if i or f.level != floors[0].level:
-                f.windows.append(Window(wall=level + name + ":" + front, position=0.5))
-        ends = (("west", row[0]), ("east", row[-1])) if along_x else (("south", row[0]), ("north", row[-1]))
-        for end, name in ends:
-            f.windows.append(Window(wall=level + name + ":" + end, position=0.5))
