@@ -8,6 +8,7 @@ The gRPC tests talk to a real server on a free local port, over h2c.
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -126,7 +127,7 @@ def test_readme_example_in_spanish(architect):
     assert len(h.floors) == 2 and abs(h.area - 120) < 1.0
     assert [r.name for r in h.floors[0].rooms] == ["salon", "cocina"]
     assert len(h.floors[1].rooms) == 3
-    assert turn.text.startswith("Hecho: 2 planta(s)") and turn.title.startswith("Casa ")
+    assert turn.text.startswith("Hecho: casa nueva, 2 planta(s)") and turn.title.startswith("Casa ")
     assert (h.width, h.depth) == (8.7, 6.9)  # 0.1 m, the step of the sliders
     assert 'value="8.7"' in turn.text and 'step="0.1"' in turn.text
 
@@ -232,10 +233,87 @@ def test_rooms_doors_walls_roof_and_terrain_from_sentences(architect):
     assert "room_4" in [r.name for r in h.floors[0].rooms] and h.terrain.path
     assert (h.roof.overhang, h.terrain.size, len(h.floors[0].doors)) == (0.5, 50, doors)
     turn = say(architect, "quita la habitación nada")
-    assert "No puedo hacerlo" in turn.text and "no room 'nada'" in turn.text
+    assert "No puedo hacerlo" in turn.text and "no hay ninguna habitación 'nada'" in turn.text
     for _ in range(9):
         say(architect, "deshacer")
     architect.house.validate()
+
+
+def commands_of(turn):
+    """The structured commands shown in the answer (the folded block)."""
+    import html as _html
+    m = re.search(r"<pre>(.*?)</pre>", turn.text, re.S)
+    return [json.loads(line) for line in _html.unescape(m.group(1)).splitlines()] if m else []
+
+
+def test_the_answer_shows_the_commands_it_ran(architect):
+    say(architect, "ejemplo cottage")
+    turn = say(architect, "añade un porche al sur y ponle una puerta")
+    assert "<details><summary>Entendido: 2 orden(es)</summary>" in turn.text
+    assert commands_of(turn) == [
+        {"action": "create_room", "name": "porche", "width": 4.0, "depth": 2.0, "side": "south"},
+        {"action": "add_door", "room": "porche"}]
+    h = architect.house
+    assert h.floor(0).room("porche").bounds == (0, 0, 4, 2)
+    assert any(d.wall.startswith("L0_porche:") for d in h.floor(0).doors)
+    turn = say(architect, "make the kitchen 1.5 m wider")
+    assert commands_of(turn) == [{"action": "resize_room", "name": "cocina", "width_delta": 1.5, "push": True}]
+    assert architect.house.floor(0).room("cocina").width == 6.5 and "Understood: 1 command(s)" in turn.text
+
+
+def test_a_refused_batch_changes_nothing_and_says_why_in_spanish(architect):
+    say(architect, "ejemplo cottage")
+    before = architect.house.to_dict()
+    turn = say(architect, "añade un porche al norte y pon 12 ventanas grandes en el porche")
+    assert "No puedo hacerlo: orden 2 (add_window): no cabe otra ventana en las paredes de porche" in turn.text
+    assert '"room": "porche"' in turn.text.replace("&quot;", '"')
+    assert "Rechazado: 2 orden(es)" in turn.text and architect.house.to_dict() == before
+    assert len(architect.history.undo) == 1  # only the example
+
+
+def test_an_ambiguous_sentence_gets_a_question(architect):
+    say(architect, "ejemplo cottage")
+    before = architect.house.to_dict()
+    turn = say(architect, "Pon ventanas grandes en el dormitorio")
+    assert turn.text.startswith("¿Cuántas ventanas") and architect.house.to_dict() == before
+    assert turn.suggestions == ["Pon 1 ventana grande en el dormitorio", "Pon 2 ventanas grandes en el dormitorio",
+                                "Pon 3 ventanas grandes en el dormitorio"]
+    assert '<button data-say="Pon 2 ventanas grandes en el dormitorio" data-send>2</button>' in turn.text
+    windows = len(architect.house.floor(0).windows)
+    say(architect, turn.suggestions[0])  # the answer is one of the suggestions
+    assert len(architect.house.floor(0).windows) == windows + 1
+
+
+def test_the_pronoun_of_the_next_message(architect):
+    say(architect, "añade un porche")
+    turn = say(architect, "ponle una ventana")
+    assert commands_of(turn) == [{"action": "add_window", "room": "porche"}]
+
+
+def test_undo_and_redo_several_steps(architect):
+    sizes = []
+    for text in ("12 x 9", "3 floors", "pitch 45", "add a room"):
+        say(architect, text)
+        sizes.append(architect.house.to_dict())
+    turn = say(architect, "undo 2")
+    assert architect.house.to_dict() == sizes[1] and "Undone (create_room, modify_roof)" in turn.text
+    assert "<td>2 / 2</td>" in turn.text  # the widget: undo / redo
+    say(architect, "redo")
+    assert architect.house.to_dict() == sizes[2]
+    say(architect, "rehacer")
+    assert architect.house.to_dict() == sizes[3]
+    assert "No hay nada que rehacer" in say(architect, "rehacer").text
+    say(architect, "deshaz")
+    say(architect, "add a door")  # a new change forgets redo
+    assert "nothing to redo" in say(architect, "redo").text
+
+
+def test_a_structured_command_in_the_chat(architect):
+    turn = say(architect, '[{"action": "create_room", "name": "shed", "width": 3, "depth": 3}, '
+                          '{"action": "add_door", "room": "shed"}]')
+    assert "Done: room shed 3 x 3 m" in turn.text
+    turn = say(architect, '{"action": "modify_roof", "pitch": 99}')
+    assert "cannot do that: command 1 (modify_roof): the roof pitch is 10 to 60 degrees" in turn.text
 
 
 def test_examples_load_and_windows(architect):

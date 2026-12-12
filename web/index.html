@@ -27,6 +27,7 @@
   .text pre { background:#f6f6f2; padding:8px; border-radius:6px; overflow:auto; max-height:260px; font-size:12px; }
   .widget table { border-collapse:collapse; margin:6px 0; } .widget th, .widget td { border:1px solid #e2dccd; padding:3px 8px; text-align:left; }
   .widget th { background:#faf7f0; font-weight:600; } .widget h4 { margin:4px 0; }
+  .widget details summary { cursor:pointer; color:#6b6450; font-size:13px; } .widget pre { background:#f6f6f2; padding:6px 8px; border-radius:6px; overflow:auto; font-size:12px; white-space:pre-wrap; margin:4px 0; }
   .bar { height:8px; background:#e6e1d6; border-radius:4px; overflow:hidden; margin:6px 0 2px; }
   .bar > div { height:100%; background:var(--accent); transition:width .3s; }
   .renders img { max-width:100%; border-radius:8px; display:block; margin:6px 0; cursor:zoom-in; }
@@ -85,7 +86,7 @@ function markdown(s) {
   return out.join("");
 }
 // The html block of chat.md 5.4, with only the tags of a small widget and no attribute.
-const SAFE = new Set(["DIV","P","TABLE","THEAD","TBODY","TR","TH","TD","H3","H4","H5","B","I","EM","STRONG","SPAN","BR","UL","OL","LI","SMALL"]);
+const SAFE = new Set(["DIV","P","TABLE","THEAD","TBODY","TR","TH","TD","H3","H4","H5","B","I","EM","STRONG","SPAN","BR","UL","OL","LI","SMALL","DETAILS","SUMMARY","PRE","CODE"]);
 function clean(node) {
   const out = document.createDocumentFragment();
   for (const child of node.childNodes) {

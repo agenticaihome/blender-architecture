@@ -3,7 +3,7 @@
 # the tools of development. docker-compose.yml passes that image as the build context "celaut".
 # The code is not copied here: compose mounts the repository on /src.
 FROM celaut
-RUN pip install --no-cache-dir grpcio-tools==1.76.0 pytest==8.3.3
+RUN pip install --no-cache-dir grpcio-tools==1.76.0 pytest==8.3.3 jsonschema==4.23.0
 COPY ./dev/entrypoint.sh /usr/local/bin/ba-dev
 RUN sed -i 's/\r$//' /usr/local/bin/ba-dev && chmod 0755 /usr/local/bin/ba-dev
 ENV REPO_DIR=/src BLENDER_BIN=/opt/blender/blender PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \

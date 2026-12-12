@@ -1,0 +1,182 @@
+"""Tests of the intent parser (README section 20): sentences -> structured commands."""
+
+import os
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "service"))
+sys.path.insert(0, REPO)
+
+from app import commands as cmds  # noqa: E402
+from app import intents  # noqa: E402
+from blender.model import House  # noqa: E402
+
+EXAMPLES = os.path.join(REPO, "examples")
+
+
+def house(name="cottage"):
+    # cottage: salon (0,0) 7x6, cocina (7,0) 5x6, dormitorio (0,6) 12x4; 12 x 10 m
+    return House.load(os.path.join(EXAMPLES, name + ".json"))
+
+
+def understand(text, lang, h=None, focus=None):
+    return intents.understand(text, h or house(), lang=lang, focus=focus, examples=EXAMPLES)
+
+
+ES, EN = 1, 0
+TABLE = [
+    # README section 19
+    ("Quiero una casa de campo de 100 m²", ES,
+     [{"action": "create_house", "style": "cottage", "area": 100.0}]),
+    ("Añade un salón grande al sur y dos dormitorios al norte.", ES,
+     [{"action": "create_room", "name": "salon_2", "width": 6.5, "depth": 5.0, "side": "south"},
+      {"action": "create_room", "name": "dormitorio_2", "width": 4.0, "depth": 3.0, "side": "north"},
+      {"action": "create_room", "name": "dormitorio_3", "width": 4.0, "depth": 3.0, "x": 4.0, "y": 15.0}]),
+    ("Haz el tejado más inclinado.", ES, [{"action": "modify_roof", "pitch": 43.0}]),
+    ("Pon 3 ventanas grandes en el salón", ES,
+     [{"action": "add_window", "room": "salon", "size": "large", "count": 3}]),
+    # README section 20: relative values
+    ("make the kitchen 1.5 m wider", EN,
+     [{"action": "resize_room", "name": "cocina", "width_delta": 1.5, "push": True}]),
+    ("haz la cocina un metro más ancha", ES,
+     [{"action": "resize_room", "name": "cocina", "width_delta": 1, "push": True}]),
+    ("haz el dormitorio medio metro menos profundo", ES,
+     [{"action": "resize_room", "name": "dormitorio", "depth_delta": -0.5, "push": True}]),
+    ("make the bedroom bigger", EN,
+     [{"action": "resize_room", "name": "dormitorio", "width_delta": 1.0, "depth_delta": 1.0, "push": True}]),
+    ("el salón de 8 x 6", ES, [{"action": "resize_room", "name": "salon", "width": 8.0, "depth": 6.0}]),
+    ("make the house 2 m wider", EN, [{"action": "modify_house", "width": 14.0, "depth": 10.0}]),
+    ("más grande", ES, [{"action": "modify_house", "width": 14.5, "depth": 12.0}]),
+    ("10 grados más inclinado", ES, [{"action": "modify_roof", "pitch": 48.0}]),
+    # multi-step: one batch, a pronoun for what the clause before made
+    ("añade un porche y ponle una puerta", ES,
+     [{"action": "create_room", "name": "porche", "width": 4.0, "depth": 2.0},
+      {"action": "add_door", "room": "porche"}]),
+    ("add a kitchen to the north and give it a large window", EN,
+     [{"action": "create_room", "name": "kitchen", "width": 4.0, "depth": 3.0, "side": "north"},
+      {"action": "add_window", "room": "kitchen", "size": "large"}]),
+    ("añade una habitación de 4 x 3 y ponle 2 ventanas", ES,
+     [{"action": "create_room", "width": 4.0, "depth": 3.0},
+      {"action": "add_window", "room": "room_4", "count": 2}]),
+    ("añade una puerta y dos ventanas", ES,
+     [{"action": "add_door"}, {"action": "add_window", "count": 2}]),
+    # rooms, walls, openings
+    ("quita el dormitorio", ES, [{"action": "delete_room", "name": "dormitorio"}]),
+    ("remove room cocina", EN, [{"action": "delete_room", "name": "cocina"}]),
+    ("mueve la cocina 1 m al norte", ES, [{"action": "move_room", "name": "cocina", "dx": 0, "dy": 1.0}]),
+    ("quita la pared entre la cocina y el salón", ES,
+     [{"action": "delete_wall", "wall": "L0_cocina:west"}]),
+    ("divide el dormitorio en dos", ES, [{"action": "create_wall", "room": "dormitorio", "x": 6.0}]),
+    ("quita las ventanas del salón", ES, [{"action": "remove_window", "room": "salon", "count": 2}]),
+    ("add a door to the kitchen", EN, [{"action": "add_door", "room": "cocina"}]),
+    # the house, the roof and the environment
+    ("Crea una casa de 120 m², con dos plantas, tres dormitorios y un tejado a dos aguas", ES,
+     [{"action": "create_house", "area": 120.0, "floors": 2, "bedrooms": 3, "language": "es"}]),
+    ("12 x 9, pitch 40, style medieval, stone walls on, 8 trees, seed 4", EN,
+     [{"action": "modify_house", "width": 12.0, "depth": 9.0, "style": "medieval", "stone_walls": True,
+       "trees": 8, "seed": 4},
+      {"action": "modify_roof", "pitch": 40.0}]),
+    ("grosor de pared 30 cm, alero 0,8", ES,
+     [{"action": "modify_wall", "wall": "L0_salon:south", "thickness": 0.3},
+      {"action": "modify_roof", "overhang": 0.8}]),
+    ("sin camino y 20 rocas", ES,
+     [{"action": "add_path", "path": False}, {"action": "add_vegetation", "rocks": 20}]),
+    ("terreno 60, relieve 1.5, sin hierba, 20 rocas", ES,
+     [{"action": "create_terrain", "size": 60.0, "resolution": 64, "relief": 1.5, "path": True, "grass": True,
+       "rocks": 10},
+      {"action": "add_vegetation", "grass": False, "rocks": 20}]),
+    ("añade 2 árboles", ES, [{"action": "add_tree", "count": 2}]),
+    ("ejemplo medieval, añade una planta", ES,
+     [{"action": "create_house", "example": "medieval_house", "floors": 3}]),
+]
+
+
+@pytest.mark.parametrize("text, lang, expected", TABLE, ids=[t[0][:40] for t in TABLE])
+def test_sentences_to_commands(text, lang, expected):
+    u = understand(text, lang)
+    assert u.question is None, u.question
+    assert u.commands == expected
+    assert u.intents  # the intents are kept (README section 20: Intent -> command)
+
+
+def test_every_command_of_the_table_is_valid_for_the_executor():
+    for text, lang, expected in TABLE:
+        for command in expected:
+            cmds.check(command)
+
+
+@pytest.mark.parametrize("text, lang, words, options", [
+    ("make the bedroom 1 m wider", EN, "Which one", ["dormitorio", "bedroom_1", "bedroom_2"]),
+    ("Pon ventanas grandes en el salón", ES, "¿Cuántas ventanas", ["1", "2", "3"]),
+    ("mueve el porche 1 m al este", ES, "No encuentro", ["salon", "cocina", "dormitorio"]),
+    ("quita la habitación", ES, "¿Cuál", ["salon", "cocina", "dormitorio"]),
+])
+def test_ambiguity_asks_instead_of_guessing(text, lang, words, options):
+    h = house()
+    if "bedroom" in text:
+        h, _ = cmds.execute(h, [{"action": "create_room", "name": "bedroom_1"},
+                                {"action": "create_room", "name": "bedroom_2"}], EXAMPLES)
+    u = understand(text, lang, h)
+    assert u.commands == [] and u.question is not None
+    assert words in u.question.text[lang]
+    assert [label for label, _ in u.question.options][:len(options)] == options
+    # each option is a sentence that the parser understands without asking again
+    for label, say in u.question.options[:2]:
+        again = understand(say, lang, h)
+        assert again.question is None and again.commands, say
+
+
+def test_the_option_sentences():
+    u = understand("Pon ventanas grandes en el salón", ES)
+    assert u.question.options[1] == ("2", "Pon 2 ventanas grandes en el salón")
+    u = understand("haz el porche más ancho", ES)
+    assert u.question.options[0][1] == "haz salon más ancho"
+
+
+def test_a_kind_names_the_room_just_made():
+    h, _ = cmds.execute(house(), [{"action": "create_room", "name": "porche"}], EXAMPLES)
+    u = understand("añade un porche al norte y pon una ventana en el porche", ES, h)
+    assert u.commands[1] == {"action": "add_window", "room": "porche_2"}
+    u = understand("Pon ventanas en el dormitorio", ES)
+    assert [o[1] for o in u.question.options][:2] == ["Pon 1 ventana en el dormitorio",
+                                                      "Pon 2 ventanas en el dormitorio"]
+
+
+def test_the_pronoun_reaches_the_room_of_the_last_message():
+    u = understand("ponle una ventana", ES, focus="cocina")
+    assert u.commands == [{"action": "add_window", "room": "cocina"}]
+
+
+def test_other_wishes_and_whole_messages():
+    u = understand("añade una puerta y renderiza en borrador", ES)
+    assert u.commands == [{"action": "add_door"}] and u.render == "draft"
+    u = understand("anima la construcción", ES)
+    assert u.animate == "draft" and u.commands == []
+    assert understand("deshaz 3", ES).undo == 3 and understand("redo", EN).redo == 1
+    assert understand("ayuda", ES).help
+    u = understand('{"action": "add_door", "room": "cocina"}', EN)
+    assert u.commands == [{"action": "add_door", "room": "cocina"}]
+    u = understand("flat roof please", EN)
+    assert "gable" in u.notes[0][0]
+
+
+def test_understanding_to_dict_is_json():
+    import json
+    d = understand("añade un porche y ponle una puerta", ES).to_dict()
+    assert d["language"] == "es" and [c["action"] for c in d["commands"]] == ["create_room", "add_door"]
+    assert [i["intent"] for i in d["intents"]] == ["add_room", "add_door"]
+    json.dumps(d)
+
+
+def test_a_parser_can_be_replaced():
+    """Another parser (an LLM behind it, say) only gives an Understanding; the executor checks it."""
+    class Fixed(intents.Parser):
+        def understand(self, text, house, lang=0, focus=None, examples=None):
+            return intents.Understanding(lang=lang, commands=[{"action": "modify_roof", "pitch": 99}])
+
+    u = intents.understand("whatever", house(), parser=Fixed())
+    with pytest.raises(cmds.CommandError):
+        cmds.execute(house(), u.commands, EXAMPLES)
