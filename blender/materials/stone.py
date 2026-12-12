@@ -54,7 +54,7 @@ def _object_coords(g: nd.Graph):
 
 def _mottle(g: nd.Graph, color, coords, scale=6.0, amount=0.25):
     """Darken/lighten ``color`` with a soft noise, so no surface is a flat colour."""
-    noise = g.node("ShaderNodeTexNoise", Vector=coords, Scale=scale, Detail=3.0)
+    noise = g.node("ShaderNodeTexNoise", Vector=coords, Scale=scale, Detail=2.0)
     factor = g.math("MULTIPLY", g.out(noise, "Factor"), amount)
     return g.mix_color(factor, color, (0.0, 0.0, 0.0, 1.0), "OVERLAY"), noise
 

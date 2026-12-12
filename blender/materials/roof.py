@@ -45,7 +45,7 @@ def build(mat, style: Optional[str] = None, ridge: bool = False) -> None:
         tint = 0.15
     color = g.ramp(tint, [(0.0, dark), (0.5, mid), (1.0, light)])
     coords = g.out(g.node("ShaderNodeTexCoord"), "Object")
-    noise = g.node("ShaderNodeTexNoise", Vector=coords, Scale=11.0, Detail=4.0)
+    noise = g.node("ShaderNodeTexNoise", Vector=coords, Scale=11.0, Detail=2.0)
     color = g.mix_color(g.math("MULTIPLY", g.out(noise, "Factor"), 0.3), color,
                         (0.0, 0.0, 0.0, 1.0), "OVERLAY")
     nd.principled(g, color, roughness=0.62,

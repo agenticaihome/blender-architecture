@@ -49,7 +49,7 @@ def build(mat, key: str = "WOOD", style: Optional[str] = None) -> None:
     along = g.vmath("ADD", g.out(mix, "Result", "vector"),
                     g.vmath("SCALE", g.xyz(3.7, 1.3, 2.9), scale=piece))
     streaks = g.out(g.node("ShaderNodeMapping", Vector=along, Scale=(0.7, 16.0, 16.0)))
-    fibre = g.node("ShaderNodeTexNoise", Vector=streaks, Scale=2.2, Detail=6.0, Roughness=0.6,
+    fibre = g.node("ShaderNodeTexNoise", Vector=streaks, Scale=2.2, Detail=3.0, Roughness=0.6,
                    Distortion=0.8)
     bands = g.node("ShaderNodeTexWave", {"wave_type": "BANDS", "bands_direction": "Y"},
                    Vector=along, Scale=3.5, Distortion=6.0, Detail=2.0)
