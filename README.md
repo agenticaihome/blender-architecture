@@ -888,19 +888,19 @@ Principios:
 
 ## Milestone 1 — Procedural House
 
-* [ ] Addon Blender
-* [ ] HouseModel
-* [ ] Rooms
-* [ ] Walls
-* [ ] Roof
-* [ ] Windows
-* [ ] Doors
+* [x] Addon Blender
+* [x] HouseModel
+* [x] Rooms
+* [x] Walls
+* [x] Roof
+* [x] Windows
+* [x] Doors
 
 ## Milestone 2 — Visual Quality
 
-* [ ] Stone
-* [ ] Wood
-* [ ] Roof tiles
+* [x] Stone (ver [Materiales](#materiales-milestone-2))
+* [x] Wood
+* [x] Roof tiles
 * [ ] Terrain
 * [ ] Grass
 * [ ] Trees
@@ -1185,10 +1185,11 @@ Inicialmente utilizar una licencia que permita experimentar con el proyecto y ca
 
 ## Estado
 
-**🚧 Alpha — Milestone 1 implementado**
+**🚧 Alpha — Milestone 1 implementado, Milestone 2 en curso**
 
 El **Milestone 1 (Procedural House)** ya funciona: modelo paramétrico, rooms,
-walls, roof, windows, doors y el addon de Blender.
+walls, roof, windows, doors y el addon de Blender. Del **Milestone 2 (Visual
+Quality)** están hechos los materiales: piedra, madera y tejas.
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1200,10 +1201,18 @@ walls, roof, windows, doors y el addon de Blender.
 | Windows | ✅ hueco booleano + marco + cristal |
 | Doors | ✅ hueco booleano + jamba + hoja |
 
-Extras del MVP (§2): terreno plano básico y árboles low-poly instanciados.
+| Milestone 2 | Estado |
+|---|---|
+| Stone | ✅ muros de piedra con Geometry Nodes (`stone_walls`), una malla por pared; material `STONE` dibujado en los demás |
+| Wood | ✅ vetas, cada pieza distinta; puerta de tablas, dinteles, alféizares, entramado en los hastiales |
+| Roof tiles | ✅ tejas una a una con Geometry Nodes, con variaciones, bordes suaves y caballete |
+| Terrain | ⏳ terreno plano básico (Milestone 1) |
+| Grass | ⏳ |
+| Trees | ⏳ árboles low-poly instanciados (Milestone 1) |
+| Lighting | ⏳ sol + cielo plano (Milestone 1) |
 
-**Todavía NO**: paredes de piedra con Geometry Nodes, animación, tejados a cuatro
-aguas. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
+**Todavía NO**: terreno, hierba, árboles e iluminación del Milestone 2, animación,
+tejados a cuatro aguas. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
 ([Servidor MCP](#servidor-mcp)).
 
 ![small_house](docs/preview_small_house.png)
@@ -1231,6 +1240,10 @@ Opciones útiles:
 # cambiar el tamaño y regenerar toda la casa (README §26, "segundo paso")
 blender --background --python build_house.py -- examples/cottage.json \
     --resize 18 15 --render out/cottage_grande.png
+
+# primer plano, cámara baja (para ver las piedras y las tejas)
+blender --background --python build_house.py -- examples/cottage.json \
+    --zoom 1.9 --camera-angle 12 --engine CYCLES --render out/cottage_cerca.png
 
 # render rápido con Workbench, sin entorno
 blender --background --python build_house.py -- examples/cottage.json \
@@ -1272,7 +1285,7 @@ La de geometría se ejecuta dentro de Blender:
 
 ```bash
 blender --background --python tests/run_in_blender.py
-# 33 passed, 0 failed
+# 48 passed, 0 failed
 ```
 
 ### Validar un modelo contra el esquema
@@ -1342,7 +1355,7 @@ Tests, con Blender de verdad:
 
 ```bash
 docker compose run --rm blender pytest
-# service/tests, tests, web/tests y mcp/tests: 102 passed, incluidos los 33 tests de
+# service/tests, tests, web/tests y mcp/tests: 102 passed, incluidos los 48 tests de
 # geometría dentro de Blender (tests/test_in_blender.py), un render borrador real con glTF
 # (service/tests/test_blender_render.py), el addon construido e instalado en Blender
 # (tests/test_addon_in_blender.py) y un render del servidor MCP; sin Blender esos se saltan
@@ -1418,10 +1431,62 @@ Escena Blender
 El modelo se guarda como JSON en la propia escena (`scene["aig_house"]`), así
 que un `.blend` conserva su descripción paramétrica y se puede regenerar.
 
+## Materiales (Milestone 2)
+
+README §9 y §13. Todo sale del modelo, como la geometría: `generate_house` crea los
+materiales y los modificadores, y regenerar la casa los vuelve a crear iguales (las
+semillas salen de los ids de las paredes, no de `hash()`).
+
+```text
+Wall  →  Geometry Nodes (AIG_StoneWall)  →  piedras en hiladas  →  una sola malla
+Roof  →  Geometry Nodes (AIG_RoofTiles)  →  tejas en filas      →  una sola malla
+```
+
+* **Piedra.** Con `stone_walls: true` cada pared exterior lleva el modificador
+  `AIG_StoneWall`: piedras redondeadas en hiladas sobre la cara de fuera (y en los
+  extremos, las esquinas), de distintos tamaños, algo giradas, cada una de un tono
+  (`aig_tint`) y con algo de ruido en la superficie; la pared de debajo es el mortero
+  de las juntas. Las aberturas no necesitan nada especial: una piedra solo se queda
+  donde los rayos tocan la pared, así que no hay piedras en los huecos. Las piedras se
+  realizan dentro del modificador: sigue habiendo **un objeto por pared** y si la pared
+  cambia, las piedras se regeneran. Sin `stone_walls`, los estilos `cottage` y
+  `medieval` tienen el material `STONE`: piedras y juntas dibujadas por el shader.
+* **Madera.** Un shader para todas las piezas (suelos, puerta, marcos, dinteles,
+  alféizares, vigas, tablero del tejado): vetas, irregularidad y cada pieza con su tono
+  y su veta (atributo `aig_piece`; `aig_grain` para las piezas verticales). La puerta
+  es de tablas, cada una un poco distinta, con los cantos suavizados. Las paredes de
+  piedra llevan un dintel de madera sobre cada hueco.
+* **Tejas.** Cada faldón lleva el modificador `AIG_RoofTiles`: filas de tejas
+  redondeadas desde el alero hasta la cumbrera, cada fila desplazada media teja y cada
+  teja un poco distinta (ancho, inclinación, giro, tono). Un caballete redondeado cierra
+  la cumbrera. El faldón es el tablero de madera (se ve bajo el alero).
+
+El estilo (`style`) decide los colores y algunos detalles:
+
+| `style` | Paredes | Tejas | Hastiales | Ventanas |
+|---|---|---|---|---|
+| `cottage` | piedra (arenisca) | terracota | entramado de madera | con cruz |
+| `medieval` | piedra (gris) | pizarra | entramado de madera | con cruz |
+| `modern` | revoco | gris oscuro | revoco | de un paño |
+| `scandinavian` | revoco | casi negras | revoco | con cruz |
+| `fantasy` | revoco | azules | entramado de madera | con cruz |
+
+El glTF del visor web se exporta con las piedras y las tejas sin subdividir
+(`Detail` 0): pesa 0,6–1,5 MB en vez de 0,13–0,16 MB; el render las usa redondeadas.
+
+Tiempos de render con Cycles en CPU (Alienware, 12 hilos; la orden del servicio, con
+`.blend` y glTF):
+
+| | borrador 640×480, 8 spp | normal 1024×768, 24 spp | alta 1600×1200, 64 spp |
+|---|---|---|---|
+| Antes (Milestone 1) | 2,0–2,3 s | 5,3–5,5 s | 19,6 s |
+| Con materiales | 2,3–2,6 s | 6,3–6,4 s | 25,7–25,9 s |
+| Con `stone_walls` | 2,9 s | 6,7 s | 23,9 s |
+
 ### Próximo objetivo
 
-**Milestone 2 — Visual Quality**: piedra y madera procedurales, tejas,
-terreno real, hierba e iluminación.
+**Milestone 2 — Visual Quality**, segunda parte: terreno real, hierba, árboles e
+iluminación.
 
 ---
 
