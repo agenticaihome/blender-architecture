@@ -7,12 +7,13 @@ cliente y el servicio `mcp` de `docker-compose.yml`.
 Sigue el orden de §17: `MCP → Python → Blender`. El servidor es una capa fina: el transporte
 (JSON-RPC 2.0 por stdio o Streamable HTTP, solo biblioteca estándar) y la comprobación de los
 argumentos. Los cambios de la casa son los del chat (`service/app/architect.py`:
-`Architect.change`, `load`, `revert` y las funciones `set_*` que también usan las frases), y
-el render es el del chat (`service/app/render.py` → `build_house.py`).
+`Architect.change`, `apply`, `load`, `revert` y las funciones `set_*` que también usan las
+frases; las herramientas de §18 llaman a `blender/model/edits.py`, como las frases), y el
+render es el del chat (`service/app/render.py` → `build_house.py`).
 
 ```text
 herramienta MCP (mcp/server.py, comprueba los argumentos con su inputSchema)
-    ↓  Architect.change(...)      ← mismas reglas y límites que una frase del chat
+    ↓  Architect.change(...) / Architect.apply(edits.create_room…)  ← como una frase del chat
 House (blender.model)
     ↓  House.validate() + JSON    ← un cambio que no valida no se guarda
 Renderer.render()                 ← blender --background … build_house.py (Cycles, CPU)
@@ -34,8 +35,9 @@ pip install check-jsonschema
 check-jsonschema --schemafile mcp/schemas/house_schema.json examples/*.json
 ```
 
-## Pendiente
+## Herramientas
 
-Las herramientas de §18 que van más allá de lo que hace el chat (`create_room`,
-`move_room`, `create_wall`, `add_door`, `create_terrain`, …) necesitan antes esas operaciones
-en el modelo o en el chat; se añaden aquí cuando existan, llamando al mismo código.
+Las de la casa (`get_house`, `create_house`, `delete_house`, `modify_house`,
+`set_house_json`, `undo`, `render_house`, `animate_house`, `export_house`) y las de §18:
+habitaciones, paredes, huecos, tejado y entorno (`create_room` … `add_path`). La tabla con sus
+argumentos está en el [README principal](../README.md#servidor-mcp).

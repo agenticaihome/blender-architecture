@@ -917,11 +917,11 @@ Principios:
 ## Milestone 4 — AI
 
 * [x] MCP server (mínimo: `mcp/server.py`, ver [Servidor MCP](#servidor-mcp))
-* [x] House tools (`create_house`, `get_house`, `modify_house`, `render_house`, `export_house`)
-* [ ] Room tools
-* [ ] Wall tools
-* [ ] Roof tools
-* [ ] Environment tools
+* [x] House tools (`create_house`, `delete_house`, `get_house`, `modify_house`, `render_house`, `export_house`)
+* [x] Room tools (`create_room`, `delete_room`, `resize_room`, `move_room`)
+* [x] Wall tools (`create_wall`, `modify_wall`, `delete_wall`; y las de huecos: `add_window`, `remove_window`, `add_door`, `remove_door`)
+* [x] Roof tools (`create_roof`, `modify_roof`)
+* [x] Environment tools (`create_terrain`, `add_tree`, `add_vegetation`, `add_path`)
 
 ## Milestone 5 — Natural Language
 
@@ -1185,7 +1185,7 @@ Inicialmente utilizar una licencia que permita experimentar con el proyecto y ca
 
 ## Estado
 
-**🚧 Alpha — Milestones 1, 2 y 3 implementados**
+**🚧 Alpha — Milestones 1 a 4 implementados**
 
 El **Milestone 1 (Procedural House)** ya funciona: modelo paramétrico, rooms,
 walls, roof, windows, doors y el addon de Blender. El **Milestone 2 (Visual
@@ -1193,7 +1193,9 @@ Quality)** también: piedra, madera y tejas; terreno, hierba, árboles e ilumina
 **Milestone 3 (Animation)**: la construcción en vídeo (cimientos, muros, ventanas, puertas
 y tejado), el jardín que crece sobre la tierra de la obra y la primera tarde, con el sol
 que se pone y las ventanas que se encienden, con la cámara en una órbita lenta alrededor de
-la casa; un MP4 desde el chat, el MCP y la línea de órdenes.
+la casa; un MP4 desde el chat, el MCP y la línea de órdenes. Y el **Milestone 4 (AI)**: el
+servidor MCP con todas las herramientas de §18 (casa, habitaciones, paredes, huecos, tejado y
+entorno), que también entiende el chat.
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1223,8 +1225,8 @@ la casa; un MP4 desde el chat, el MCP y la línea de órdenes.
 | Vegetation growth | ✅ la tierra de la obra se cubre de hierba y flores, crecen árboles y arbustos, luego las piedras del camino y las setas |
 | Lighting effects | ✅ atardecer: el sol baja y se calienta, el cielo pasa al crepúsculo y las ventanas se encienden una a una |
 
-**Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas, las
-herramientas de habitaciones, paredes, tejado y entorno del Milestone 4. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
+**Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, el
+lenguaje natural del Milestone 5. El MCP (§17) es una capa fina sobre el código del chat
 ([Servidor MCP](#servidor-mcp)).
 
 ![small_house](docs/preview_small_house.png)
@@ -1399,8 +1401,9 @@ CHAT_ADDR=localhost:9000 python3 web/gateway.py   # el visor contra un servicio 
 `mcp/server.py` expone la casa del chat como herramientas MCP. Es una capa fina (§17:
 `MCP → Python → Blender`): las herramientas llaman al código del servicio de chat, no a una
 copia. `service/app/architect.py` cambia y valida la casa con las mismas reglas y límites que
-una frase del chat (`Architect.change`, `load`, `revert`; las frases y las herramientas usan
-las mismas funciones `set_*`) y `service/app/render.py` ejecuta `build_house.py` en Blender
+una frase del chat (`Architect.change`, `apply`, `load`, `revert`; las frases y las
+herramientas usan las mismas funciones `set_*` y las operaciones de `blender/model/edits.py`)
+y `service/app/render.py` ejecuta `build_house.py` en Blender
 sin pantalla. Solo la biblioteca estándar de Python: JSON-RPC 2.0 de MCP por stdio o por
 Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405).
 
@@ -1409,11 +1412,46 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
 | `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
 | `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms`, `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
+| `delete_house` | tira la casa y vuelve a la de por defecto (`undo` la recupera) |
 | `set_house_json` | carga un JSON de casa |
-| `undo` | deshace el último cambio |
+| `undo` | deshace el último cambio (de cualquier herramienta) |
 | `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
 | `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high`, `speed` y `evening` (la tarde, por defecto sí): rutas de `house.mp4` y `house.json`, fotogramas y fps |
 | `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
+
+**Las herramientas de §18 (Milestone 4).** Habitaciones, paredes, huecos, tejado y entorno.
+Cada una es una operación de `blender/model/edits.py` (Python puro): la misma función que
+usan las frases del chat, sin una segunda copia. Corre sobre una copia de la casa con
+`Architect.apply`, que solo la guarda si `House.validate()` pasa (y su JSON también); si no,
+la herramienta da error y la casa no cambia, y `undo` deshace herramienta a herramienta.
+Todas devuelven el resumen, la casa (`house`), sus paredes (`walls`: `id`, planta, exterior o
+no, habitaciones, longitud, extremos, ventanas y puertas) y la lista de cambios. Con `render`
+(`draft` / `normal` / `high`) además renderizan la casa cambiada y devuelven el PNG.
+
+| Herramienta | Argumentos | Qué hace |
+|---|---|---|
+| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth` | habitación rectangular nueva; sin `x`/`y`, adosada al este de su planta; la planta de la casa crece para contenerla |
+| `delete_room` | `name`, `level` | quita una habitación (no la última de su planta) con los huecos de las paredes que desaparecen |
+| `resize_room` | `name`, `width`, `depth`, `level` | nuevo tamaño; la esquina suroeste se queda |
+| `move_room` | `name`, `x`, `y` o `dx`, `dy`, `level` | mueve una habitación |
+| `create_wall` | `room`, `x` o `y`, `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva) |
+| `modify_wall` | `wall`, `offset`, `thickness`, `height` | mueve la pared (las habitaciones de los dos lados la siguen, y el resto de la pared recta de la que forma parte); grosor y altura son los de toda su planta |
+| `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (deben formar un rectángulo) |
+| `add_window`, `add_door` | `wall`, `position`, `width`, `height` (`sill`) | sin pared, en el tramo libre más largo de una pared exterior (la puerta, en la planta baja) |
+| `remove_window`, `remove_door` | `wall`, `position` | el hueco de esa pared más cercano a `position`; sin pared, el último |
+| `create_roof`, `modify_roof` | `type`, `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado; de momento solo a dos aguas |
+| `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
+| `add_tree` | `count` | más árboles en el jardín (máx. 60; dónde, lo decide la semilla) |
+| `add_vegetation` | `grass`, `rocks`, `trees` | hierba y flores sí o no, cuántas rocas y árboles |
+| `add_path` | `path` | el camino desde la puerta (`false` lo quita) |
+
+Las paredes salen de las habitaciones (`Floor.walls`), así que las herramientas de paredes
+cambian habitaciones. Los huecos se quedan donde estaban: en el mismo punto si sigue habiendo
+una pared ahí (una habitación que crece o se parte no mueve sus ventanas), si no en la misma
+posición relativa de su pared (si la pared se movió); una ventana que queda dentro de la casa,
+o un hueco cuya pared desaparece, se quita y el cambio lo dice. Una planta que no es un
+rectángulo lleva un solo tejado a dos aguas sobre todo su rectángulo (los tejados en L o a
+cuatro aguas llegan después).
 
 Una casa por cliente: por stdio hay una; por HTTP cada sesión (`Mcp-Session-Id`) tiene la
 suya. Las rutas de los archivos son las del contenedor: `/out/…` es `./out/…`.
@@ -1674,8 +1712,8 @@ Con 2 CPU eran de 3 a 4 minutos; con 8, alrededor de minuto y medio. `--fps 12` 
 
 ### Próximo objetivo
 
-**Milestone 4 — AI**: las herramientas de habitaciones, paredes, tejado y entorno del MCP
-(§18), sobre las operaciones del modelo.
+**Milestone 5 — Natural Language** (§20): ver [Servidor MCP](#servidor-mcp) para las
+herramientas del Milestone 4 sobre las que se apoyará.
 
 ---
 
@@ -1712,6 +1750,10 @@ de la conversación es el tamaño de la casa.
 | `4 habitaciones`, `3 dormitorios` | Rehace las plantas como una fila de habitaciones con puerta y ventanas |
 | `pendiente 40`, `estilo medieval`, `muros de piedra`, `8 árboles`, `semilla 3`, `otra variación` | Campos del `House` y del `Roof` |
 | `añade una ventana`, `quita una ventana` | Ventana en el hueco libre más grande de una pared exterior |
+| `añade una puerta`, `quita una puerta` | Puerta en el tramo libre más largo de una pared exterior de la planta baja |
+| `añade una habitación de 4 x 3`, `quita la habitación dormitorio_2` | `create_room` (adosada al este) y `delete_room` |
+| `grosor de pared 30 cm`, `alero 0,8` | Grosor de las paredes de cada planta y alero del tejado |
+| `terreno 60`, `relieve 1.5`, `sin camino`, `sin hierba`, `20 rocas`, `añade 2 árboles` | El entorno (`create_terrain`, `add_path`, `add_vegetation`, `add_tree`) |
 | `ejemplo cottage`, `ejemplo medieval`, `nueva casa`, un JSON pegado | Carga `examples/*.json`, la casa por defecto o el JSON (validado) |
 | `json`, `deshacer`, `ayuda` | Muestra el modelo, deshace (hasta 20 pasos), ayuda |
 | `renderiza` / `renderiza borrador` / `renderiza alta` | Render 1024×768 / 640×480 / 1600×1200 |
