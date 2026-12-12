@@ -32,7 +32,7 @@ for path in (os.path.join(REPO, "service"), REPO):
         sys.path.insert(0, path)
 
 from app import architect as arch  # noqa: E402
-from app.render import QUALITY, Renderer, RenderError  # noqa: E402
+from app.render import ANIMATION, QUALITY, Renderer, RenderError  # noqa: E402
 
 VERSION = "0.1.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -68,6 +68,12 @@ FILES_OUT = {"type": "object", "properties": {
     "files": {"type": "object", "additionalProperties": {"type": "string"}}},
     "required": ["summary", "files"]}
 
+ANIMATION_OUT = {"type": "object", "properties": {
+    "summary": {"type": "string"}, "quality": {"type": "string"}, "seconds": {"type": "number"},
+    "frames": {"type": "integer"}, "fps": {"type": "integer"},
+    "files": {"type": "object", "additionalProperties": {"type": "string"}}},
+    "required": ["summary", "files", "frames", "fps"]}
+
 TOOLS = [
     {"name": "get_house", "title": "Get the house",
      "description": "The current house: a summary and its JSON model (mcp/schemas/house_schema.json).",
@@ -102,6 +108,18 @@ TOOLS = [
          "quality": {"type": "string", "enum": list(QUALITY), "default": "draft"},
          "include_image": {"type": "boolean", "default": True}}, "additionalProperties": False},
      "outputSchema": FILES_OUT},
+    {"name": "animate_house", "title": "Animate the construction",
+     "description": "Render the construction of the house (README section 16) as an MP4 video: "
+                    "foundations, walls course by course (stone by stone with stone walls), "
+                    "windows, doors, then the roof tiled from the eaves up; the last frame is the "
+                    "finished house. Cycles on the CPU; draft: 480x360, 4 samples, 24 fps (about "
+                    "100-130 frames, under a minute on 12 threads); normal: 640x480, 8; high: "
+                    "960x720, 16. speed 2 = half the frames. Writes house.mp4 and house.json.",
+     "inputSchema": {"type": "object", "properties": {
+         "quality": {"type": "string", "enum": list(ANIMATION), "default": "draft"},
+         "speed": {"type": "number", "minimum": 0.5, "maximum": 4, "default": 1}},
+         "additionalProperties": False},
+     "outputSchema": ANIMATION_OUT},
     {"name": "export_house", "title": "Export the house",
      "description": "Write the house as files: json (no Blender), blend (Blender scene) and glb "
                     "(binary glTF). blend and glb come from a draft render.",
@@ -203,6 +221,14 @@ class HouseSession:
             with open(result["png"], "rb") as handle:
                 data["_image"] = base64.b64encode(handle.read()).decode()
         return data
+
+    def tool_animate_house(self, quality="draft", speed=1):
+        if not 0.5 <= float(speed) <= 4:
+            raise ToolError("speed must be 0.5-4")
+        result = self.renderer.animate(self.architect.house.to_json(), quality, speed=float(speed))
+        return {"summary": self.architect.summary(), "quality": quality,
+                "seconds": round(result["seconds"], 1), "frames": int(result["frames"]),
+                "fps": int(result["fps"]), "files": {"mp4": result["mp4"], "json": result["json"]}}
 
     def tool_export_house(self, formats=("json", "blend", "glb")):
         formats = list(dict.fromkeys(formats)) or ["json"]

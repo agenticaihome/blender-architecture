@@ -8,6 +8,7 @@ import importlib.util
 import os
 import re
 import threading
+import types
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -79,3 +80,39 @@ def test_cards_of_round_12_are_kept_and_ignored():
     assert kinds == ["text", "contract", "service", "file"]
     assert data["content"][3]["file"]["url"] == "/files/%s/house.glb" % ("07" * 32)
     assert "url" not in data["content"][2]["service"]
+
+
+def test_files_are_served_with_byte_ranges_for_the_video(web, monkeypatch):
+    """The construction MP4 plays in a <video>, which asks for byte ranges (Safari needs them)."""
+    body = bytes(range(256)) * 4
+
+    class Files:
+        @staticmethod
+        def DownloadFile(request, timeout=None):
+            return iter([types.SimpleNamespace(chunk=body[:600]), types.SimpleNamespace(chunk=body[600:])])
+
+    monkeypatch.setattr(gateway.Handler, "mirror", types.SimpleNamespace(files=Files()))
+    url = web + "/files/%s/construction.mp4" % ("ab" * 32)
+
+    def fetch(range_=None):
+        request = urllib.request.Request(url, headers={"Range": range_} if range_ else {})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, dict(response.headers), response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, dict(error.headers), error.read()
+
+    status, headers, data = fetch()
+    assert (status, data) == (200, body) and headers["Content-Type"] == "video/mp4"
+    assert headers["Accept-Ranges"] == "bytes"
+    status, headers, data = fetch("bytes=100-199")
+    assert (status, data, headers["Content-Range"]) == (206, body[100:200], "bytes 100-199/1024")
+    assert fetch("bytes=1000-")[2] == body[1000:]
+    assert fetch("bytes=-24")[2] == body[-24:]
+    assert fetch("bytes=5000-")[0] == 416
+
+
+def test_page_shows_a_video_file_as_a_video():
+    with open(os.path.join(WEB, "index.html"), encoding="utf-8") as handle:
+        page = handle.read()
+    assert 'createElement("video")' in page and "video\\/" in page

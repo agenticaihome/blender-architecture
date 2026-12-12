@@ -15,6 +15,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "service"))
 sys.path.insert(0, REPO)
 
+from app import render as render_mod  # noqa: E402
 from app.render import Renderer  # noqa: E402
 from blender.model import House  # noqa: E402
 
@@ -36,3 +37,20 @@ def test_draft_render_writes_png_blend_json_and_glb(tmp_path):
         assert handle.read(4) == b"glTF"
     assert any("rendering with CYCLES" in line for line in result["log"]), result["log"]
     assert steps and steps[-1][1].startswith("Sample 8/8"), steps
+
+
+@pytest.mark.skipif(not BLENDER or not os.path.exists(BLENDER), reason="no Blender binary")
+def test_construction_video_is_an_mp4(tmp_path, monkeypatch):
+    # tiny frames: the same command as the chat's draft video, in a few seconds
+    monkeypatch.setitem(render_mod.ANIMATION, "draft", (96, 72, 1, 6))
+    renderer = Renderer(blender=BLENDER, script=os.path.join(REPO, "build_house.py"),
+                        work=str(tmp_path), timeout=600)
+    steps = []
+    result = renderer.animate(House.simple(width=9.0, depth=7.0, floors=1).to_json(), "draft",
+                              progress=lambda f, text: steps.append(text), speed=2.0)
+    assert os.path.getsize(result["mp4"]) > 1000
+    with open(result["mp4"], "rb") as handle:
+        assert handle.read(12)[4:8] == b"ftyp"
+    assert result["fps"] == 6 and result["frames"] > 5
+    assert steps and steps[-1] == "Frame %d/%d" % (result["frames"], result["frames"]), steps
+    assert any("animation rendered" in line for line in result["log"]), result["log"]

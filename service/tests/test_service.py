@@ -52,6 +52,18 @@ class FakeRenderer:
             open(glb, "wb").write(b"glTF\x02\x00\x00\x00" + b"\x00" * 32)
         return dict(png=paths["png"], blend=paths["blend"], json=paths["json"], glb=glb, seconds=1.5, log=[])
 
+    def animate(self, house_json, quality="draft", progress=None, cancelled=None, speed=1.0):
+        self.calls.append((json.loads(house_json), "animate-" + quality))
+        if self.fail:
+            raise RenderError("Blender ended with code 1")
+        progress(0.5, "Frame 48/96")
+        run = os.path.join(self.tmp, "a%d" % len(self.calls))
+        os.makedirs(run)
+        paths = {k: os.path.join(run, "house." + k) for k in ("json", "mp4")}
+        open(paths["json"], "w").write(house_json)
+        open(paths["mp4"], "wb").write(b"\x00\x00\x00\x20ftypisom" + b"\x00" * 64)
+        return dict(mp4=paths["mp4"], json=paths["json"], seconds=40.0, frames=96, fps=24, log=[])
+
 
 class FakeTurn:
     """The part of chat.Turn that the architect uses."""
@@ -215,6 +227,40 @@ def test_render_posts_the_gltf_when_blender_exported_it(tmp_path):
     assert [f[2] for f in files] == ["image/png", "application/json", "application/x-blender",
                                      "model/gltf-binary"]
     assert files[-1][3] == "house.glb"
+
+
+@pytest.mark.parametrize("text,quality,lang", [
+    ("Anima la construcción", "draft", "es"),
+    ("animate the construction", "draft", "en"),
+    ("renderiza el vídeo de la construcción en alta", "high", "es"),
+    ("build it, time-lapse please", "draft", "en"),
+])
+def test_animation_posts_the_construction_video(architect, text, quality, lang):
+    turn = say(architect, text)
+    assert turn.status == "completed", getattr(turn, "error", "")
+    assert architect.renderer.calls == [(architect.house.to_dict(), "animate-" + quality)]
+    assert ("96 fotogramas" if lang == "es" else "96 frames") in turn.text
+    text, files, suggestions = turn.posts[0]
+    assert [(f[2], f[3]) for f in files] == [("video/mp4", "construction.mp4"),
+                                             ("application/json", "house.json")]
+    assert "```keyboard" in text and len(suggestions) == 3
+
+
+def test_designing_a_house_does_not_start_the_video(architect):
+    say(architect, "Construye una casa de 120 m2 con dos plantas")
+    say(architect, "render draft")
+    assert [c[1] for c in architect.renderer.calls] == ["draft"]
+
+
+def test_keyboard_has_the_construction_video_button(architect):
+    turn = say(architect, "ayuda")
+    assert 'data-say="Anima la construcción"' in turn.text
+
+
+def test_animation_failure_fails_the_answer(tmp_path):
+    a = Architect(FakeRenderer(str(tmp_path), fail=True), examples_dir=os.path.join(REPO, "examples"))
+    turn = say(a, "animate the construction")
+    assert turn.status == "failed" and "code 1" in turn.error
 
 
 def test_render_failure_fails_the_answer(tmp_path):
