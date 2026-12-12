@@ -27,6 +27,9 @@ SUN_COLOR = (1.0, 0.93, 0.82)
 #: (elevation, azimuth) of the light, in degrees; azimuth from +X, counter-clockwise.
 SUN_DIRECTION = (40.0, -160.0)
 SKY_STRENGTH = 0.9
+#: node names of the world, for the evening of the construction animation
+SKY_TINT = "AIG_SkyTint"
+SKY_NODE = "AIG_Sky"
 
 
 def setup_world(scene) -> "bpy.types.World":
@@ -40,7 +43,15 @@ def setup_world(scene) -> "bpy.types.World":
     up = g.split(g.vmath("NORMALIZE", direction))[2]
     t = g.out(g.node("ShaderNodeMapRange", Value=up, From__Min=-0.02, From__Max=0.55))
     sky = g.ramp(t, [(0.0, nature.HORIZON), (0.35, (0.42, 0.58, 0.78, 1.0)), (1.0, nature.ZENITH)])
-    background = g.node("ShaderNodeBackground", Color=sky, Strength=SKY_STRENGTH)
+    # white: the day; the construction animation turns it to dusk (SUNSET)
+    tint = g.node("ShaderNodeMix", {"data_type": "RGBA", "blend_type": "MULTIPLY"})
+    tint.name = SKY_TINT
+    g.set(tint, "Factor", 1.0, "float")
+    g.set(tint, "A", sky, "color")
+    g.set(tint, "B", (1.0, 1.0, 1.0, 1.0), "color")
+    background = g.node("ShaderNodeBackground", Color=g.out(tint, "Result", "color"),
+                        Strength=SKY_STRENGTH)
+    background.name = SKY_NODE
     output = g.node("ShaderNodeOutputWorld")
     g.links.new(background.outputs[0], output.inputs["Surface"])
     # a smooth gradient needs no importance map: building one cost ~2 s per render

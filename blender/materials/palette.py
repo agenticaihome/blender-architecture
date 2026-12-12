@@ -217,8 +217,32 @@ def get_or_create(key: str, style: Optional[str] = None) -> "bpy.types.Material"
                 _set_input(bsdf, "Transmission", spec.transmission)
             _set_input(bsdf, "Alpha", spec.alpha)
             mat.blend_method = "BLEND" if hasattr(mat, "blend_method") else mat.blend_method
+        if spec.key == "GLASS":
+            _window_light(mat, bsdf)
 
     return mat
+
+
+#: a lit window (the construction animation, LIGHT_WINDOW): warm light behind the glass
+WINDOW_LIGHT = (1.0, 0.55, 0.24, 1.0)
+WINDOW_LIGHT_STRENGTH = 9.0
+
+
+def _window_light(mat, bsdf) -> None:
+    """Emission of the glass = the object's ``aig_light`` (0 when absent: a dark window)."""
+    tree = mat.node_tree
+    attr = tree.nodes.new("ShaderNodeAttribute")
+    attr.name = "AIG_WindowLight"
+    attr.attribute_type = "OBJECT"
+    attr.attribute_name = "aig_light"
+    scale = tree.nodes.new("ShaderNodeMath")
+    scale.operation = "MULTIPLY"
+    scale.inputs[1].default_value = WINDOW_LIGHT_STRENGTH
+    tree.links.new(attr.outputs["Fac"], scale.inputs[0])
+    _set_input(bsdf, "Emission Color", WINDOW_LIGHT)
+    strength = bsdf.inputs.get("Emission Strength")
+    if strength is not None:
+        tree.links.new(scale.outputs[0], strength)
 
 
 def assign(obj: "bpy.types.Object", key: str, style: Optional[str] = None) -> "bpy.types.Material":
