@@ -4,7 +4,7 @@
     blender --background --python tests/run_in_blender.py
 
 Blender's bundled Python has no pytest, so this collects ``test_*`` functions
-from ``tests/test_geometry.py`` and runs them, printing a pytest-ish report.
+from ``tests/test_geometry.py`` and ``tests/test_animation_blender.py`` and runs them, printing a pytest-ish report.
 Exits non-zero on failure so CI can use it.
 """
 
@@ -23,12 +23,14 @@ for path in (REPO, HERE):
 
 
 def main() -> int:
+    import test_animation_blender
     import test_geometry
 
     tests = [
-        (name, getattr(test_geometry, name))
-        for name in sorted(dir(test_geometry))
-        if name.startswith("test_") and callable(getattr(test_geometry, name))
+        (name, getattr(module, name))
+        for module in (test_geometry, test_animation_blender)
+        for name in sorted(dir(module))
+        if name.startswith("test_") and callable(getattr(module, name))
     ]
 
     print(f"\n{'=' * 70}")
