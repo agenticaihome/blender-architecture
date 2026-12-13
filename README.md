@@ -932,11 +932,16 @@ Principios:
 
 ## Milestone 6 — UX
 
-* [ ] Custom Blender UI
-* [ ] Drag & drop walls
-* [ ] Visual room creation
-* [ ] ~~AI chat panel~~ (sin chat: la web es Blender en el navegador y los agentes usan el MCP)
-* [ ] Style selector
+Sin chat (diciembre de 2026): la UX es la de la web, que es Blender en el navegador, y la del
+addon dentro de ese Blender; los agentes usan el MCP. Cada punto se hace en el addon (o en la
+página) y se ve igual en un Blender de escritorio con el addon.
+
+* [ ] Custom Blender UI (el panel AI GLADE del addon en el editor de la web)
+* [ ] Drag & drop walls (operadores modales del addon en el Blender de la web)
+* [ ] Visual room creation (ídem)
+* [x] ~~AI chat panel~~ → la **caja de órdenes** de la web: una frase en español o inglés →
+  `interpret` → `execute_commands` en la casa abierta, con deshacer / rehacer; no es un chat
+* [ ] Style selector (en el panel del addon; ya se puede decir "estilo medieval" en la caja de órdenes)
 
 ---
 
@@ -1359,12 +1364,14 @@ agente  ── cliente MCP ── servidor MCP (:8765/mcp, o stdio) ── servi
 ```
 
 * **Personas: la web.** La página es Blender entero en el navegador (la interfaz completa,
-  con el addon AI GLADE y Home Builder 5) más un panel con los render, vídeos y exportaciones
-  de `./out`. Lo que cambian los agentes se reconstruye en ese Blender; lo que una persona
-  cambia ahí (panel AI GLADE, *Load JSON*) es lo que la siguiente herramienta toma.
+  con el addon AI GLADE y Home Builder 5), una **caja de órdenes** (una frase → las órdenes
+  del analizador de reglas) y un panel con los render, vídeos y exportaciones de `./out`. Lo
+  que cambian los agentes se reconstruye en ese Blender; lo que una persona cambia ahí (caja de
+  órdenes, panel AI GLADE, *Load JSON*) es lo que la siguiente herramienta toma.
 * **Agentes: el servidor MCP.** Todas las operaciones de la casa son herramientas MCP:
   crear y cambiar la casa, órdenes estructuradas, interpretar una frase, deshacer / rehacer,
-  estudios, render, vídeo y exportaciones.
+  estudios, render, vídeo y exportaciones. **Una sesión MCP a la vez** por instancia (hay un
+  solo editor): ver [Una sesión por instancia](#una-sesión-por-instancia).
 
 ### Entorno de desarrollo (docker compose)
 
@@ -1413,6 +1420,8 @@ docker compose run --rm blender pytest
 # (tests/test_addon_in_blender.py) y un render del servidor MCP; sin Blender esos se saltan
 docker compose --profile editor run --rm editor pytest tests/test_live.py \
     tests/test_live_in_blender.py tests/test_homebuilder_in_blender.py
+# (tests/test_homebuilder_in_blender.py también corre en `blender`: Home Builder 5 está en la
+# imagen del servicio)
 ```
 
 Otras órdenes útiles:
@@ -1436,17 +1445,41 @@ docker compose --profile editor up
 # abre http://localhost:8080
 ```
 
-![la web](docs/preview_web.png)
+![la web con la caja de órdenes](docs/preview_command_box.png)
 
 Toda la página es la ventana de Blender. La barra de arriba dice si el enlace en vivo con ese
-Blender está conectado (y qué casa tiene), dónde está el servidor MCP de los agentes, y abre el
-panel **Ficheros**: las carpetas más nuevas de `./out` con los PNG y los MP4 a la vista y
+Blender está conectado (y qué casa tiene), dónde está el servidor MCP de los agentes, tiene la
+**caja de órdenes** y abre el panel **Ficheros**: las carpetas más nuevas de `./out` con los PNG y los MP4 a la vista y
 enlaces a `house.json`, `.blend`, `.glb`, `.idf`… El botón se ilumina cuando llega un render
 nuevo. *Blender a pantalla completa* abre noVNC solo.
 
+**La caja de órdenes** (una línea en la barra; *Órdenes* la oculta). Se escribe una frase en
+español o en inglés ("añade una ventana al salón y 3 árboles", "make the house 12 m wide",
+"tejado más inclinado", "deshaz") y Blender se reconstruye (~1–2 s el cottage). No es un chat:
+encima de Blender quedan solo las dos últimas respuestas (la frase, las órdenes que salieron y
+lo que cambió, o por qué se rechazó), que se cierran con ×.
+
+* El camino es el de los agentes, sin repetir lógica: la página manda la frase a
+  `POST /api/command`; la pasarela la pasa al servidor MCP (`POST /human`, con el secreto
+  `HUMAN_TOKEN`), que la ejecuta con el mismo analizador (`interpret`) y el mismo ejecutor
+  (`execute_commands`: validado, todo o nada, un paso de deshacer) sobre la casa de la sesión
+  activa; la casa nueva va al editor por el enlace en vivo de siempre.
+* Si la frase es ambigua, la pregunta del analizador sale con sus opciones como botones
+  ("¿Cuántas ventanas? 1 · 2 · 3"); al pulsar uno se manda esa frase.
+* ↶ / ↷ deshacen y rehacen en el **historial de la casa**, el mismo que el de la sesión MCP
+  activa (como Ctrl+Z en un documento compartido): pueden deshacer el último cambio de un
+  agente. En el historial los cambios de la caja se llaman `web: <acción>`.
+* Lo que solo hacen las herramientas (vídeo, estudios, exportaciones) no se ejecuta desde la
+  caja: la respuesta dice qué herramienta MCP lo hace. "render" sí: un render que aparece en
+  *Ficheros*. Los motivos de un rechazo vienen del ejecutor, en inglés.
+* La persona no es una segunda sesión MCP: cambia la casa de la sesión activa, como si la
+  cambiara en Blender. Sin ninguna sesión de agente, la caja tiene una casa propia (que toma la
+  del editor antes de cada orden); el siguiente agente toma la del editor.
+
 ```text
 navegador ── web/gateway.py :8080 ──┬── /            la página (web/index.html)
-                                    ├── /novnc/…     noVNC del editor (archivos + WebSocket) ── websockify :6080 ── Xvnc :1 ── Blender GUI
+                                    ├── /novnc/…     noVNC: archivos del paquete novnc + el WebSocket ── websockify :6080 ── Xvnc :1 ── Blender GUI
+                                    ├── /api/command la caja de órdenes ── servidor MCP (POST /human) ── la casa de la sesión activa
                                     ├── /api/status  ping del enlace en vivo + ¿responde el MCP?
                                     ├── /api/files   carpetas de ./out con sus archivos
                                     └── /out/…       los archivos (con rangos de bytes para el <video>)
@@ -1457,20 +1490,25 @@ Blender GUI (OpenGL en la CPU: Mesa llvmpipe)
   └── enlace en vivo :9876 (blender/live.py) ◀── live.Pusher del servidor MCP: {"cmd": "set_house", …}
 ```
 
-* La pasarela (`web/gateway.py`, solo biblioteca estándar) hace de proxy de noVNC en
-  `/novnc/`, así que la página, Blender y los archivos van por **un solo puerto** (un `ssh -L`,
-  un `nodo tunnel`, un slot Celaut). noVNC no tiene contraseña: compose publica la web solo en
-  `127.0.0.1`; el editor y el enlace :9876 no se publican.
+* La pasarela (`web/gateway.py`, solo biblioteca estándar) sirve noVNC en `/novnc/`: sus
+  archivos desde el paquete `novnc` (`NOVNC_DIR`, con conexiones que se mantienen y caché) y el
+  WebSocket del VNC como proxy hacia websockify, así que la página, Blender y los archivos van
+  por **un solo puerto** (un `ssh -L`, un `nodo tunnel`, un slot Celaut). Que los archivos no
+  pasen uno a uno por websockify importa en un `nodo tunnel`: cada conexión TCP es un flujo
+  nuevo que el nodo abre y cobra (ver [Servicio Celaut](#servicio-celaut-mcp--web)).
+* **Sin contraseña** (decidido): quien llega a la web usa el editor, igual que quien llega al
+  slot MCP usa las herramientas. El acceso es el puerto: compose publica la web solo en
+  `127.0.0.1` (el editor y el enlace :9876 no se publican); en un nodo, quien tiene el túnel
+  (el token de la instancia) o el puerto del slot.
 * El editor (`service/editor/start.sh` + `startup.py`, los mismos en compose y en el servicio
-  Celaut) instala el addon desde su zip (como un usuario), activa Home Builder 5 si está (la
-  imagen `editor` de compose lo trae; el servicio Celaut no), abre `EDITOR_HOUSE` (por defecto
+  Celaut) instala el addon desde su zip (como un usuario), activa Home Builder 5 (está en la
+  imagen del servicio, y por tanto en la de compose; `EDITOR_HOME_BUILDER=0` lo deja apagado), abre `EDITOR_HOUSE` (por defecto
   `examples/cottage.json`, o un `.blend` con `EDITOR_BLEND`) y la encuadra en sombreado sólido.
 * **Los agentes cambian la casa abierta**: cada casa nueva de una herramienta MCP (también
   deshacer / rehacer) se manda al Blender del editor, que la reconstruye en la misma escena
   (~0,4 s el cottage). Antes de leer o cambiar la casa, una sesión MCP toma la del editor si no
   es la suya (la que abrió, o la que una persona cambió en Blender con el panel AI GLADE o
-  *Load JSON*), como un paso más de deshacer. Todas las sesiones MCP comparten el editor: se ve
-  la casa del último cambio. Sin el editor no pasa nada: el MCP funciona igual.
+  *Load JSON*), como un paso más de deshacer. Sin el editor no pasa nada: el MCP funciona igual.
 * El enlace (`blender/live.py`) es TCP con una línea JSON por petición (`ping`, `get_house`,
   `set_house`); solo viajan casas, nunca código. Blender solo se toca desde su hilo principal:
   los hilos del socket encolan y un `bpy.app.timers` las ejecuta cada 0,1 s. En un Blender
@@ -1486,8 +1524,10 @@ Blender GUI (OpenGL en la CPU: Mesa llvmpipe)
 #### Home Builder 5
 
 [Home Builder 5](https://extensions.blender.org/add-ons/home-builder-5/) (Andrew Peel,
-GPL-3.0-or-later) viene activado en el editor de compose: menú *Home Builder* y pestaña del
-panel lateral. Qué hace con nuestra casa y cómo integrarlo: [docs/HOME_BUILDER.md](docs/HOME_BUILDER.md).
+GPL-3.0-or-later) 5.2.4, fijado por su sha256, está en la imagen del servicio
+(`/opt/extensions`, +44,5 MB) y viene activado en el editor, en compose y en el servicio
+Celaut: menú *Home Builder* y pestaña del panel lateral. La construcción de la imagen comprueba
+que se instala y se activa en Blender. Qué hace con nuestra casa y cómo integrarlo: [docs/HOME_BUILDER.md](docs/HOME_BUILDER.md).
 
 ### Servidor MCP
 
@@ -1500,6 +1540,24 @@ analizador de reglas de `service/app/intents.py`; `service/app/render.py` ejecut
 `build_house.py` en Blender sin pantalla. Solo la biblioteca estándar de Python: JSON-RPC 2.0
 de MCP por stdio o por Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp`
 da 405).
+
+#### Una sesión por instancia
+
+Una instancia tiene un editor (un Blender, una casa), así que atiende **una sesión MCP a la
+vez**. Una sesión es:
+
+* por HTTP, un `Mcp-Session-Id`: desde `initialize` hasta que el cliente la cierra
+  (`DELETE /mcp`, lo que hace el SDK al salir) o hasta que pasa `MCP_SESSION_TIMEOUT` segundos
+  sin ninguna petición (600 por defecto; `0` = nunca), para que un agente que murió sin cerrar
+  no bloquee la instancia. Una petición en curso (un render largo) no cuenta como inactividad;
+- por stdio, el proceso (compose `mcp-stdio`, con su propia casa y sin editor).
+
+Un segundo `initialize` mientras hay una sesión activa recibe un error JSON-RPC (`-32000`)
+que lo explica: "one MCP session per instance, and another session is active (…). It is
+released when that client closes its session (DELETE /mcp) or after 600 s without a request".
+Una petición con la sesión ya liberada recibe 404 (el cliente empieza otra). La persona de la
+web no es una sesión: su [caja de órdenes](#la-web-blender-en-el-navegador) trabaja sobre la
+casa de la sesión activa.
 
 En resumen, 41 herramientas:
 
@@ -2269,18 +2327,21 @@ persona ── nodo tunnel ──▶ slot :8080 (http / web)     web/gateway.py 
   editor y la web en segundo plano y el servidor MCP como proceso principal. El MCP sigue al
   editor (`EDITOR_ADDR=127.0.0.1:9876`): lo que hace un agente se ve en la web de la misma
   instancia, y lo que una persona cambia ahí lo toma el agente. Los archivos van a `/work/out`
-  y la web los lista. Con la variable `WEB_EDITOR=0` arranca solo el MCP.
+  y la web los lista. Con la variable `WEB_EDITOR=0` arranca solo el MCP. Una sesión MCP a la
+  vez (`MCP_SESSION_TIMEOUT`, 600 s); la caja de órdenes de la web habla con el MCP con un
+  `HUMAN_TOKEN` aleatorio que `start.sh` crea en cada arranque.
 * `service.json`: dos slots, `8765` (`http` + `mcp`) y `8080` (`http` + `web`/`novnc`: la
   página, los archivos de noVNC y su WebSocket por el mismo puerto), `linux/amd64`, 8 CPU,
   **4 GiB** (antes 3: medido en `docker run --cpus 8 --memory 4g`, el editor, la web y el MCP
   en reposo ocupan 0,9 GiB y el pico con el editor abierto y un render `high` es 2,97 GiB),
-  4 GiB de disco. La web no tiene contraseña: solo a través de un túnel del nodo.
+  4 GiB de disco. La web no tiene contraseña (decidido): el acceso es llegar al slot, por el
+  túnel del nodo (con el token de la instancia) o por su puerto.
 * `Dockerfile`: Blender 5.1.2 oficial comprobado por sha256 (sin los kernels de GPU), las
   bibliotecas X11/GL y los programas del editor (TigerVNC, noVNC + websockify, Mesa llvmpipe,
-  xdotool); sin paquetes de pip (todo es biblioteca estándar). Home Builder 5 no está en la
-  imagen del servicio (solo en el editor de compose). Un render de 1 muestra en la
-  construcción comprueba las bibliotecas. Imagen: 1 865 MB (antes 1 600 MB: +265 MB, +17 %, por
-  el editor; sin gRPC). Blender no publica binarios Linux arm64, así que no hay variante arm64.
+  xdotool) y Home Builder 5.2.4 (sha256 fijado); sin paquetes de pip (todo es biblioteca
+  estándar). Un render de 1 muestra en la construcción comprueba las bibliotecas y otra orden,
+  que Home Builder se instala y se activa. Imagen: 1 910 MB (1 909 793 073 B; antes 1 865 MB:
+  +44,5 MB, +2,4 %, por Home Builder; 1 600 MB antes del editor). Blender no publica binarios Linux arm64, así que no hay variante arm64.
 
 ```bash
 nodo pack .                          # en un nodo x86_64 con KVM
@@ -2290,6 +2351,18 @@ nodo tunnel …                        # un puerto local hacia el slot 8765 (MCP
 
 Sin nodo, la misma imagen: `docker compose run --rm -p 127.0.0.1:8765:8765 -p
 127.0.0.1:8080:8080 celaut`.
+
+**La web por un `nodo tunnel`.** El túnel es un tubo de bytes (WebSocket incluido), pero cada
+conexión TCP que acepta es un flujo `ServiceTunnel` nuevo, que el nodo abre (handshake,
+comprobación, cobro de `pricing.TUNNEL_OPEN_MU`) antes del primer byte. noVNC son ~115 archivos:
+cuando la pasarela los pedía uno a uno a websockify con `Connection: close`, el navegador abría
+una conexión (un flujo) por archivo. Ahora la pasarela los sirve del paquete con conexiones que
+se mantienen y caché, y solo el WebSocket del VNC es una conexión larga. Medido en el nodo del
+Alienware (nodo dev 66721709, `nodo tunnel` local): el WebSocket de noVNC pasa por el túnel
+(`101` y el saludo `RFB 003.008` en 0,34 s); abrir una conexión cuesta ~0,54 s, así que los 116
+archivos de noVNC tardan 62 s con una conexión cada uno y 5,6 s por una conexión mantenida; la
+página, con Blender del microVM conectado, carga en 3,6 s y una frase de la caja de órdenes se ve
+reconstruida en 1,5 s.
 
 **Tests** (sin Blender: un renderizador falso escribe los archivos; solo pytest y jsonschema):
 
