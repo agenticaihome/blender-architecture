@@ -23,11 +23,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import construction as _construction
 from . import geom2d as _geom
+from ..interior import catalogue as _catalogue
 from .construction import Construction, Site
 
 EPS = 1e-6
@@ -201,6 +203,78 @@ class Wall:
 
 
 # ---------------------------------------------------------------------------
+# Furniture (the interior layer: blender/interior/)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Furniture:
+    """A piece of furniture placed by hand (or kept after an edit) in a room.
+
+    ``x``, ``y`` is the centre of its footprint in the room's own coordinates (from the room's
+    south-west corner ``(room.x, room.y)``), ``rotation`` how far it is turned counter-clockwise
+    (0: its front faces north; 90, 180, 270), ``width`` / ``depth`` / ``height`` override the
+    default size of its type (blender/interior/catalogue.py).
+    """
+
+    type: str
+    x: float = 0.0
+    y: float = 0.0
+    rotation: int = 0
+    id: str = ""
+    width: Optional[float] = None
+    depth: Optional[float] = None
+    height: Optional[float] = None
+    #: The id of the piece it goes with (a nightstand: its bed): they may share free space.
+    parent: Optional[str] = None
+
+    def validate(self, room: str) -> None:
+        if self.type not in _catalogue.TYPES:
+            raise ValidationError(f"room '{room}': unknown furniture type {self.type!r} "
+                                  f"(types: {', '.join(sorted(_catalogue.TYPES))})")
+        if not isinstance(self.id, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", self.id):
+            raise ValidationError(f"room '{room}': furniture id {self.id!r} must be a-z, 0-9 or _")
+        for label, value in (("x", self.x), ("y", self.y)):
+            if not math.isfinite(float(value)):
+                raise ValidationError(f"room '{room}': {self.id} {label} must be finite")
+        if int(self.rotation) not in _catalogue.ROTATIONS or float(self.rotation) != int(self.rotation):
+            raise ValidationError(f"room '{room}': {self.id} rotation must be 0, 90, 180 or 270, "
+                                  f"got {self.rotation}")
+        for label in ("width", "depth", "height"):
+            value = getattr(self, label)
+            if value is not None and not (_catalogue.MIN_SIZE <= float(value) <= _catalogue.MAX_SIZE):
+                raise ValidationError(f"room '{room}': {self.id} {label} must be "
+                                      f"{_catalogue.MIN_SIZE} to {_catalogue.MAX_SIZE} m, got {value}")
+
+    def size(self) -> Tuple[float, float, float]:
+        """(width, depth, height): its own or the default of its type."""
+        spec = _catalogue.TYPES.get(self.type) or _catalogue.Spec(0.5, 0.5, 0.5)
+        return (float(self.width if self.width is not None else spec.width),
+                float(self.depth if self.depth is not None else spec.depth),
+                float(self.height if self.height is not None else spec.height))
+
+    def to_dict(self) -> Dict[str, Any]:
+        data: Dict[str, Any] = {"id": self.id, "type": self.type, "x": _round(self.x),
+                                "y": _round(self.y), "rotation": int(self.rotation)}
+        for label in ("width", "depth", "height"):
+            if getattr(self, label) is not None:
+                data[label] = _round(getattr(self, label))
+        if self.parent:
+            data["parent"] = self.parent
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "Furniture":
+        return cls(type=str(data.get("type", "")), x=float(data.get("x", 0.0)),
+                   y=float(data.get("y", 0.0)), rotation=int(data.get("rotation", 0)),
+                   id=str(data.get("id") or data.get("type", "")),
+                   width=None if data.get("width") is None else float(data["width"]),
+                   depth=None if data.get("depth") is None else float(data["depth"]),
+                   height=None if data.get("height") is None else float(data["height"]),
+                   parent=data.get("parent") or None)
+
+
+# ---------------------------------------------------------------------------
 # Room
 # ---------------------------------------------------------------------------
 
@@ -213,6 +287,11 @@ class Room:
     room keeps its corners relative to ``(x, y)`` (``shape``), so moving the room (``x``, ``y``)
     moves the polygon; :meth:`set_polygon` sets it from absolute corners and :attr:`points`
     gives them back. The JSON has absolute ``points``.
+
+    ``kind`` (living, kitchen, bedroom... blender/interior/catalogue.py) chooses its automatic
+    furniture; None = from its name. ``furniture`` None = the automatic layout of its kind
+    (when the house is ``furnished``), a list = the pieces placed or moved by hand ([] = empty);
+    their ``x, y`` are relative to ``(x, y)`` too (the box corner of a polygon room).
     """
 
     name: str
@@ -222,6 +301,8 @@ class Room:
     depth: float = 3.0
     #: Corners relative to (x, y), counter-clockwise; None = the rectangle.
     shape: Optional[List[Tuple[float, float]]] = None
+    kind: Optional[str] = None
+    furniture: Optional[List[Furniture]] = None
 
     #: Shortest edge of a polygon room, and its smallest area.
     MIN_EDGE = 0.3
@@ -272,26 +353,41 @@ class Room:
         for label, value in (("x", self.x), ("y", self.y)):
             if not math.isfinite(float(value)):
                 raise ValidationError(f"room '{self.name}' {label} must be finite")
-        if self.shape is None:
-            return
-        pts = self.points
-        if len(pts) < 3 or any(not all(math.isfinite(v) for v in p) for p in pts):
-            raise ValidationError(f"room '{self.name}': a polygon needs 3 or more finite corners")
-        if _geom.self_intersects(pts):
-            raise ValidationError(f"room '{self.name}': its edges cross")
-        if _geom.area(pts) <= 0:
-            raise ValidationError(f"room '{self.name}': its corners must go counter-clockwise")
-        if _geom.area(pts) < self.MIN_AREA - EPS:
-            raise ValidationError(f"room '{self.name}' is {_geom.area(pts):.2f} m2 (at least {self.MIN_AREA} m2)")
-        for i in range(len(pts)):
-            if math.dist(pts[i], pts[(i + 1) % len(pts)]) < self.MIN_EDGE - EPS:
-                raise ValidationError(f"room '{self.name}': edge {i} is shorter than {self.MIN_EDGE} m")
-        if _geom.self_intersects(pts):
-            raise ValidationError(f"room '{self.name}': its edges cross")
-        x0, y0, x1, y1 = _geom.bounds(pts)
-        if abs(x0 - float(self.x)) > 1e-6 or abs(y0 - float(self.y)) > 1e-6 \
-                or abs(x1 - x0 - float(self.width)) > 1e-6 or abs(y1 - y0 - float(self.depth)) > 1e-6:
-            raise ValidationError(f"room '{self.name}': x, y, width, depth must be the box of its points")
+        if self.shape is not None:
+            pts = self.points
+            if len(pts) < 3 or any(not all(math.isfinite(v) for v in p) for p in pts):
+                raise ValidationError(f"room '{self.name}': a polygon needs 3 or more finite corners")
+            if _geom.self_intersects(pts):
+                raise ValidationError(f"room '{self.name}': its edges cross")
+            if _geom.area(pts) <= 0:
+                raise ValidationError(f"room '{self.name}': its corners must go counter-clockwise")
+            if _geom.area(pts) < self.MIN_AREA - EPS:
+                raise ValidationError(f"room '{self.name}' is {_geom.area(pts):.2f} m2 (at least {self.MIN_AREA} m2)")
+            for i in range(len(pts)):
+                if math.dist(pts[i], pts[(i + 1) % len(pts)]) < self.MIN_EDGE - EPS:
+                    raise ValidationError(f"room '{self.name}': edge {i} is shorter than {self.MIN_EDGE} m")
+            if _geom.self_intersects(pts):
+                raise ValidationError(f"room '{self.name}': its edges cross")
+            x0, y0, x1, y1 = _geom.bounds(pts)
+            if abs(x0 - float(self.x)) > 1e-6 or abs(y0 - float(self.y)) > 1e-6 \
+                    or abs(x1 - x0 - float(self.width)) > 1e-6 or abs(y1 - y0 - float(self.depth)) > 1e-6:
+                raise ValidationError(f"room '{self.name}': x, y, width, depth must be the box of its points")
+        if self.kind is not None and self.kind not in _catalogue.KINDS:
+            raise ValidationError(f"room '{self.name}': kind must be one of "
+                                  f"{', '.join(_catalogue.KINDS)}, got {self.kind!r}")
+        if self.furniture is not None:
+            if len(self.furniture) > _catalogue.MAX_PIECES:
+                raise ValidationError(f"room '{self.name}' has more than "
+                                      f"{_catalogue.MAX_PIECES} pieces of furniture")
+            ids = set()
+            for piece in self.furniture:
+                piece.validate(self.name)
+                if piece.id in ids:
+                    raise ValidationError(f"room '{self.name}': duplicate furniture id '{piece.id}'")
+                ids.add(piece.id)
+                if not self.contains(float(self.x) + float(piece.x), float(self.y) + float(piece.y), EPS):
+                    raise ValidationError(f"room '{self.name}': {piece.id} at ({piece.x}, {piece.y}) "
+                                          f"is outside the room")
 
     @property
     def area(self) -> float:
@@ -371,7 +467,7 @@ class Room:
         return out
 
     def to_dict(self) -> Dict[str, Any]:
-        data = {
+        data: Dict[str, Any] = {
             "name": self.name,
             "x": _round(self.x),
             "y": _round(self.y),
@@ -380,16 +476,23 @@ class Room:
         }
         if self.shape is not None:
             data["points"] = [[_round(px), _round(py)] for px, py in self.points]
+        if self.kind is not None:
+            data["kind"] = self.kind
+        if self.furniture is not None:
+            data["furniture"] = [piece.to_dict() for piece in self.furniture]
         return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Room":
+        furniture = data.get("furniture")
         room = cls(
             name=data["name"],
             x=float(data.get("x", 0.0)),
             y=float(data.get("y", 0.0)),
             width=float(data.get("width", 4.0)),
             depth=float(data.get("depth", 3.0)),
+            kind=data.get("kind"),
+            furniture=None if furniture is None else [Furniture.from_dict(item) for item in furniture],
         )
         if data.get("points") is not None:
             try:
@@ -911,6 +1014,9 @@ class House:
     construction: Optional[Construction] = None
     #: Where the house is: climate zone, north, airtightness; None = the default site.
     site: Optional[Site] = None
+    #: The interior layer (blender/interior/): furniture in the rooms, the automatic layout of
+    #: each room's kind unless the room has its own list. False: empty rooms.
+    furnished: bool = False
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -1132,6 +1238,8 @@ class House:
             "roof": self.roof.to_dict(),
             "terrain": self.terrain.to_dict(),
         }
+        if self.furnished:
+            data["house"]["furnished"] = True
         if self.construction is not None:
             data["construction"] = self.construction.to_dict()
         if self.site is not None:
@@ -1185,6 +1293,7 @@ class House:
             terrain=Terrain.from_dict(data.get("terrain") or {}),
             construction=built,
             site=site,
+            furnished=bool(head.get("furnished", False)),
         )
         if house.terrain.trees is not None:
             house.tree_count = len(house.terrain.trees)
