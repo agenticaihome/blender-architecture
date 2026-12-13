@@ -10,6 +10,11 @@
 #   energyplus (profile "energyplus", one-off, optional) EnergyPlus on the CPU + the CTE climates:
 #            runs the house in EnergyPlus and compares it with the monthly method:
 #            docker compose --profile energyplus run --rm energyplus
+#   editor   (profile "editor") the whole Blender 5.1 window in the browser (noVNC, OpenGL on the
+#            CPU), with the add-on, Home Builder 5 and the house; the chat and the MCP tools
+#            rebuild the house in it live (blender/live.py):
+#            docker compose --profile editor up, then http://localhost:8080/editor
+#            (Blender with the chat beside it) or http://localhost:6080/vnc.html (Blender only)
 #
 # The repository is mounted on /src: an edit of the code restarts the server, with no rebuild.
 # The renders (PNG, .blend, JSON, .glb) go to ./out/<date-time>/render-NNN/.
@@ -46,6 +51,8 @@ services:
       PORT: "50051"
       # Cycles on the CPU, as in the microVM. 0: every CPU of the container.
       RENDER_THREADS: "0"
+      # The live editor (profile "editor"): it gets each new house. Nothing happens without it.
+      EDITOR_ADDR: editor:9876
     volumes:
       - .:/src
       - ./out:/out
@@ -62,6 +69,9 @@ services:
     environment:
       CHAT_ADDR: blender:50051
       WEB_PORT: "8080"
+      EDITOR_ADDR: editor:9876
+      # the port of noVNC on the machine of the browser (the page /editor shows it)
+      EDITOR_PORT: "6080"
     volumes:
       - .:/src:ro
       - ./out:/out:ro
@@ -81,6 +91,7 @@ services:
     environment:
       OUT_DIR: /out/mcp
       RENDER_THREADS: "0"
+      EDITOR_ADDR: editor:9876
     volumes:
       - .:/src
       - ./out:/out
@@ -129,3 +140,32 @@ services:
     volumes:
       - .:/src
       - ./out:/out
+
+  editor:
+    build:
+      context: .
+      dockerfile: dev/editor/Dockerfile
+      additional_contexts:
+        # the development image (dev/Dockerfile), itself built on the image of the service
+        dev: service:blender
+    image: blender-architecture-editor
+    platform: linux/amd64
+    profiles: ["editor"]
+    environment:
+      # the live link of blender/live.py, for the blender and mcp services (not published)
+      AIG_LIVE_HOST: 0.0.0.0
+      AIG_LIVE_PORT: "9876"
+      # the house it opens: a house JSON (EDITOR_HOUSE) or a .blend (EDITOR_BLEND)
+      EDITOR_HOUSE: /src/examples/cottage.json
+      EDITOR_GEOMETRY: 1600x900
+      # 0: do not enable Home Builder 5
+      EDITOR_HOME_BUILDER: "1"
+    volumes:
+      - .:/src
+      - ./out:/out
+    ports:
+      # noVNC with no password: only on this machine
+      - "127.0.0.1:6080:6080"
+    # Blender on the CPU (llvmpipe) draws with every core it gets
+    shm_size: 512m
+    init: true

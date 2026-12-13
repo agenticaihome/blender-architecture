@@ -10,6 +10,8 @@ A browser cannot speak gRPC, so this small server (Python standard library + grp
     GET  /files/<sha3>/<name>  FileService.DownloadFile of a file of the service
     GET  /out/<path>           ./out (read only): the renders of this and earlier runs
     GET  /vendor/<path>        web/vendor: the 3D viewer (model-viewer), so the page needs no network
+    GET  /editor               Blender (the editor service, noVNC) with the chat beside it
+    GET  /api/editor           ping of the live Blender of the editor (EDITOR_ADDR, blender/live.py)
 
 The page shows the history, the render PNGs, the progress of a render, the links to the files
 (house.blend, house.json) and the glTF in a 3D viewer. The chat can also be a service on a
@@ -41,6 +43,9 @@ from google.protobuf import json_format
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, REPO)
+from blender import live  # noqa: E402  (plain Python: the client of the live link)
+
 PROTO_DIR = os.environ.get("CHAT_PROTO_DIR", os.path.join(REPO, "service", "proto"))
 OUT_DIR = os.path.realpath(os.environ.get("OUT_DIR", "/out"))
 VENDOR_DIR = os.path.join(HERE, "vendor")
@@ -228,6 +233,17 @@ class Mirror:
             self._broadcast({"type": "message", "message": to_json(changed)})
 
 
+def editor_status():
+    """The ping of the live Blender (the editor service), or why there is none."""
+    address = os.environ.get("EDITOR_ADDR", "")
+    if not address:
+        return {"ok": False, "error": "EDITOR_ADDR is not set"}
+    try:
+        return live.send(address, {"cmd": "ping"}, timeout=2.0)
+    except (OSError, ValueError) as error:
+        return {"ok": False, "error": str(error)}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "blender-architecture-web"
     protocol_version = "HTTP/1.1"
@@ -255,6 +271,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             with open(os.path.join(HERE, "index.html"), "rb") as handle:
                 return self.reply(200, handle.read(), "text/html; charset=utf-8")
+        if path == "/editor":
+            with open(os.path.join(HERE, "editor.html"), "rb") as handle:
+                page = handle.read().replace(b"__EDITOR_PORT__", os.environ.get("EDITOR_PORT", "6080").encode())
+            return self.reply(200, page, "text/html; charset=utf-8")
+        if path == "/api/editor":
+            return self.reply(200, editor_status())
         if path == "/api/events":
             return self.events()
         if path == "/api/state":

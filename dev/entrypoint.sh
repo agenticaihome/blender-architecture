@@ -7,8 +7,10 @@ cd /src
 if [ -w service/app ]; then
 stubs=$(mktemp -d)
 sh service/gen_proto.sh "$stubs" >/dev/null
+# several containers start at once on the same /src (blender, mcp, editor): a temporary file of
+# its own for each, then an atomic rename
 for f in chat_pb2.py chat_pb2_grpc.py; do
-    cp "$stubs/$f" "service/app/.$f.tmp" && mv -f "service/app/.$f.tmp" "service/app/$f"
+    cp "$stubs/$f" "service/app/.$f.$$.tmp" && mv -f "service/app/.$f.$$.tmp" "service/app/$f"
 done
 rm -rf "$stubs"
 fi
