@@ -3,7 +3,7 @@
     blender --background --factory-startup --python tests/live_in_blender.py
 
 The add-on is registered from the repository, the link starts on a free port, and a client
-thread does what the chat does: ping, set_house, get_house, a bad house, then a Pusher with a
+thread does what the MCP server does: ping, set_house, get_house, a bad house, then a Pusher with a
 window more. A --background Blender runs no timers, so the main thread here calls live.pump(),
 the function the timer of a GUI Blender calls every 0.1 s. Prints "[live] OK" at the end.
 """
@@ -54,6 +54,7 @@ def main():
             pusher.push(bigger.to_dict())
             replies["pushed"] = pusher.wait(300)
             replies["pull"] = pusher.pull()
+            replies["ping2"] = live.send(address, {"cmd": "ping"})
             pusher.close()
         except Exception:  # noqa: BLE001
             problems.append(traceback.format_exc())
@@ -81,6 +82,10 @@ def main():
     windows = [o for o in scene.objects if str(o.get("aig_target", "")).startswith("opening:")]
     check(len(windows) > 0, "no openings in the scene")
     check(abs(scene.aig_house.width - bigger.width) < 1e-6, "the panel did not follow the house")
+    counts = replies["ping2"]["scene"]
+    check(counts["windows"] == sum(len(f.windows) for f in bigger.floors)
+          and counts["doors"] == sum(len(f.doors) for f in bigger.floors) and counts["objects"] > 10,
+          "ping scene counts %s" % counts)
     print("[live] set_house %.2f s, %d objects; pushed a window: %d opening objects"
           % (replies["set"]["seconds"], replies["set"]["objects"], len(windows)), flush=True)
     live.stop()

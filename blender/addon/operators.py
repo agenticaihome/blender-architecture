@@ -151,7 +151,7 @@ class AIG_OT_clear_house(Operator):
 class AIG_OT_live_link(Operator):
     bl_idname = "aig.live_link"
     bl_label = "Live Link"
-    bl_description = ("Start or stop the live link: the chat and the MCP tools send their house "
+    bl_description = ("Start or stop the live link: the MCP tools send their house "
                       "here and it is rebuilt in this scene (blender/live.py)")
     bl_options = {"REGISTER"}
 

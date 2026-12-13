@@ -2,8 +2,8 @@
 
 A command is one tool of the house as data: ``{"action": "resize_room", "name": "cocina",
 "width_delta": 1.5}``. The actions and their arguments are the tools that change the house
-(app/tools.py, ``COMMAND_SCHEMAS``: the input schema of each tool), so the MCP server, the chat
-and any other client (an LLM behind an MCP client) speak the same language.
+(app/tools.py, ``COMMAND_SCHEMAS``: the input schema of each tool), so the MCP tools, the
+natural language parser (app/intents.py) and any MCP client (an LLM) speak the same language.
 
 ``execute`` runs a list of commands all or nothing: every command is checked against its
 schema before anything runs, then they run one after the other on a copy of the house, which
@@ -14,7 +14,6 @@ one step. Nothing here builds Blender code: the operations are blender.model.edi
 """
 
 import copy
-import re
 
 from blender.model import House, edits
 
@@ -30,12 +29,10 @@ class CommandError(ValueError):
         self.reason, self.index, self.action = str(reason), index, action
         super().__init__(self.text())
 
-    def text(self, lang=0):
-        reason = self.reason if lang == 0 else spanish(self.reason)
+    def text(self):
         if self.index is None:
-            return reason
-        return ("command %d (%s): %s", "orden %d (%s): %s")[lang] % (
-            self.index + 1, self.action or "?", reason)
+            return self.reason
+        return "command %d (%s): %s" % (self.index + 1, self.action or "?", self.reason)
 
 
 def check(command):
@@ -155,76 +152,3 @@ class History:
         return {"undo": len(self.undo), "redo": len(self.redo),
                 "last": self.undo[-1][1] if self.undo else None,
                 "next": self.redo[-1][1] if self.redo else None}
-
-
-# -- the reasons in Spanish -----------------------------------------------------------------
-# The operations explain a refusal in English (the MCP clients read it); the chat answers in
-# the language of the user, so the usual reasons have a Spanish form. A reason with no entry
-# stays in English.
-
-SPANISH = [(re.compile(a), b) for a, b in [
-    (r"^there is no room '([^']*)'; the rooms are (.*)$", r"no hay ninguna habitación '\1'; las habitaciones son \2"),
-    (r"\(floor (\d+)\)", r"(planta \1)"),
-    (r"^room '([^']*)' is on floors (.*): say which level$", r"hay una habitación '\1' en las plantas \2: di cuál"),
-    (r"^room '([^']*)' is the only room of floor (\d+)$", r"'\1' es la única habitación de la planta \2"),
-    (r"^room '([^']*)' would overlap room '([^']*)' on floor (\d+)$",
-     r"la habitación '\1' se solaparía con '\2' en la planta \3"),
-    (r"^room '([^']*)' would start at \(([^)]*)\).*$",
-     r"la habitación '\1' empezaría en (\2), y la casa empieza en (0, 0)"),
-    (r"^room (\S+) would be (\S+) x (\S+) m \(at least (\S+) m a side\)$",
-     r"la habitación \1 quedaría de \2 x \3 m (mínimo \4 m por lado)"),
-    (r"^room (\S+) has no (window|door)$", lambda m: "la habitación %s no tiene %s" % (
-        m.group(1), "ventanas" if m.group(2) == "window" else "puertas")),
-    (r"^floor (\d+) already has a room '([^']*)'$", r"la planta \1 ya tiene una habitación '\2'"),
-    (r"^there is no floor (\S+) \(floors: (.*)\)$", r"no hay planta \1 (plantas: \2)"),
-    (r"^there is no wall '([^']*)'.*$", r"no hay ninguna pared '\1'"),
-    (r"^wall (\S+) has no (window|door)$", lambda m: "la pared %s no tiene %s" % (
-        m.group(1), "ventanas" if m.group(2) == "window" else "puertas")),
-    (r"^no room (\S+) has room for one more (window|door)$", lambda m: "no cabe %s en las paredes de %s" % (
-        "otra ventana" if m.group(2) == "window" else "otra puerta", m.group(1))),
-    (r"^no wall has room for one more (window|door)$", lambda m: "no cabe %s en ninguna pared" % (
-        "otra ventana" if m.group(1) == "window" else "otra puerta")),
-    (r"^no free part of (\S+) has room for one more (window|door)$", lambda m: "no cabe %s en %s" % (
-        "otra ventana" if m.group(2) == "window" else "otra puerta", m.group(1))),
-    (r"^(\S+) is an exterior wall.*$", r"\1 es una pared exterior: muévela o quita su habitación"),
-    (r"^rooms (\S+) and (\S+) do not make a rectangle.*$",
-     r"las habitaciones \1 y \2 no forman un rectángulo, así que no se puede quitar la pared"),
-    (r"^the wall must leave (\S+) m on each side.*$", r"la pared debe dejar \1 m a cada lado"),
-    (r"^the house would be (\S+) x (\S+) m; a side is at most (\S+) m$",
-     r"la casa mediría \1 x \2 m, y un lado mide como mucho \3 m"),
-    (r"^a side of the house is (\S+) to (\S+) m, not (\S+)$", r"un lado de la casa mide de \1 a \2 m, no \3"),
-    (r"^the width of a room must be (\S+) to (\S+) m, not (\S+)$", r"el ancho de una habitación es de \1 a \2 m, no \3"),
-    (r"^the depth of a room must be (\S+) to (\S+) m, not (\S+)$", r"el fondo de una habitación es de \1 a \2 m, no \3"),
-    (r"^a house has 1 to (\d+) floors$", r"una casa tiene de 1 a \1 plantas"),
-    (r"^a floor is (\S+) to (\S+) m high$", r"una planta mide de \1 a \2 m de alto"),
-    (r"^a wall is (\S+) to (\S+) m thick$", r"una pared tiene de \1 a \2 m de grosor"),
-    (r"^the roof pitch is 10 to 60 degrees$", "la pendiente del tejado es de 10 a 60 grados"),
-    (r"^the overhang is 0 to 2 m$", "el alero es de 0 a 2 m"),
-    (r"^the area must be (\S+) to (\S+) m2$", r"la superficie es de \1 a \2 m2"),
-    (r"^1 to 8 rooms$", "de 1 a 8 habitaciones"),
-    (r"^(\d+) rooms do not fit on a (\S+) m side \(each room needs (\S+) m\)$",
-     r"\1 habitaciones no caben en un lado de \2 m (cada una necesita \3 m)"),
-    (r"^the garden has (\d+) trees; at most (\d+)$", r"el jardín ya tiene \1 árboles; como mucho \2"),
-    (r"^0 to (\d+) trees$", r"de 0 a \1 árboles"),
-    (r"^0 to 500 rocks$", "de 0 a 500 rocas"),
-    (r"^1 to 12 at a time$", "de 1 a 12 cada vez"),
-    (r"^only (\S+) roofs exist yet, not (\S+)$", r"de momento solo hay tejados \1, no \2"),
-    (r"^the styles are .*$", "los estilos son cottage, medieval y modern"),
-    (r"^terrain size must be 10 to 400 m.*$", "el terreno mide de 10 a 400 m"),
-    (r"^terrain relief must be 0 to 10 m.*$", "el relieve es de 0 a 10 m"),
-    (r"^unknown action '([^']*)'.*$", r"acción desconocida '\1'"),
-    (r"^(missing|unknown) argument: (\S+)$", lambda m: "%s: %s" % (
-        "falta el argumento" if m.group(1) == "missing" else "argumento desconocido", m.group(2))),
-    (r"^floor (\d+): rooms '([^']*)' and '([^']*)' overlap$", r"planta \1: las habitaciones '\2' y '\3' se solapan"),
-    (r"^(window|door) on wall '([^']*)' sticks out of the wall.*$", lambda m: "%s de la pared '%s' se sale de la pared" % (
-        "la ventana" if m.group(1) == "window" else "la puerta", m.group(2))),
-    (r"^(window|door) on wall '([^']*)' is taller than the wall.*$", lambda m: "%s de la pared '%s' es más alta que la pared" % (
-        "la ventana" if m.group(1) == "window" else "la puerta", m.group(2))),
-    (r"^overlapping openings on wall '([^']*)'$", r"huecos solapados en la pared '\1'"),
-]]
-
-
-def spanish(reason):
-    for pattern, replacement in SPANISH:
-        reason = pattern.sub(replacement, reason)
-    return reason

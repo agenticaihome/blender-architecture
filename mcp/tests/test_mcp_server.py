@@ -11,9 +11,11 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -102,7 +104,7 @@ def test_initialize_and_list_tools(session):
     assert rpc(session, "tools/call", {"name": "nope"})["error"]["code"] == -32602
 
 
-def test_create_modify_undo_use_the_chat_rules(session):
+def test_create_modify_undo(session):
     made = call(session, "create_house", area=120, floors=2, bedrooms=3)
     assert not made["isError"]
     data = made["structuredContent"]
@@ -508,3 +510,104 @@ def test_the_tools_change_the_house_of_the_live_editor(tmp_path):
         pusher.close()
         stop.set()
         listener.stop()
+
+
+class EditorBlender:
+    """A live link whose requests a thread runs (in Blender: a timer on the main thread)."""
+
+    def __init__(self, house=None):
+        from blender import live
+
+        self.house, self.sets = house, 0
+        self.listener = live.Listener(self.handle, "127.0.0.1", 0, timeout=5.0).start()
+        self.address = "127.0.0.1:%d" % self.listener.address[1]
+        self.running = True
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        while self.running:
+            self.listener.pump()
+            time.sleep(0.01)
+
+    def handle(self, data):
+        if data["cmd"] == "get_house":
+            return {"ok": True, "house": self.house}
+        House.from_dict(data["house"]).validate()
+        self.house, self.sets = data["house"], self.sets + 1
+        return {"ok": True, "summary": "", "objects": 0, "seconds": 0.0}
+
+    def close(self):
+        self.running = False
+        self.listener.stop()
+
+
+def windows(house_dict):
+    return sum(len(f.get("windows", [])) for f in house_dict["floors"])
+
+
+def test_the_tools_take_the_house_of_the_live_editor_first(tmp_path):
+    """The web editor opens with its own house and a human can change it in Blender: a tool
+    adopts that house (one undo step) before it changes it, and Blender gets the result."""
+    from blender import live
+
+    opened = House.load(os.path.join(REPO, "examples", "cottage.json")).to_dict()
+    editor = EditorBlender(opened)
+    pusher = live.Pusher(editor.address)
+    try:
+        session = server.HouseSession(FakeRenderer(str(tmp_path)), os.path.join(REPO, "examples"), pusher)
+        assert editor.sets == 0  # a new session does not replace the editor's house
+        data = call(session, "add_window")["structuredContent"]
+        # the session took the house the editor opened with, then added the window to it
+        assert House.from_dict(data["house"]).name == "cottage"
+        assert windows(data["house"]) == windows(opened) + 1
+        assert data["history"]["undo"] == 2  # set_house_json (the editor's house) + add_window
+        # one rebuild in Blender: the window (the adopted house is not sent back)
+        assert pusher.wait(10) and editor.house == data["house"] and editor.sets == 1
+        call(session, "undo")  # undo is a change too
+        assert pusher.wait(10) and windows(editor.house) == windows(opened)
+        # the human loads another house in Blender: the next tool starts from it
+        small = House.load(os.path.join(REPO, "examples", "small_house.json")).to_dict()
+        editor.house = small
+        adopted = call(session, "get_house")["structuredContent"]["house"]
+        assert House.from_dict(adopted).name == House.from_dict(small).name == "small_house"
+        data = call(session, "add_window")["structuredContent"]
+        assert windows(data["house"]) == windows(small) + 1
+        assert pusher.wait(10) and editor.house == data["house"]
+        call(session, "undo", steps=2)  # the window, then back to the cottage of before
+        assert pusher.wait(10) and House.from_dict(editor.house).name == "cottage"
+        # interpret reads the editor's house too, and changes nothing
+        editor.house = small
+        meant = call(session, "interpret", text="add a window")["structuredContent"]
+        assert meant["commands"] and editor.house == small
+    finally:
+        pusher.close()
+        editor.close()
+
+
+def test_without_the_editor_the_tools_do_not_wait(tmp_path):
+    from blender import live
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    pusher = live.Pusher("127.0.0.1:%d" % port)  # nobody listens there
+    try:
+        session = server.HouseSession(FakeRenderer(str(tmp_path)), os.path.join(REPO, "examples"), pusher)
+        started = time.monotonic()
+        result = call(session, "add_window")
+        assert time.monotonic() - started < 2 and not result["isError"]
+        assert result["structuredContent"]["history"]["undo"] == 1  # nothing adopted
+    finally:
+        pusher.close()
+
+
+def test_a_spanish_sentence_through_interpret_and_execute_commands(session):
+    """The README example (section 19): interpret gives the commands, execute_commands runs them."""
+    meant = call(session, "interpret", text="Crea una casa de 120 m², con dos plantas, tres dormitorios "
+                                            "y un tejado a dos aguas")["structuredContent"]
+    assert meant["language"] == "es" and meant["question"] is None
+    data = call(session, "execute_commands", commands=meant["commands"])["structuredContent"]
+    house = House.from_dict(data["house"])
+    assert len(house.floors) == 2 and house.area == pytest.approx(120, rel=0.01)
+    assert data["history"]["undo"] == 1
+

@@ -1,11 +1,11 @@
 """Run a command and run it again when a Python file under the given directories changes.
 
-    python3 dev/reload.py service blender -- python3 -m app.main
+    python3 dev/reload.py service blender mcp -- python3 mcp/server.py --http 0.0.0.0:8765
 
-The development containers (docker-compose.yml) start the chat server and the web gateway
-with it, so an edit of the mounted code takes effect without a rebuild. A restart of the chat
-server starts a new conversation (the history lives in memory, as on a node). Each start of
-the chat server writes its renders to a new directory /out/<date-time>.
+The development containers (docker-compose.yml) start the MCP server and the web gateway with
+it, so an edit of the mounted code takes effect without a rebuild. A restart of the MCP server
+starts new sessions (the houses live in memory, as on a node). Each start of the MCP server
+writes its renders to a new directory $OUT_DIR/<date-time>.
 """
 
 import os
@@ -21,7 +21,7 @@ def snapshot(roots):
         for folder, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git", "out")]
             for name in files:
-                if name.endswith(".py") and not name.startswith("chat_pb2"):
+                if name.endswith(".py"):
                     path = os.path.join(folder, name)
                     try:
                         seen[path] = os.stat(path).st_mtime_ns

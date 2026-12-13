@@ -1,17 +1,19 @@
-"""MCP server of blender-architecture: the house of the chat as tools for an MCP client.
+"""MCP server of blender-architecture: the interface of the agents (humans use the web editor).
 
     python3 mcp/server.py                       # stdio (a client starts it as a subprocess)
     python3 mcp/server.py --http 0.0.0.0:8765   # Streamable HTTP on http://<host>:8765/mcp
 
-It is a thin layer (README section 17: MCP -> Python -> Blender). The tools call the code of the
-chat service, not a copy of it: `service/app/architect.py` changes and validates the house
-(the structured commands of app/commands.py, the same checks, limits and undo history as a
-chat sentence; the tool schemas are app/tools.py) and
-`service/app/render.py` runs `build_house.py` in headless Blender. Only the Python standard
-library: JSON-RPC 2.0 of MCP over newline-delimited stdio, or over HTTP POST with JSON
-answers (no server-initiated stream, so GET /mcp is 405).
+It is a thin layer (README section 17: MCP -> Python -> Blender). Each tool that changes the
+house is a structured command (README section 20) run by `service/app/commands.py` on
+`blender/model/edits.py`: checked against its schema, validated after each command, all or
+nothing, one step of undo; the tool schemas are `service/app/tools.py`; `interpret` is the rule
+parser of `service/app/intents.py`; `service/app/render.py` runs `build_house.py` in headless
+Blender. Only the Python standard library: JSON-RPC 2.0 of MCP over newline-delimited stdio,
+or over HTTP POST with JSON answers (no server-initiated stream, so GET /mcp is 405).
 
 One house per client: stdio has one; over HTTP each session (Mcp-Session-Id) has its own.
+With $EDITOR_ADDR (the live link of the web editor, blender/live.py) every new house is rebuilt
+in the open Blender, and a change made there is taken before the next tool changes the house.
 Renders go to WORK_DIR (docker-compose.yml: ./out/mcp/<date-time>/render-NNN/).
 """
 
@@ -32,21 +34,24 @@ for path in (os.path.join(REPO, "service"), REPO):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from app import architect as arch  # noqa: E402
-from app import commands, tools  # noqa: E402
+from app import commands, intents, tools  # noqa: E402
 from blender import live  # noqa: E402
-from blender.model import construction, edits  # noqa: E402
+from blender.model import House, construction, edits  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
 
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
 # The tools (and the structured commands, which are the tools that change the house) are
-# described once, in service/app/tools.py, for this server and for the chat.
+# described once, in service/app/tools.py.
 TOOLS, TOOL = tools.TOOLS, tools.TOOL
+
+
+def g(value):
+    return ("%.2f" % float(value)).rstrip("0").rstrip(".")
 
 
 class ToolError(Exception):
@@ -61,16 +66,74 @@ def check_arguments(tool, arguments):
 
 
 class HouseSession:
-    """One house of a client: an Architect of the chat (same rules), with no chat around it.
+    """One house of a client, its undo history, and the live editor.
 
     Every tool that changes the house is a structured command (README section 20) run by the
-    executor of the chat (app/commands.py): checked, validated, all or nothing, one undo step."""
+    executor (app/commands.py): checked, validated, all or nothing, one undo step."""
 
-    def __init__(self, renderer, examples=None, editor=None):
-        # editor: the live.Pusher of the live Blender editor, shared by every session
-        self.architect = arch.Architect(renderer, examples_dir=examples, editor=editor)
+    def __init__(self, renderer, examples=None, editor=None, parser=None):
         self.renderer = renderer
+        self.examples = examples or os.path.join(REPO, "examples")
+        # editor: the live.Pusher of the web editor's Blender (blender/live.py), shared by every
+        # session; None without $EDITOR_ADDR
+        self.editor = editor
+        self.parser = parser or intents.RuleParser()  # see intents.Parser: another one plugs in here
+        # not through the setter: a new session does not replace the house of the editor; it
+        # takes the editor's house before its first change (from_editor)
+        self._house = House.simple(width=10.0, depth=8.0, floors=1, name="house")
+        self._house.validate()
+        self.history = commands.History()
         self.lock = threading.Lock()
+
+    @property
+    def house(self):
+        return self._house
+
+    @house.setter
+    def house(self, value):
+        # every change of the house goes through here (execute, undo, redo): the editor follows
+        self._house = value
+        if self.editor is not None:
+            self.editor.push(value.to_dict())
+
+    def from_editor(self):
+        """Adopt the house of the live editor when it is not the one we sent (the house it opened
+        with, or the user changed it in Blender: the add-on panel, Load JSON): one undo step,
+        before a tool reads or changes the house. Return True if the house changed."""
+        if self.editor is None:
+            return False
+        theirs = self.editor.pull()
+        if theirs is None:
+            return False
+        self.editor.adopted(theirs)  # no need to send it back
+        try:
+            self.execute([{"action": "set_house_json", "house": theirs}])
+        except commands.CommandError:
+            return False
+        return True
+
+    def execute(self, batch):
+        """Run structured commands, all or nothing (app/commands.py); one undo step.
+        Return the list of changes; raise CommandError (the house stays) if one is refused."""
+        house, changes = commands.execute(self.house, batch, self.examples)
+        if house is not self.house:
+            self.history.push(self.house, commands.label(batch))
+            self.house = house
+        return [c for done in changes for c in done]
+
+    def undo_steps(self, steps=1):
+        self.house, names = self.history.back(self.house, steps)
+        return names
+
+    def redo_steps(self, steps=1):
+        self.house, names = self.history.forward(self.house, steps)
+        return names
+
+    def summary(self):
+        h = self.house
+        rooms = sum(len(f.rooms) for f in h.floors)
+        return "%s x %s m, %d floor(s), %d room(s), %s" % (
+            g(h.width), g(h.depth), len(h.floors), rooms, h.style)
 
     def call(self, name, arguments):
         tool = TOOL.get(name)
@@ -79,7 +142,7 @@ class HouseSession:
         check_arguments(tool, arguments)
         with self.lock:
             try:
-                self.architect.from_editor()  # the house of the live editor, if it changed
+                self.from_editor()  # the house of the live editor, if it changed
                 data = getattr(self, "tool_" + name)(**arguments)
             except commands.CommandError as error:
                 raise ToolError(error.text()) from error
@@ -94,16 +157,15 @@ class HouseSession:
         return {"content": content, "structuredContent": data, "isError": False}
 
     def state(self, changes=None):
-        a = self.architect
-        data = {"summary": a.summary(), "house": a.house.to_dict(), "walls": edits.walls(a.house),
-                "history": a.history.state()}
+        data = {"summary": self.summary(), "house": self.house.to_dict(),
+                "walls": edits.walls(self.house), "history": self.history.state()}
         if changes is not None:
             data["changes"] = changes
         return data
 
     def run(self, batch, render=None):
         """Structured commands on the house (one undo step), then the optional render."""
-        data = self.state(self.architect.execute(batch))
+        data = self.state(self.execute(batch))
         if render:
             shot = self.tool_render_house(render)
             data["render"] = {k: shot[k] for k in ("quality", "seconds", "files")}
@@ -123,48 +185,46 @@ class HouseSession:
         return data
 
     def tool_interpret(self, text):
-        a = self.architect
-        lang = arch.language(text, a.lang)
-        return a.parser.understand(text, a.house, lang=lang, focus=a.focus,
-                                   examples=a.examples).to_dict()
+        return self.parser.understand(text, self.house, lang=intents.language(text),
+                                      examples=self.examples).to_dict()
 
     def tool_get_house(self):
         return self.state()
 
     def tool_condensation_study(self):
-        return dict({"summary": self.architect.summary()}, **condensation.study(self.architect.house))
+        return dict({"summary": self.summary()}, **condensation.study(self.house))
 
     def tool_daylight_study(self):
-        return dict({"summary": self.architect.summary()}, **daylight.study(self.architect.house))
+        return dict({"summary": self.summary()}, **daylight.study(self.house))
 
     def tool_acoustic_study(self):
-        return dict({"summary": self.architect.summary()}, **acoustics.study(self.architect.house))
+        return dict({"summary": self.summary()}, **acoustics.study(self.house))
 
     def tool_energy_study(self):
-        return dict({"summary": self.architect.summary()}, **energy.study(self.architect.house))
+        return dict({"summary": self.summary()}, **energy.study(self.house))
 
     def tool_get_construction(self, materials=False):
-        data = dict({"summary": self.architect.summary()}, **construction.report(self.architect.house))
+        data = dict({"summary": self.summary()}, **construction.report(self.house))
         if materials:
             data["materials"] = physics_materials.table()
         return data
 
     def tool_undo(self, steps=1):
-        names = self.architect.undo_steps(steps)
+        names = self.undo_steps(steps)
         if not names:
             raise ToolError("there is nothing to undo")
         return self.state(["undone: " + ", ".join(names)])
 
     def tool_redo(self, steps=1):
-        names = self.architect.redo_steps(steps)
+        names = self.redo_steps(steps)
         if not names:
             raise ToolError("there is nothing to redo")
         return self.state(["redone: " + ", ".join(names)])
 
     def tool_render_house(self, quality="draft", include_image=True):
-        result = self.renderer.render(self.architect.house.to_json(), quality)
+        result = self.renderer.render(self.house.to_json(), quality)
         files = {k: result[k] for k in ("png", "json", "blend", "glb") if result.get(k)}
-        data = {"summary": self.architect.summary(), "quality": quality,
+        data = {"summary": self.summary(), "quality": quality,
                 "seconds": round(result["seconds"], 1), "files": files}
         if include_image:
             with open(result["png"], "rb") as handle:
@@ -174,9 +234,9 @@ class HouseSession:
     def tool_animate_house(self, quality="draft", speed=1, evening=True):
         if not 0.5 <= float(speed) <= 4:
             raise ToolError("speed must be 0.5-4")
-        result = self.renderer.animate(self.architect.house.to_json(), quality, speed=float(speed),
+        result = self.renderer.animate(self.house.to_json(), quality, speed=float(speed),
                                        evening=bool(evening))
-        return {"summary": self.architect.summary(), "quality": quality,
+        return {"summary": self.summary(), "quality": quality,
                 "seconds": round(result["seconds"], 1), "frames": int(result["frames"]),
                 "fps": int(result["fps"]), "files": {"mp4": result["mp4"], "json": result["json"]}}
 
@@ -184,8 +244,8 @@ class HouseSession:
         with self.renderer.lock:
             self.renderer.count += 1
             folder = os.path.join(self.renderer.work, "energyplus-%03d" % self.renderer.count)
-        house = self.architect.house
-        data = {"summary": self.architect.summary(), "zone": energy.study(house)["zone"], "run": None}
+        house = self.house
+        data = {"summary": self.summary(), "zone": energy.study(house)["zone"], "run": None}
         if run:
             if not energyplus.available():
                 raise ToolError("EnergyPlus is not installed here: docker compose --profile energyplus "
@@ -209,8 +269,8 @@ class HouseSession:
             os.makedirs(run, exist_ok=True)
             path = os.path.join(run, "house.json")
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write(self.architect.house.to_json())
-            return {"summary": self.architect.summary(), "files": {"json": path}}
+                handle.write(self.house.to_json())
+            return {"summary": self.summary(), "files": {"json": path}}
         data = self.tool_render_house("draft", include_image=False)
         missing = [f for f in formats if f not in data["files"]]
         if missing:
@@ -246,7 +306,9 @@ def handle(house, message):
                                   "create_room, add_window...) or with execute_commands (several "
                                   "structured commands, all or nothing); interpret shows what a "
                                   "sentence means as commands; undo/redo; render_house gives the "
-                                  "PNG and the files."}
+                                  "PNG and the files. When the web editor runs, a human sees each "
+                                  "change in Blender and can change the house there: the next "
+                                  "tool starts from that house."}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -370,7 +432,8 @@ def main(argv=None):
                         work=os.environ.get("WORK_DIR") or os.path.join(REPO, "out", "mcp"))
     os.makedirs(renderer.work, exist_ok=True)
     examples = os.path.join(REPO, "examples")
-    # $EDITOR_ADDR (docker-compose.yml): the live Blender editor follows the house of the tools
+    # $EDITOR_ADDR (docker-compose.yml, the Celaut service): the Blender of the web editor
+    # follows the house of the tools
     editor = live.Pusher.from_env()
 
     def make_house():

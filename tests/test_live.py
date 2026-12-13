@@ -1,5 +1,5 @@
 """The live link (blender/live.py) with no Blender: the socket protocol, the queue that Blender's
-main thread runs, and the Pusher of the chat and the MCP server.
+main thread runs, and the Pusher of the MCP server.
 
 The Blender side (the real generator behind the link) is tests/test_live_in_blender.py.
 """
@@ -172,7 +172,7 @@ def test_parse_address():
 
 def test_pull_ignores_the_editor_while_our_house_is_on_its_way(blender):
     """A get_house answered before our set_house reached Blender returns a stale house: the
-    chat must not adopt it (that would undo its own change)."""
+    MCP session must not adopt it (that would undo its own change)."""
     slow = blender.handle
 
     def handle(data):

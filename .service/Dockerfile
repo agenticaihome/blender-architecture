@@ -1,10 +1,15 @@
-# Celaut service of blender-architecture: one microVM with headless Blender and the chat server
-# (chat.md revision 6 of celaut-project/chatui) that drives it.
+# Celaut service of blender-architecture: one microVM with Blender 5.1 and its two interfaces:
+#   - the MCP server of the agents (mcp/server.py, Streamable HTTP, slot 8765): the house tools,
+#     headless Blender renders;
+#   - the web of the humans (web/gateway.py, slot 8080): the GUI Blender of the editor on a virtual
+#     display (Xvnc + noVNC, OpenGL on the CPU), which rebuilds every house the tools make.
 # The Dockerfile only builds the file system: CMD/ENTRYPOINT/EXPOSE/ENV are ignored by nodo; the start
 # is service.json -> init.entry_path (/opt/blender-architecture/start.sh) and the port is service.json -> api.
 # The COPY origins of the project start with "./": the packer rewrites them to service/... (docs/PACKING.md).
 
-ARG DEBIAN_SNAPSHOT=20261004T000000Z
+# The python base image already has perl-base deb12u4, newer than the perl of an older snapshot,
+# and TigerVNC needs perl: a snapshot of 2026-12-10 or later.
+ARG DEBIAN_SNAPSHOT=20261210T000000Z
 
 # --- Blender: the official linux-x64 build, checked by its sha256 (5.1, the series the repository was tested with) ---
 # download.blender.org answers 403 to some clients, so a mirror is tried first; the checksum makes the source
@@ -36,16 +41,12 @@ RUN f="blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
     && rm -rf "/opt/blender/${BLENDER_SERIES}/scripts/addons_core/cycles/lib" \
     && rm -rf /opt/blender/${BLENDER_SERIES}/python/lib/python3*/test
 
-# --- gRPC stubs of the chat: made here with grpcio-tools; the image only has grpcio and protobuf ---
-FROM python:3.11-slim-bookworm@sha256:94a8fee35252d06ab75856f15f12c7bae67b10e8a6da93c7fded82b2610926cd AS stubs
-RUN pip install --no-cache-dir grpcio-tools==1.76.0 protobuf==6.31.1
-COPY ./service /src/service
-RUN sed -i 's/\r$//' /src/service/gen_proto.sh && mkdir /stubs && sh /src/service/gen_proto.sh /stubs
-
 # --- The image ---
 FROM python:3.11-slim-bookworm@sha256:94a8fee35252d06ab75856f15f12c7bae67b10e8a6da93c7fded82b2610926cd
 ARG DEBIAN_SNAPSHOT
-# The X11/GL libraries that the official Blender binary links, also in --background mode.
+# The X11/GL libraries that the official Blender binary links, also in --background mode, and
+# the editor: TigerVNC (X server + VNC), noVNC + websockify, Mesa (llvmpipe: OpenGL on the CPU),
+# xdotool (no window manager: it keeps Blender's window the size of the screen).
 RUN sed -i \
       -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" \
       -e "s|^URIs: http://deb.debian.org/debian-security\$|URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|" \
@@ -55,27 +56,33 @@ RUN sed -i \
     && apt-get -o Acquire::Retries=5 install --no-install-recommends -y \
         libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
         libgl1 libegl1 libglx0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libdecor-0-0 \
+        tigervnc-standalone-server novnc python3-websockify \
+        libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libxkbcommon-x11-0 libxcursor1 libxinerama1 \
+        libxrandr2 x11-xserver-utils xdotool \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ba \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin ba
-RUN pip install --no-cache-dir grpcio==1.76.0 protobuf==6.31.1
 COPY --from=blender /opt/blender /opt/blender
 RUN ln -s /opt/blender/blender /usr/local/bin/blender
 
-# The repository: the parametric model, the generator, the headless builder and the examples.
+# The repository: the parametric model, the generator, the headless builder, the examples, the
+# MCP server, the web and the editor. Only the Python standard library: no pip package.
 COPY ./blender /opt/blender-architecture/blender
 COPY ./build_house.py /opt/blender-architecture/build_house.py
 COPY ./examples /opt/blender-architecture/examples
 COPY ./service /opt/blender-architecture/service
-COPY --from=stubs /stubs/ /opt/blender-architecture/service/app/
+COPY ./mcp /opt/blender-architecture/mcp
+COPY ./web /opt/blender-architecture/web
 COPY ./service/start.sh /opt/blender-architecture/start.sh
-RUN sed -i 's/\r$//' /opt/blender-architecture/start.sh \
+RUN sed -i 's/\r$//' /opt/blender-architecture/start.sh /opt/blender-architecture/service/editor/start.sh \
     && chmod 0755 /opt/blender-architecture/start.sh \
+    && rm -rf /opt/blender-architecture/mcp/tests /opt/blender-architecture/web/tests \
     && find /opt/blender-architecture -name '__pycache__' -prune -exec rm -rf {} + \
     && chmod -R a+rX /opt/blender-architecture
 
 # Smoke test at build time: Blender starts, the generator builds a house, Cycles (not a fallback engine)
-# renders 1 sample; the chat server imports. A missing library fails the build here, not on the node.
+# renders 1 sample; the MCP server and the web import; the editor's programs are there. A missing
+# library fails the build here, not on the node.
 RUN blender --background --factory-startup --python /opt/blender-architecture/build_house.py -- \
         /opt/blender-architecture/examples/small_house.json --render /tmp/smoke.png \
         --engine CYCLES --samples 1 --width 64 --height 48 > /tmp/smoke.log 2>&1 \
@@ -83,5 +90,6 @@ RUN blender --background --factory-startup --python /opt/blender-architecture/bu
     test -s /tmp/smoke.png && grep -E "^\[build_house\] (rendering with CYCLES|wrote)" /tmp/smoke.log \
     && grep -q "rendering with CYCLES" /tmp/smoke.log \
     && rm -rf /tmp/smoke.png /tmp/smoke.log \
-    && cd /opt/blender-architecture/service \
-    && REPO_DIR=/opt/blender-architecture python3 -c "import sys; sys.path.insert(0, '/opt/blender-architecture'); import app.server, app.architect, app.main"
+    && REPO_DIR=/opt/blender-architecture python3 /opt/blender-architecture/mcp/server.py --help > /dev/null \
+    && python3 -c "import importlib.util as u; s = u.spec_from_file_location('web', '/opt/blender-architecture/web/gateway.py'); s.loader.exec_module(u.module_from_spec(s))" \
+    && command -v Xvnc websockify xdotool > /dev/null && test -f /usr/share/novnc/vnc.html

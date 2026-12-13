@@ -1,24 +1,25 @@
-# Local development environment: `docker compose up`, then open http://localhost:8080.
-# The deployment is still the Celaut service (.service/); this only runs the same image locally.
+# Local development environment. Two interfaces, as in the Celaut service (.service/):
+#   humans  the web: Blender in the browser   docker compose --profile editor up
+#           then http://localhost:8080 (the page, noVNC and the files of ./out on one port)
+#   agents  the MCP server                     http://localhost:8765/mcp (Streamable HTTP)
+#           or on stdio: docker compose run --rm -T mcp-stdio
 #
-#   blender  Blender 5.1 headless + the chat server (service/app), gRPC h2c on port 50051
-#   web      the viewer in the browser on port 8080: an HTTP gateway to the chat (web/)
-#   mcp      an MCP server (mcp/server.py) with the house tools of the chat, on
-#            http://localhost:8765/mcp (Streamable HTTP); stdio: docker compose run --rm -T mcp-stdio
+#   mcp      the MCP server (mcp/server.py) with the house tools; renders with headless Blender
+#   editor   (profile "editor") the whole Blender 5.1 window on a virtual display (noVNC, OpenGL
+#            on the CPU), with the add-on, Home Builder 5 and the house; every house the MCP tools
+#            make is rebuilt in it (blender/live.py), and what a human changes there is what the
+#            next tool starts from
+#   web      (profile "editor") the page of the editor (web/gateway.py)
+#   blender  (one-off) the development image: Blender 5.1 headless + pytest.
+#            Tests: docker compose run --rm blender pytest
 #   addon    (profile "addon", one-off) builds the Blender add-on from blender/, installs it in a
 #            headless Blender and uses its operators: docker compose run --rm addon
 #   energyplus (profile "energyplus", one-off, optional) EnergyPlus on the CPU + the CTE climates:
 #            runs the house in EnergyPlus and compares it with the monthly method:
 #            docker compose --profile energyplus run --rm energyplus
-#   editor   (profile "editor") the whole Blender 5.1 window in the browser (noVNC, OpenGL on the
-#            CPU), with the add-on, Home Builder 5 and the house; the chat and the MCP tools
-#            rebuild the house in it live (blender/live.py):
-#            docker compose --profile editor up, then http://localhost:8080/editor
-#            (Blender with the chat beside it) or http://localhost:6080/vnc.html (Blender only)
 #
-# The repository is mounted on /src: an edit of the code restarts the server, with no rebuild.
-# The renders (PNG, .blend, JSON, .glb) go to ./out/<date-time>/render-NNN/.
-# Tests: docker compose run --rm blender pytest
+# The repository is mounted on /src: an edit of the code restarts the servers, with no rebuild.
+# The renders (PNG, .blend, JSON, .glb, MP4) go to ./out/mcp/<date-time>/render-NNN/.
 
 x-dev-image: &dev-image
   # Blender publishes Linux binaries for x86_64 only: emulated on an ARM machine.
@@ -33,7 +34,8 @@ x-dev-image: &dev-image
 
 services:
   # Only builds the image of the Celaut service (.service/Dockerfile): scale 0, `up` starts no
-  # container of it. `docker compose run --rm -p 50052:50051 celaut` runs it as on a node.
+  # container of it. `docker compose run --rm -p 8765:8765 -p 8080:8080 celaut` runs it as on a
+  # node (the MCP server, the web and the editor in one container).
   celaut:
     build:
       context: .
@@ -43,13 +45,25 @@ services:
     scale: 0
     entrypoint: ["/opt/blender-architecture/start.sh"]
 
+  # The development image, for one-off commands: docker compose run --rm blender pytest
   blender:
     <<: *dev-image
+    scale: 0
     environment:
-      RUN_DIR: /src/service
       OUT_DIR: /out
-      PORT: "50051"
       # Cycles on the CPU, as in the microVM. 0: every CPU of the container.
+      RENDER_THREADS: "0"
+    volumes:
+      - .:/src
+      - ./out:/out
+    init: true
+
+  mcp:
+    <<: *dev-image
+    command: ["python3", "dev/reload.py", "service", "blender", "mcp", "--",
+              "python3", "mcp/server.py", "--http", "0.0.0.0:8765"]
+    environment:
+      OUT_DIR: /out/mcp
       RENDER_THREADS: "0"
       # The live editor (profile "editor"): it gets each new house. Nothing happens without it.
       EDITOR_ADDR: editor:9876
@@ -57,49 +71,8 @@ services:
       - .:/src
       - ./out:/out
     ports:
-      - "50051:50051"
-    init: true
-
-  web:
-    # The image of the blender service (built once, never pulled).
-    image: blender-architecture-dev
-    platform: linux/amd64
-    pull_policy: never
-    command: ["python3", "dev/reload.py", "web", "--", "python3", "web/gateway.py"]
-    environment:
-      CHAT_ADDR: blender:50051
-      WEB_PORT: "8080"
-      EDITOR_ADDR: editor:9876
-      # the port of noVNC on the machine of the browser (the page /editor shows it)
-      EDITOR_PORT: "6080"
-    volumes:
-      - .:/src:ro
-      - ./out:/out:ro
-    ports:
-      - "8080:8080"
-    depends_on:
-      - blender
-    init: true
-
-  mcp:
-    # The image of the blender service: the tools call service/app (the same code as the chat).
-    image: blender-architecture-dev
-    platform: linux/amd64
-    pull_policy: never
-    command: ["python3", "dev/reload.py", "service", "blender", "mcp", "--",
-              "python3", "mcp/server.py", "--http", "0.0.0.0:8765"]
-    environment:
-      OUT_DIR: /out/mcp
-      RENDER_THREADS: "0"
-      EDITOR_ADDR: editor:9876
-    volumes:
-      - .:/src
-      - ./out:/out
-    ports:
       # Only on this machine: the tools run Blender.
       - "127.0.0.1:8765:8765"
-    depends_on:
-      - blender
     init: true
 
   # The same server on stdio, for an MCP client that starts its server as a command:
@@ -115,6 +88,31 @@ services:
     volumes:
       - .:/src
       - ./out:/out
+    init: true
+
+  web:
+    image: blender-architecture-dev
+    platform: linux/amd64
+    pull_policy: never
+    profiles: ["editor"]
+    command: ["python3", "dev/reload.py", "web", "blender", "--", "python3", "web/gateway.py"]
+    environment:
+      WEB_PORT: "8080"
+      # the files it lists: /out (the default; not OUT_DIR, which makes dev/reload.py create a
+      # folder of renders in the read-only ./out)
+      EDITOR_ADDR: editor:9876
+      EDITOR_NOVNC: editor:6080
+      MCP_ADDR: mcp:8765
+      MCP_URL: http://localhost:8765/mcp
+    volumes:
+      - .:/src:ro
+      - ./out:/out:ro
+    ports:
+      # Blender with no password: only on this machine
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - editor
+      - mcp
     init: true
 
   addon:
@@ -152,9 +150,12 @@ services:
     platform: linux/amd64
     profiles: ["editor"]
     environment:
-      # the live link of blender/live.py, for the blender and mcp services (not published)
+      REPO_DIR: /src
+      # the live link of blender/live.py, for the mcp service (not published)
       AIG_LIVE_HOST: 0.0.0.0
       AIG_LIVE_PORT: "9876"
+      # noVNC for the web service (not published: the page proxies it on /novnc/)
+      NOVNC_LISTEN: 0.0.0.0:6080
       # the house it opens: a house JSON (EDITOR_HOUSE) or a .blend (EDITOR_BLEND)
       EDITOR_HOUSE: /src/examples/cottage.json
       EDITOR_GEOMETRY: 1600x900
@@ -163,9 +164,6 @@ services:
     volumes:
       - .:/src
       - ./out:/out
-    ports:
-      # noVNC with no password: only on this machine
-      - "127.0.0.1:6080:6080"
     # Blender on the CPU (llvmpipe) draws with every core it gets
     shm_size: 512m
     init: true

@@ -41,7 +41,7 @@ def test_draft_render_writes_png_blend_json_and_glb(tmp_path):
 
 @pytest.mark.skipif(not BLENDER or not os.path.exists(BLENDER), reason="no Blender binary")
 def test_construction_video_is_an_mp4(tmp_path, monkeypatch):
-    # tiny frames: the same command as the chat's draft video, in a few seconds
+    # tiny frames: the same command as the draft video of animate_house, in a few seconds
     monkeypatch.setitem(render_mod.ANIMATION, "draft", (96, 72, 1, 6))
     renderer = Renderer(blender=BLENDER, script=os.path.join(REPO, "build_house.py"),
                         work=str(tmp_path), timeout=600)

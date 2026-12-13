@@ -1,9 +1,10 @@
 """Live link: a running Blender (the editor of docker-compose.yml, or a desktop Blender with the
-add-on) takes the house from the chat and the MCP tools, and rebuilds it in the open scene.
+add-on) takes the house from the MCP tools, and rebuilds it in the open scene.
 
 The protocol is TCP, one JSON object per line, one JSON reply per line:
 
-    {"cmd": "ping"}                       -> {"ok": true, "blender": "5.1.2", "summary": "..."|null}
+    {"cmd": "ping"}                       -> {"ok": true, "blender": "5.1.2", "summary": "..."|null,
+                                              "scene": {"windows": n, "doors": n, "objects": n}}
     {"cmd": "get_house"}                  -> {"ok": true, "house": {...}|null}
     {"cmd": "set_house", "house": {...}}  -> {"ok": true, "summary": "...", "objects": N, "seconds": s}
     anything wrong                        -> {"ok": false, "error": "..."}
@@ -15,7 +16,7 @@ put each request in a queue and wait; :meth:`Listener.pump` runs the queued requ
 ``bpy.app.timers`` function calls it every 0.1 s (:func:`start`), so the rebuild happens between
 two redraws of the window, as if the user had pressed Generate House.
 
-:class:`Pusher` is the other end, in the chat service and the MCP server (no ``bpy``): it sends
+:class:`Pusher` is the other end, in the MCP server (no ``bpy``): it sends
 the newest house to the editor in the background, the latest one wins, and it sends it again
 when the editor comes (back) up.
 
@@ -136,7 +137,7 @@ class Listener:
             count += 1
 
 
-# -- the client side (chat service, MCP server, web gateway): no bpy ------------------------------
+# -- the client side (MCP server, web gateway): no bpy --------------------------------------------
 
 def parse_address(address: str) -> Tuple[str, int]:
     host, _, port = address.rpartition(":")
@@ -294,7 +295,7 @@ def blender_handler() -> Handler:
         if cmd == "ping":
             house = generator.load_model(scene)
             return {"ok": True, "blender": bpy.app.version_string,
-                    "summary": house.summary() if house else None}
+                    "summary": house.summary() if house else None, "scene": scene_counts(scene)}
         if cmd == "get_house":
             house = generator.load_model(scene)
             return {"ok": True, "house": house.to_dict() if house else None}
@@ -322,6 +323,14 @@ def blender_handler() -> Handler:
         return error("unknown cmd %r (ping, get_house, set_house)" % cmd)
 
     return handle
+
+
+def scene_counts(scene) -> Dict[str, int]:
+    """What the generator built in the scene: its objects, windows (one glass each) and doors
+    (one leaf each). A client checks with it that the scene follows the house it sent."""
+    kinds = [obj.get("aig_type") for obj in scene.objects if obj.get("aig_type")]
+    return {"windows": kinds.count("window_glass"), "doors": kinds.count("door_leaf"),
+            "objects": len(kinds)}
 
 
 def redraw() -> None:

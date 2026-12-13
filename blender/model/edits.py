@@ -1,11 +1,11 @@
 """Operations on the house model (README section 18), in pure Python (no bpy).
 
 The tools of the MCP server (rooms, walls, openings, roof, environment) and the
-sentences of the chat both call these functions, so there is one copy of every
+sentences of its natural language parser both call these functions, so there is one copy of every
 change. Each one changes a :class:`House` in place and returns a short text of
 what it did (``None`` when nothing changed), or raises ``ValueError`` with the
 reason. They do not validate the whole house: the caller runs them on a copy
-and keeps it only if ``House.validate()`` passes (``Architect.apply``).
+and keeps it only if ``House.validate()`` passes (``service/app/commands.py``).
 
 Walls are derived from the rooms (``Floor.walls``), so the wall operations are
 room operations: ``create_wall`` splits a room in two, ``delete_wall`` joins
@@ -33,7 +33,7 @@ from . import construction
 from .construction import (set_assembly, set_insulation, set_site, set_structure,  # noqa: F401
                            set_vapour_barrier, set_windows)
 
-#: Limits of the edits (the chat uses the same ones).
+#: Limits of the edits (the natural language parser uses the same ones).
 MAX_SIDE = 40.0
 MIN_ROOM_SIDE = 1.5
 MAX_TREES = 60

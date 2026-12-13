@@ -92,7 +92,7 @@ MATERIALS: Dict[str, Material] = {m.key: m for m in _M}
 AIR_GAP = "air_gap"
 GROUPS = ("stone", "masonry", "concrete", "mortar", "board", "insulation", "wood", "finish", "membrane")
 
-#: Words of the chat (folded: no accents, lower case) for each material key.
+#: Words of the natural language parser (folded: no accents, lower case) for each material key.
 WORDS = {
     "granite": "granito|granite",
     "limestone": "piedra caliza|caliza|limestone|piedra|stone",
