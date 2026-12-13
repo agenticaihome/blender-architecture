@@ -1,30 +1,31 @@
 # MCP
 
-`server.py` es un servidor MCP mínimo con las herramientas de la casa. El README principal
-lo explica en [Servidor MCP](../README.md#servidor-mcp): herramientas, cómo conectar un
-cliente y el servicio `mcp` de `docker-compose.yml`.
+`server.py` es la interfaz de los agentes: un servidor MCP mínimo con las herramientas de la
+casa (las personas usan la web: Blender en el navegador). El README principal lo explica en
+[Servidor MCP](../README.md#servidor-mcp): herramientas, cómo conectar un cliente y el
+servicio `mcp` de `docker-compose.yml`.
 
 Sigue el orden de §17: `MCP → Python → Blender`. El servidor es una capa fina: el transporte
-(JSON-RPC 2.0 por stdio o Streamable HTTP, solo biblioteca estándar) y la comprobación de los
-argumentos. Las herramientas se describen en `service/app/tools.py` (las usan este servidor y
-el chat), y cada herramienta que cambia la casa es una orden estructurada (§20) que corre el
-ejecutor del chat (`service/app/commands.py` → `blender/model/edits.py`, como las frases,
-con el mismo historial de deshacer / rehacer); el render es el del chat
-(`service/app/render.py` → `build_house.py`).
+(JSON-RPC 2.0 por stdio o Streamable HTTP, solo biblioteca estándar), la comprobación de los
+argumentos y la casa de cada sesión (`HouseSession`: la casa, su historial y el enlace en vivo
+con el Blender del editor). Las herramientas se describen en `service/app/tools.py`, y cada
+herramienta que cambia la casa es una orden estructurada (§20) que corre
+`service/app/commands.py` → `blender/model/edits.py`, con el historial de deshacer / rehacer;
+`interpret` es `service/app/intents.py`; el render es `service/app/render.py` → `build_house.py`.
 
 ```text
 herramienta MCP (mcp/server.py, comprueba los argumentos con su inputSchema)
-    ↓  {"action": "create_room", …}  ← una orden estructurada, como una frase del chat
+    ↓  {"action": "create_room", …}  ← una orden estructurada (o las de una frase: interpret)
 commands.execute (app/commands.py) → blender/model/edits.py, sobre una copia de la casa
     ↓  House.validate() + JSON    ← todo o nada: un cambio que no valida no se guarda
-History (undo / redo)
+History (undo / redo)          → live.Pusher: el Blender del editor reconstruye la casa ($EDITOR_ADDR)
 Renderer.render()                 ← blender --background … build_house.py (Cycles, CPU)
 ```
 
 ```bash
 python3 mcp/server.py                        # stdio
 python3 mcp/server.py --http 127.0.0.1:8765  # http://127.0.0.1:8765/mcp
-docker compose run --rm blender pytest mcp   # tests (stdio, HTTP, sesiones, render real)
+docker compose run --rm blender pytest mcp   # tests (stdio, HTTP, sesiones, editor en vivo, render real)
 ```
 
 ## `schemas/house_schema.json`
