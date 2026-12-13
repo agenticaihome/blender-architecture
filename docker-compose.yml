@@ -7,6 +7,9 @@
 #            http://localhost:8765/mcp (Streamable HTTP); stdio: docker compose run --rm -T mcp-stdio
 #   addon    (profile "addon", one-off) builds the Blender add-on from blender/, installs it in a
 #            headless Blender and uses its operators: docker compose run --rm addon
+#   energyplus (profile "energyplus", one-off, optional) EnergyPlus on the CPU + the CTE climates:
+#            runs the house in EnergyPlus and compares it with the monthly method:
+#            docker compose --profile energyplus run --rm energyplus
 #
 # The repository is mounted on /src: an edit of the code restarts the server, with no rebuild.
 # The renders (PNG, .blend, JSON, .glb) go to ./out/<date-time>/render-NNN/.
@@ -113,4 +116,16 @@ services:
       OUT_DIR: /out
     volumes:
       - .:/src:ro
+      - ./out:/out
+
+  energyplus:
+    build:
+      context: dev/energyplus
+    image: blender-architecture-energyplus
+    platform: linux/amd64
+    profiles: ["energyplus"]
+    environment:
+      OUT_DIR: /out/energyplus
+    volumes:
+      - .:/src
       - ./out:/out

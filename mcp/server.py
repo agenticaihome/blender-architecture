@@ -35,11 +35,11 @@ for path in (os.path.join(REPO, "service"), REPO):
 from app import architect as arch  # noqa: E402
 from app import commands, tools  # noqa: E402
 from blender.model import construction, edits  # noqa: E402
-from blender.physics import energy  # noqa: E402
+from blender.physics import energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
@@ -167,6 +167,26 @@ class HouseSession:
         return {"summary": self.architect.summary(), "quality": quality,
                 "seconds": round(result["seconds"], 1), "frames": int(result["frames"]),
                 "fps": int(result["fps"]), "files": {"mp4": result["mp4"], "json": result["json"]}}
+
+    def tool_export_energyplus(self, run=False):
+        with self.renderer.lock:
+            self.renderer.count += 1
+            folder = os.path.join(self.renderer.work, "energyplus-%03d" % self.renderer.count)
+        house = self.architect.house
+        data = {"summary": self.architect.summary(), "zone": energy.study(house)["zone"], "run": None}
+        if run:
+            if not energyplus.available():
+                raise ToolError("EnergyPlus is not installed here: docker compose --profile energyplus "
+                                "run --rm energyplus python3 -m blender.physics.energyplus house.json --run")
+            try:
+                result = energyplus.run(house, folder)
+            except RuntimeError as error:
+                raise ToolError(str(error)) from error
+            data["files"] = result.pop("files")
+            data["run"] = result
+        else:
+            data["files"] = energyplus.export(house, folder)
+        return data
 
     def tool_export_house(self, formats=("json", "blend", "glb")):
         formats = list(dict.fromkeys(formats)) or ["json"]

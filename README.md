@@ -1241,7 +1241,7 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 |---|---|
 | Construcción | ✅ capas (material + espesor) de fachadas, tabiques, cubierta, solera y forjados; ventanas (vidrio, marco, U, g); emplazamiento (zona climática DB-HE por provincia y altitud, norte, n50); el grosor de los muros sale de sus capas; U de cada elemento (DA DB-HE/1) |
 | Energía (CTE DB-HE, mensual) | ✅ envolvente leída del modelo (U·A + puentes térmicos ψ·L medidos), ventilación DB-HS 3 + infiltración n50, demanda mensual de calefacción y refrigeración (UNE-EN ISO 13790, clima de referencia del CTE, Anejo D) y comprobaciones DB-HE (U, K, q_sol;jul, n50) |
-| Exportación a EnergyPlus | ⏳ |
+| Exportación a EnergyPlus | ✅ `house.idf` (una zona, construcciones de las capas, ventanas, Anejo D, cargas ideales) + EPW del clima de referencia del CTE; perfil opcional `energyplus` de compose que lo simula y compara con el método mensual |
 | Acústica (CTE DB-HR) | ⏳ |
 | Luz natural | ⏳ |
 | Condensaciones | ⏳ |
@@ -1434,6 +1434,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
 | `energy_study` | estudio energético: demanda mensual de calefacción y refrigeración, pérdidas por elemento y comprobaciones del DB-HE con ✔/✘. Ver [Energía](#energía-cte-db-he-método-mensual) |
+| `export_energyplus` | `house.idf` (y el EPW de su zona si están los ficheros climáticos del CTE); `run: true` lo simula si EnergyPlus está instalado y compara con `energy_study`. Ver [EnergyPlus](#exportación-a-energyplus) |
 | `get_construction` | capas de cada elemento con su R y su U, ventanas (Uw, g), puertas y emplazamiento (zona climática); `materials: true` añade la biblioteca de materiales. Ver [Construcción](#construcción-y-emplazamiento) |
 | `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
 | `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms` (+ `language`: nombres de las habitaciones en `en` o `es`), `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
@@ -1915,7 +1916,8 @@ EPS, 24 cm de ladrillo perforado, 1,5 cm de yeso) R = 2,726 m²K/W → **U = 0,3
 de 10 × 8 m (B' = 4,44) con 5 cm de XPS (Ra = 1,47) → **U = 0,537 W/m²K**; ventana de referencia
 1,23 × 1,48 m, doble bajo emisivo (Ug 1,3) en PVC (Uf 1,8), 25 % de marco → **Uw = 1,63 W/m²K**.
 
-Datos: los climas de referencia del CTE (los ficheros `zonaXX.met` del DB-HE, 32 zonas), con
+Datos: los climas de referencia del CTE (los ficheros `zonaXX.met` del DB-HE, 32 zonas, el
+[zip oficial](https://www.codigotecnico.org/pdf/Documentos/HE/CTEdatosMET_20140418.zip)), con
 la temperatura y la humedad medias de cada mes y la radiación mensual por orientación
 (calculada por R. Villar, IETcc-CSIC, en `cteenergymodel`, licencia MIT), compactados en
 `blender/physics/climate_data.py` por `dev/make_cte_climate.py`.
@@ -1977,6 +1979,55 @@ las consignas (19 y 26 °C) y las ganancias internas (4,81 W/m²) del Anejo D.
 
 ```bash
 docker compose run --rm blender pytest tests/test_energy.py
+```
+
+### Exportación a EnergyPlus
+
+`blender/physics/energyplus.py` + `weather.py`, `export_energyplus` (MCP) y *exporta a
+EnergyPlus* (chat: adjunta `house.idf`). El IDF se escribe en Python puro; EnergyPlus **no** es
+una dependencia del servicio Celaut. Un perfil opcional de compose (`dev/energyplus/Dockerfile`:
+EnergyPlus 26.2 para CPU y el zip oficial de climas del CTE, ambos con sha256 fijado, 740 MB) lo
+simula:
+
+```bash
+docker compose --profile energyplus run --rm energyplus            # tests/test_energyplus.py, con las simulaciones
+docker compose --profile energyplus run --rm energyplus python3 -m blender.physics.energyplus examples/cottage.json /out/energyplus/cottage --run
+```
+
+* **Modelo**: una zona (como el método mensual). Muros exteriores de cada planta con sus
+  ventanas y puertas en su sitio, los dos faldones y los hastiales, el suelo de cada habitación
+  de la planta baja, y las partes sin planta encima o debajo como celdas; tabiques y forjados
+  como `InternalMass` (cuentan su inercia). Construcciones de las capas (`Material`,
+  `Material:AirGap`); los puentes térmicos del estudio mensual (Σψ·L) se suman a los muros
+  subiendo la conductividad de todas sus capas por un factor (mismo H_tr, misma masa); la
+  solera tiene la U de la tabla 3 del DA DB-HE/1 y el terreno la temperatura exterior del mes.
+  Ventanas `SimpleGlazingSystem` (Uw de cada ventana, SHGC = g·(1 − marco)). Termostato y
+  ganancias internas **hora a hora** del Anejo D (laborables y fines de semana), ventilación +
+  infiltración como en el método mensual, `IdealLoadsAirSystem`: su calor y frío sensibles
+  son la demanda.
+* **Clima**: el fichero `zonaXX.met` del CTE pasado a EPW (punto de rocío, radiación normal
+  directa, infrarroja del cielo; está en hora solar: el EPW lleva la zona horaria longitud/15
+  para que el sol caiga donde lo tienen los datos).
+
+**Comparación** (`out/energyplus/compare-*.json`, kWh/m²·año, calefacción / refrigeración):
+
+| Casa | Método mensual | EnergyPlus | Diferencia |
+|---|---|---|---|
+| caja `modern` 10 × 8, D3 | 103,4 / 7,7 | 77,4 / 13,9 | +34 % / −45 % |
+| caja, E1 | 134,5 / 0,0 | 103,7 / 1,5 | +30 % / — |
+| caja, B4 | 40,4 / 12,5 | 25,5 / 20,7 | +59 % / −40 % |
+| `cottage`, D3 | 96,6 / 10,1 | 71,9 / 18,3 | +34 % / −45 % |
+
+No se fuerza el acuerdo. La mayor parte de la diferencia en calefacción es **la radiación solar
+que absorben muros y cubierta**, que el método mensual no cuenta: con la absortividad solar de
+los opacos a 0,01, EnergyPlus da 98,9 kWh/m²·año de calefacción para el cottage en D3 (el
+mensual, 96,6: −2 %) y 4,9 de refrigeración. La refrigeración del mensual queda por encima de
+ese caso (no tiene la parada de la mañana del Anejo D) y por debajo del caso real (le faltan
+esas ganancias). Sumar las ganancias solares de los opacos al método mensual (UNE-EN ISO 13790,
+11.3.4) es el siguiente paso natural.
+
+```bash
+docker compose run --rm blender pytest tests/test_energyplus.py   # sin EnergyPlus: IDF y EPW
 ```
 
 ---

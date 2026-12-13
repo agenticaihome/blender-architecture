@@ -6,8 +6,9 @@ Sources:
 
 * ``t`` (mean dry-bulb temperature, deg C) and ``rh`` (mean relative humidity, %%) per month:
   averages of the hourly reference climate files of the CTE (``zonaXX.met``, "Archivos
-  climaticos CTE DB-HE", Ministerio de Fomento, version 2014-04-18), which DB-HE 2019 Anejo B
-  section 2 names as the reference climate of each climate zone.
+  climaticos CTE DB-HE", Ministerio de Fomento, version 2014-04-18: the zip
+  https://www.codigotecnico.org/pdf/Documentos/HE/CTEdatosMET_20140418.zip), which DB-HE 2019
+  Anejo B section 2 names as the reference climate of each climate zone.
 * ``rad``: mean monthly solar irradiation (direct + diffuse, kWh/m2 per month) on a vertical
   surface facing N, NE, E, SE, S, SW, W, NW and on a horizontal one (HZ), computed from the same
   files by R. Villar Burke (IETcc-CSIC) in cteenergymodel, ``bemodel/src/climatedata/

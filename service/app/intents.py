@@ -86,7 +86,7 @@ STUDIES = [
     ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
                      r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
                      r"la construccion de la casa|informe de construccion)\b"),
-    ("energy", r"\b(estudio energetico|estudio de energia|energia|energetic\w*|demanda|calefaccion|"
+    ("energy", r"(?<!energy)(?<!energy )\b(estudio energetico|estudio de energia|energia|energetic\w*|demanda|calefaccion|"
                r"refrigeracion|consumo|cuanto gasta|energy|heating|cooling|db-?he|eficiencia energetica)\b"),
 ]
 
@@ -175,13 +175,15 @@ class Understanding:
     notes: List[Tuple[str, str]] = field(default_factory=list)
     #: A study of the house to show: construction (layers and U values), ...
     study: Optional[str] = None
+    #: A file of the house to export: energyplus (house.idf).
+    export: Optional[str] = None
     focus: Optional[str] = None  # the room the message was last about
     raw: str = ""  # the text, for the sentences of a question
 
     def to_dict(self):
         other = {k: v for k, v in (("render", self.render), ("animate", self.animate),
                                    ("json", self.json), ("help", self.help), ("undo", self.undo),
-                                   ("study", self.study),
+                                   ("study", self.study), ("export", self.export),
                                    ("redo", self.redo)) if v}
         if self.notes:
             other["notes"] = [n[self.lang] for n in self.notes]
@@ -319,6 +321,8 @@ class RuleParser(Parser):
                 u.animate = "high"
             elif re.search(r"\b(normal|better|mejor)\b", low):
                 u.animate = "normal"
+        if re.search(r"\b(energy ?plus|e\+|idf)\b", low):
+            u.export = "energyplus"
         for study, pattern in STUDIES:
             if re.search(pattern, low):
                 u.study = study

@@ -89,9 +89,9 @@ def test_initialize_and_list_tools(session):
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
                      "add_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
                      "set_structure", "set_windows", "set_site", "render_house", "animate_house",
-                     "export_house"]
+                     "export_energyplus", "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[11:-3]:  # the tools of README 18 can render after the change
+    for name in names[11:-4]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -226,7 +226,7 @@ def test_structured_content_matches_the_output_schema(session):
              ("execute_commands", {"commands": [{"action": "add_door"}]}),
              ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1}),
              ("get_construction", {"materials": True}), ("set_insulation", {"thickness": 0.1}),
-             ("set_site", {"province": "Burgos"}), ("energy_study", {})]
+             ("set_site", {"province": "Burgos"}), ("energy_study", {}), ("export_energyplus", {})]
     for tool, arguments in calls:
         result = call(session, tool, **arguments)
         assert not result["isError"], (tool, result["content"][0]["text"])
@@ -432,3 +432,16 @@ def test_energy_study(session):
     better = call(session, "energy_study")["structuredContent"]
     assert better["heating_kwh_m2"] < burgos["heating_kwh_m2"]
     assert better["h_breakdown"]["wall"] < burgos["h_breakdown"]["wall"]
+
+
+def test_export_energyplus(session, monkeypatch):
+    call(session, "create_house", example="cottage")
+    result = call(session, "export_energyplus")
+    assert not result["isError"], result["content"][0]["text"]
+    data = result["structuredContent"]
+    assert data["zone"] == "D3" and data["run"] is None
+    text = open(data["files"]["idf"]).read()
+    assert text.startswith("Version,") and "ZoneHVAC:IdealLoadsAirSystem" in text
+    monkeypatch.setattr(server.energyplus, "available", lambda: False)
+    refused = call(session, "export_energyplus", run=True)
+    assert refused["isError"] and "not installed" in refused["content"][0]["text"]
