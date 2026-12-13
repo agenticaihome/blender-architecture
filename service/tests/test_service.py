@@ -9,7 +9,9 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sys
+import threading
 import time
 
 import grpc
@@ -552,3 +554,90 @@ def test_condensation_study_in_the_chat(architect):
     assert "barrera de vapor por dentro de" in turn.text and "pon barrera de vapor" not in turn.text.split("</h4>")[1]
     turn = say(architect, "condensation risk")
     assert "Condensation risk" in turn.text
+
+
+# -- the live editor (blender/live.py): the chat rebuilds the house in a running Blender ----------
+
+
+class EditorBlender:
+    """A live link whose requests a thread runs (in Blender: a timer on the main thread)."""
+
+    def __init__(self, house=None):
+        from blender import live
+
+        self.house, self.sets = house, 0
+        self.listener = live.Listener(self.handle, "127.0.0.1", 0, timeout=5.0).start()
+        self.address = "127.0.0.1:%d" % self.listener.address[1]
+        self.running = True
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        while self.running:
+            self.listener.pump()
+            time.sleep(0.01)
+
+    def handle(self, data):
+        if data["cmd"] == "get_house":
+            return {"ok": True, "house": self.house}
+        House.from_dict(data["house"]).validate()
+        self.house, self.sets = data["house"], self.sets + 1
+        return {"ok": True, "summary": "", "objects": 0, "seconds": 0.0}
+
+    def close(self):
+        self.running = False
+        self.listener.stop()
+
+
+def windows(house_dict):
+    return sum(len(f.get("windows", [])) for f in house_dict["floors"])
+
+
+def test_the_chat_changes_the_house_of_the_live_editor(tmp_path):
+    from blender import live
+
+    opened = House.load(os.path.join(REPO, "examples", "cottage.json")).to_dict()
+    editor = EditorBlender(opened)
+    pusher = live.Pusher(editor.address)
+    try:
+        a = Architect(FakeRenderer(str(tmp_path)), examples_dir=os.path.join(REPO, "examples"),
+                      editor=pusher)
+        assert editor.sets == 0  # a new conversation does not replace the editor's house
+        turn = say(a, "añade una ventana")
+        # the chat took the house the editor opened with, then added the window to it
+        assert turn.text.startswith("He tomado la casa del editor de Blender: 12 x 10 m")
+        assert a.house.name == House.from_dict(opened).name == "cottage"
+        assert windows(a.house.to_dict()) == windows(opened) + 1
+        # one rebuild in Blender: the window (the adopted house is not sent back)
+        assert pusher.wait(10) and editor.house == a.house.to_dict() and editor.sets == 1
+        say(a, "deshacer")  # undo is a change too
+        assert pusher.wait(10) and windows(editor.house) == windows(opened)
+        # the user loads another house in Blender: the next sentence starts from it
+        editor.house = House.load(os.path.join(REPO, "examples", "small_house.json")).to_dict()
+        turn = say(a, "add a window")
+        assert "Blender editor" in turn.text and a.house.name == House.from_dict(editor.house).name
+        assert pusher.wait(10) and windows(editor.house) == windows(
+            House.load(os.path.join(REPO, "examples", "small_house.json")).to_dict()) + 1
+        say(a, "undo")  # back to the house of Blender, then to the chat's own house
+        say(a, "undo")
+        assert pusher.wait(10) and House.from_dict(editor.house).name == "cottage"
+    finally:
+        pusher.close()
+        editor.close()
+
+
+def test_without_an_editor_the_chat_works_as_before(tmp_path):
+    from blender import live
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    pusher = live.Pusher("127.0.0.1:%d" % port)
+    try:
+        a = Architect(FakeRenderer(str(tmp_path)), examples_dir=os.path.join(REPO, "examples"),
+                      editor=pusher)
+        started = time.monotonic()
+        turn = say(a, "add a window")
+        assert time.monotonic() - started < 2 and turn.status == "completed"
+        assert "Blender editor" not in turn.text and windows(a.house.to_dict()) >= 1
+    finally:
+        pusher.close()

@@ -309,6 +309,7 @@ def test_stdio(tmp_path):
          "params": {"name": "modify_house", "arguments": {"floors": 2}}},
     ]
     env = dict(os.environ, WORK_DIR=str(tmp_path), REPO_DIR=REPO)
+    env.pop("EDITOR_ADDR", None)  # docker-compose.yml sets it: not the live editor of the user
     out = subprocess.run([sys.executable, SERVER], input="".join(json.dumps(m) + "\n" for m in messages)
                          + "not json\n", capture_output=True, text=True, env=env, timeout=60)
     replies = [json.loads(line) for line in out.stdout.splitlines()]
@@ -484,3 +485,26 @@ def test_condensation_study_and_vapour_barrier(session):
     assert not result["isError"], result["content"][0]["text"]
     after = call(session, "condensation_study")["structuredContent"]
     assert after["interstitial"]["roof"]["pass"] and after["interstitial"]["roof"]["max_g_m2"] == 0
+
+
+def test_the_tools_change_the_house_of_the_live_editor(tmp_path):
+    """Every session shares one live.Pusher: the editor shows the house of the last change."""
+    from blender import live
+
+    got = {}
+    listener = live.Listener(lambda d: got.update(d) or {"ok": True, "house": None, "summary": ""},
+                             "127.0.0.1", 0, timeout=5.0).start()
+    stop = threading.Event()
+    threading.Thread(target=lambda: [listener.pump() or stop.wait(0.01) for _ in iter(stop.is_set, True)],
+                     daemon=True).start()
+    pusher = live.Pusher("127.0.0.1:%d" % listener.address[1])
+    try:
+        session = server.HouseSession(FakeRenderer(str(tmp_path)), os.path.join(REPO, "examples"), pusher)
+        result = call(session, "add_window")
+        assert not result["isError"]
+        assert pusher.wait(10) and got["cmd"] == "set_house"
+        assert got["house"] == result["structuredContent"]["house"]
+    finally:
+        pusher.close()
+        stop.set()
+        listener.stop()

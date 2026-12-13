@@ -1,4 +1,4 @@
-"""Operators: Generate, Load JSON, Save JSON, Clear."""
+"""Operators: Generate, Load JSON, Save JSON, Clear, Live Link."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ import os
 import traceback
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import IntProperty, StringProperty
 from bpy.types import Operator
 
+from .. import live
 from ..geometry import common, generator
 from ..model import House, ValidationError
 from . import scene_manager
@@ -147,11 +148,35 @@ class AIG_OT_clear_house(Operator):
         return {"FINISHED"}
 
 
+class AIG_OT_live_link(Operator):
+    bl_idname = "aig.live_link"
+    bl_label = "Live Link"
+    bl_description = ("Start or stop the live link: the chat and the MCP tools send their house "
+                      "here and it is rebuilt in this scene (blender/live.py)")
+    bl_options = {"REGISTER"}
+
+    port: IntProperty(name="Port", default=live.PORT, min=1, max=65535)
+
+    def execute(self, context):
+        if live.running():
+            live.stop()
+            self.report({"INFO"}, "Live link stopped")
+        else:
+            try:
+                host, port = live.start(port=self.port)
+            except OSError as exc:
+                self.report({"ERROR"}, f"Live link: {exc}")
+                return {"CANCELLED"}
+            self.report({"INFO"}, f"Live link on {host}:{port}")
+        return {"FINISHED"}
+
+
 _CLASSES = (
     AIG_OT_generate_house,
     AIG_OT_load_json,
     AIG_OT_save_json,
     AIG_OT_clear_house,
+    AIG_OT_live_link,
 )
 
 
@@ -161,5 +186,6 @@ def register() -> None:
 
 
 def unregister() -> None:
+    live.stop()
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

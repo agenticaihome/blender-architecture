@@ -227,6 +227,8 @@ T = {
                "Emplazamiento: zona climática %s%s, norte a %s°. Las U siguen el DA DB-HE/1 del CTE y son "
                "estimaciones, no una comprobación certificada del CTE."),
     "loaded": ("Loaded the house JSON: %s.", "He cargado el JSON de la casa: %s."),
+    "from_editor": ("I took the house of the Blender editor: %s.",
+                    "He tomado la casa del editor de Blender: %s."),
     "badjson": ("That JSON is not a house I can build: %s.", "Ese JSON no es una casa que pueda construir: %s."),
     "rendering": ("Rendering %s (%s, %dx%d, %d samples)...\n", "Renderizando %s (%s, %dx%d, %d muestras)...\n"),
     "rendered": ("Rendered in %.0f s.", "Renderizado en %.0f s."),
@@ -275,16 +277,49 @@ def g(value):
 class Architect:
     """`answer(turn)` for `chat.Chat`. Keeps the house of the instance."""
 
-    def __init__(self, renderer, examples_dir=None, parser=None):
+    def __init__(self, renderer, examples_dir=None, parser=None, editor=None):
         self.renderer = renderer
+        # the live editor (docker compose --profile editor; blender/live.py): a live.Pusher that
+        # gets every new house. main.py and mcp/server.py pass one when $EDITOR_ADDR is set.
+        self.editor = editor
         self.examples = examples_dir or os.environ.get(
             "EXAMPLES_DIR", os.path.join(os.environ.get("REPO_DIR", "/opt/blender-architecture"), "examples"))
-        self.house = House.simple(width=10.0, depth=8.0, floors=1, name="house")
-        self.house.validate()
+        # not through the setter: a new conversation does not replace the house of the editor;
+        # it takes the editor's house before its first change (from_editor)
+        self._house = House.simple(width=10.0, depth=8.0, floors=1, name="house")
+        self._house.validate()
         self.history = cmds.History()
         self.parser = parser or intents.RuleParser()  # see intents.Parser: another one plugs in here
         self.focus = None  # the room the conversation was last about ("ponle una puerta")
         self.lang = 0
+
+    @property
+    def house(self):
+        return self._house
+
+    @house.setter
+    def house(self, value):
+        # every change of the house goes through here (execute, undo, redo): the editor follows
+        self._house = value
+        if self.editor is not None:
+            self.editor.push(value.to_dict())
+
+    def from_editor(self):
+        """Adopt the house of the live editor when it is not the one we sent (the house it opened
+        with, or the user changed it there: the add-on panel, Load JSON): one undo step, before
+        the chat or a tool changes the house again.
+        Return True if the house changed."""
+        if self.editor is None:
+            return False
+        theirs = self.editor.pull()
+        if theirs is None:
+            return False
+        self.editor.adopted(theirs)  # no need to send it back
+        try:
+            self.execute([{"action": "set_house_json", "house": theirs}])
+        except cmds.CommandError:
+            return False
+        return True
 
     # -- text helpers ---------------------------------------------------------
 
@@ -539,7 +574,10 @@ class Architect:
         text = turn.user_text.strip()
         low = fold(text)
         self.lang = language(text, self.lang)
+        taken = self.summary() if self.from_editor() else None  # the editor's house, before the change
         plan = self.read(text, low)
+        if taken:
+            plan.setdefault("notes", []).insert(0, self.t("from_editor", taken))
         lines = []
         if plan.get("question"):
             q = plan["question"]
