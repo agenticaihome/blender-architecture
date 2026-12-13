@@ -34,7 +34,7 @@
                     "tags": [
                         "mcp"
                     ],
-                    "prose": "blender-architecture for agents: an MCP server (Model Context Protocol, Streamable HTTP with JSON answers, endpoint /mcp, protocol versions 2024-11-05 to 2025-11-25) with the tools of a parametric house: create and change it (rooms, walls, doors, windows, gable roof, terrain, trees, construction layers and site), several structured commands all or nothing, a rule parser that turns an English or Spanish sentence into those commands (interpret), undo and redo, building-physics studies (CTE DB-HE energy, DB-HR acoustics, daylight, condensation), and headless Blender 5.1 on the CPUs of the node: a render (PNG, .blend, glTF), the construction video (MP4), an EnergyPlus model. One house per MCP session. No AI model and no network. Source: https://github.com/incubadora-de-servicios/blender-architecture"
+                    "prose": "blender-architecture for agents: an MCP server (Model Context Protocol, Streamable HTTP with JSON answers, endpoint /mcp, protocol versions 2024-11-05 to 2025-11-25) with the tools of a parametric house: create and change it (rooms, walls, doors, windows, gable roof, terrain, trees, construction layers and site), several structured commands all or nothing, a rule parser that turns an English or Spanish sentence into those commands (interpret), undo and redo, building-physics studies (CTE DB-HE energy, DB-HR acoustics, daylight, condensation), and headless Blender 5.1 on the CPUs of the node: a render (PNG, .blend, glTF), the construction video (MP4), an EnergyPlus model. One MCP session at a time per instance (the instance has one editor, one house): a second initialize gets an error until the first session is closed (DELETE /mcp) or idle for MCP_SESSION_TIMEOUT seconds (600). No AI model and no network. Source: https://github.com/incubadora-de-servicios/blender-architecture"
                 }
             ]
         },
@@ -50,7 +50,7 @@
                         "web",
                         "novnc"
                     ],
-                    "prose": "blender-architecture for humans: a web page with the whole Blender 5.1 window (the GUI on a virtual display, OpenGL on the CPU, through noVNC: HTTP files and a WebSocket on /novnc/websockify), its add-on and the house of the MCP sessions, rebuilt live after each tool call; the page also lists the renders, videos and exports of the instance (/out/). Open / in a browser. No password: reach it only through a tunnel of the node."
+                    "prose": "blender-architecture for humans: a web page with the whole Blender 5.1 window (the GUI on a virtual display, OpenGL on the CPU, through noVNC: HTTP files and a WebSocket on /novnc/websockify), its add-on, Home Builder 5 and the house of the MCP session, rebuilt live after each tool call; a command box (a sentence in Spanish or English -> the rule parser -> structured commands on that house, undo and redo); the renders, videos and exports of the instance (/out/). Open / in a browser. No password: whoever reaches this slot (a tunnel of the node with the instance token, or its port) uses the editor."
                 }
             ]
         }

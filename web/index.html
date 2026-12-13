@@ -5,19 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>blender-architecture</title>
 <!-- The web of the humans: the Blender window of the editor (noVNC, proxied by web/gateway.py
-     on /novnc/) as the whole page, and a panel with the renders and exports in ./out. The
-     agents change the same house with the MCP tools: each change is rebuilt in this Blender
-     (blender/live.py), and what is changed here is what the next tool starts from. -->
+     on /novnc/) as the whole page, a command box (a sentence in Spanish or English -> the rule
+     parser -> structured commands, POST api/command; only its last two answers stay) and a
+     panel with the renders and exports in ./out. The agents change the same house with the MCP
+     tools: each change is rebuilt in this Blender (blender/live.py), and what is changed here is
+     what the next tool starts from. -->
 <style>
   * { box-sizing: border-box; }
   html, body { height:100%; margin:0; font:14px/1.4 system-ui, sans-serif; background:#2b2b2b; color:#ddd; }
-  body { display:grid; grid-template-rows:auto 1fr; }
-  header { display:flex; gap:16px; align-items:center; padding:6px 12px; background:#1f1f1f; border-bottom:1px solid #111; }
-  header h1 { font-size:15px; margin:0; font-weight:600; }
-  .st { color:#aaa; font-size:12px; display:flex; gap:6px; align-items:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  body { display:grid; grid-template-rows:auto 1fr; grid-template-columns:minmax(0, 1fr); }
+  header { display:flex; gap:16px; align-items:center; padding:6px 12px; background:#1f1f1f; border-bottom:1px solid #111; min-width:0; }
+  header h1 { font-size:15px; margin:0; font-weight:600; white-space:nowrap; }
+  .st { color:#aaa; font-size:12px; display:flex; gap:6px; align-items:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 0; }
+  .st span:last-child { overflow:hidden; text-overflow:ellipsis; }
   .dot { width:9px; height:9px; border-radius:50%; background:#a33; display:inline-block; flex:none; }
   .dot.on { background:#6a4; } .dot.unknown { background:#777; }
-  header .right { margin-left:auto; display:flex; gap:12px; align-items:center; }
+  header .right { margin-left:auto; display:flex; gap:12px; align-items:center; white-space:nowrap; flex:none; }
   header a, header button { color:#9bc4ff; font-size:12px; background:none; border:0; cursor:pointer; padding:0; font-family:inherit; }
   header button.new { color:#ffd27a; }
   #main { display:grid; grid-template-columns:1fr 0; min-height:0; }
@@ -34,6 +37,20 @@
   .run img, .run video { width:100%; display:block; border-radius:3px; background:#111; margin-bottom:4px; }
   .run .links a { color:#9bc4ff; font-size:12px; margin-right:10px; }
   .hint { color:#888; font-size:12px; }
+  /* the command box: one line in the header, its last answers over the top of Blender */
+  #cmd { display:flex; gap:4px; align-items:center; flex:0 1 520px; min-width:220px; }
+  #cmd.hidden { display:none; }
+  #cmd input { flex:1; min-width:0; background:#111; color:#eee; border:1px solid #444; border-radius:4px; padding:4px 8px; font:13px system-ui, sans-serif; }
+  #cmd input:focus { outline:none; border-color:#5b8bd0; }
+  #cmd button, #answers button { background:#333; color:#ddd; border:1px solid #484848; border-radius:4px; padding:3px 8px; font:12px system-ui, sans-serif; cursor:pointer; }
+  #cmd button:disabled { opacity:.45; cursor:default; }
+  #answers { position:absolute; top:6px; left:50%; transform:translateX(-50%); width:min(600px, 94%); display:flex; flex-direction:column; gap:6px; pointer-events:none; z-index:2; }
+  .ans { pointer-events:auto; background:rgba(24,24,24,.94); border:1px solid #444; border-left:3px solid #6a4; border-radius:5px; padding:6px 28px 6px 10px; font-size:12px; position:relative; box-shadow:0 2px 8px rgba(0,0,0,.4); }
+  .ans.err { border-left-color:#c55; } .ans.ask { border-left-color:#e0b050; } .ans.old { opacity:.6; }
+  .ans .said { color:#fff; margin-bottom:2px; }
+  .ans code { color:#b8d4ff; font-size:11px; word-break:break-word; }
+  .ans .x { position:absolute; right:4px; top:3px; border:0 !important; background:none !important; color:#999 !important; font-size:14px !important; padding:0 4px !important; }
+  .ans .opts { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
 </style>
 </head>
 <body>
@@ -41,7 +58,14 @@
   <h1>blender-architecture</h1>
   <span class="st" title="el enlace en vivo del Blender del editor (blender/live.py)"><span id="bdot" class="dot"></span><span id="blender">Blender…</span></span>
   <span class="st" id="mcpst"><span id="mdot" class="dot unknown"></span><span id="mcp">MCP…</span></span>
+  <form id="cmd" autocomplete="off" title="Una orden en español o en inglés: el analizador de reglas la convierte en comandos y el Blender de abajo se reconstruye">
+    <input id="say" name="say" maxlength="2000" placeholder="Orden: añade una ventana a la cocina · add 3 trees" aria-label="orden">
+    <button id="go" type="submit">Hacer</button>
+    <button id="undo" type="button" title="deshacer (el último cambio de la casa, también el de un agente)" disabled>↶</button>
+    <button id="redo" type="button" title="rehacer" disabled>↷</button>
+  </form>
   <span class="right">
+    <button id="cmdtoggle" title="mostrar u ocultar la caja de órdenes">Órdenes</button>
     <button id="toggle" title="renders y exportaciones en ./out">Ficheros</button>
     <a id="full" target="_blank">Blender a pantalla completa</a>
   </span>
@@ -49,6 +73,7 @@
 <div id="main">
   <div id="view">
     <iframe id="vnc" title="Blender" allow="clipboard-read; clipboard-write"></iframe>
+    <div id="answers" aria-live="polite"></div>
     <div id="off"><div>El editor no está en marcha.<br><br><code>docker compose --profile editor up</code><br><br><span id="why" class="hint"></span></div></div>
   </div>
   <aside id="panel">
@@ -108,8 +133,64 @@ document.getElementById("toggle").addEventListener("click", () => {
   document.getElementById("toggle").classList.remove("new");
 });
 
-status(); files();
-setInterval(status, 3000); setInterval(files, 4000);
+// the command box: a sentence -> api/command (the MCP server's rule parser and executor, on the
+// house of the active agent session); the last two answers stay over Blender, nothing more
+const box = document.getElementById("cmd"), input = document.getElementById("say");
+const answers = document.getElementById("answers");
+let sending = false;
+function history(h) {
+  if (!h) return;
+  const u = document.getElementById("undo"), r = document.getElementById("redo");
+  u.disabled = !h.undo; r.disabled = !h.redo;
+  u.title = h.undo ? `deshacer: ${h.last}` : "nada que deshacer";
+  r.title = h.redo ? `rehacer: ${h.next}` : "nada que rehacer";
+}
+function show(a) {
+  const card = document.createElement("div");
+  const kind = a.error ? "err" : a.question ? "ask" : "";
+  card.className = "ans " + kind;
+  const said = a.text ? `<div class="said">“${esc(a.text)}”</div>` : "";
+  const cmds = (a.commands || []).length ? `<div><code>${esc(a.commands.map(c => JSON.stringify(c)).join("  "))}</code></div>` : "";
+  const what = a.error ? `<div>✗ ${esc(a.error)}</div>`
+    : a.question ? `<div>? ${esc(a.question.text)}</div>`
+    : (a.changes || []).length ? `<div>✓ ${esc(a.changes.join(" · "))}</div>` : "";
+  const notes = (a.notes || []).map(n => `<div class="hint">${esc(n)}</div>`).join("");
+  const shot = a.render ? `<div>✓ render ${esc(a.render.quality)} ${esc(a.render.seconds)} s (Ficheros)</div>` : "";
+  const sum = a.summary && !a.error && !a.question ? `<div class="hint">${esc(a.summary)}${a.agent ? " · con la sesión del agente" : ""}</div>` : "";
+  card.innerHTML = `<button class="x" title="cerrar">×</button>${said}${cmds}${what}${shot}${notes}${sum}` +
+    (a.question ? `<div class="opts">${a.question.options.map((o, i) => `<button data-i="${i}">${esc(o.label)}</button>`).join("")}</div>` : "");
+  card.querySelector(".x").onclick = () => card.remove();
+  if (a.question) card.querySelectorAll(".opts button").forEach(b => b.onclick = () => { card.remove(); send({text: a.question.options[+b.dataset.i].say}); });
+  for (const old of answers.querySelectorAll(".ans")) old.classList.add("old");
+  answers.prepend(card);
+  while (answers.children.length > 2) answers.lastChild.remove();
+}
+async function send(body) {
+  if (sending) return;
+  sending = true; document.getElementById("go").disabled = true;
+  try {
+    const r = await fetch("api/command", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const a = await r.json();
+    show(a); history(a.history);
+    if (!a.error && !a.question && body.text) input.value = "";
+    status();
+  } catch (e) {
+    show({text: body.text, error: "sin respuesta del servidor: " + e});
+  } finally {
+    sending = false; document.getElementById("go").disabled = false; input.focus();
+  }
+}
+box.addEventListener("submit", e => { e.preventDefault(); const t = input.value.trim(); if (t) send({text: t}); });
+document.getElementById("undo").onclick = () => send({undo: 1});
+document.getElementById("redo").onclick = () => send({redo: 1});
+document.getElementById("cmdtoggle").onclick = () => { box.classList.toggle("hidden"); if (box.classList.contains("hidden")) answers.innerHTML = ""; };
+// the undo/redo buttons follow the history (an agent's change too)
+async function refreshHistory() {
+  try { const r = await fetch("api/command", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); if (r.ok) history((await r.json()).history); } catch (e) {}
+}
+
+status(); files(); refreshHistory();
+setInterval(status, 3000); setInterval(files, 4000); setInterval(refreshHistory, 5000);
 </script>
 </body>
 </html>

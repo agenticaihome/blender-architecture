@@ -4,17 +4,25 @@ One port (Python standard library only) gives the browser:
 
     GET  /                     the page (web/index.html): the Blender window of the editor, full
                                page, with a panel of the renders and exports in ./out
-    GET  /novnc/<path>         the noVNC of the editor (EDITOR_NOVNC, host:port of websockify):
-                               its files and, with Upgrade: websocket, the VNC stream. Proxied, so
-                               the page, Blender and the files share one port (a Celaut slot, an
-                               ssh -L, a `nodo tunnel`)
+    GET  /novnc/<path>         the noVNC of the editor: its files from NOVNC_DIR (the novnc
+                               package, /usr/share/novnc; else proxied from websockify) and, with
+                               Upgrade: websocket, the VNC stream of websockify (EDITOR_NOVNC,
+                               host:port). So the page, Blender and the files share one port (a
+                               Celaut slot, an ssh -L, a `nodo tunnel`) and the browser keeps its
+                               connections: through a `nodo tunnel` each TCP connection is a new
+                               stream that the node opens and charges
+    POST /api/command          the command box: {"text": "añade una ventana a la cocina"} or
+                               {"undo": 1} / {"redo": 1}, passed to the MCP server (POST /human
+                               with $HUMAN_TOKEN): the rule parser (interpret), then the commands
+                               (execute_commands) on the house of the active MCP session, which
+                               the editor's Blender rebuilds
     GET  /api/status           the live link of the editor's Blender (EDITOR_ADDR, blender/live.py)
                                and whether the MCP server (MCP_ADDR) is up
     GET  /api/files            the newest folders of ./out with their files (PNG, MP4, glTF, ...)
     GET  /out/<path>           a file of ./out (read only; byte ranges for the <video>) or a folder
 
-    EDITOR_ADDR=editor:9876 EDITOR_NOVNC=editor:6080 MCP_ADDR=mcp:8765 OUT_DIR=./out \\
-        WEB_PORT=8080 python3 web/gateway.py
+    NOVNC_DIR=/usr/share/novnc EDITOR_ADDR=editor:9876 EDITOR_NOVNC=editor:6080 MCP_ADDR=mcp:8765 HUMAN_TOKEN=... \\
+        OUT_DIR=./out WEB_PORT=8080 python3 web/gateway.py
 """
 
 import html
@@ -26,6 +34,8 @@ import re
 import socket
 import sys
 import threading
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
@@ -72,6 +82,27 @@ def mcp_status():
         return {"ok": False, "url": url, "error": str(error)}
 
 
+def command(body):
+    """The command box -> the MCP server (POST /human): (HTTP status, answer)."""
+    address, token = env("MCP_ADDR"), env("HUMAN_TOKEN")
+    if not address or not token:
+        return 503, {"error": "the command box needs MCP_ADDR and HUMAN_TOKEN"}
+    host, port = live.parse_address(address)
+    request = urllib.request.Request("http://%s:%d/human" % (host, port), data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-Human-Token": token})
+    try:
+        # a sentence may ask for a render ("render"): a draft takes seconds, a high one minutes
+        with urllib.request.urlopen(request, timeout=900) as response:
+            return 200, json.loads(response.read())
+    except urllib.error.HTTPError as problem:
+        try:
+            return problem.code, json.loads(problem.read())
+        except ValueError:
+            return problem.code, {"error": "the MCP server answered %d" % problem.code}
+    except (OSError, ValueError) as problem:
+        return 502, {"error": "the MCP server (%s) does not answer: %s" % (address, problem)}
+
+
 def list_files(root, limit=FOLDERS):
     """The folders of ``root`` that hold shown files, the newest first, with their files."""
     folders = []
@@ -105,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         log.debug("%s " + fmt, self.address_string(), *args)
 
-    def reply(self, status, body, mime="application/json; charset=utf-8", headers=()):
+    def reply(self, status, body, mime="application/json; charset=utf-8", headers=(), cache="no-store"):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
@@ -113,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -128,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/editor":  # the page of PR #20: Blender is the page now
             return self.reply(301, b"", headers=[("Location", "/")])
         if path == "/novnc" or path.startswith("/novnc/"):
+            if self.headers.get("Upgrade", "").lower() != "websocket" and self.novnc_file(path):
+                return None
             return self.proxy()
         if path == "/api/status":
             return self.reply(200, {"editor": editor_status(), "mcp": mcp_status()})
@@ -139,7 +172,47 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path != "/api/command":
+            return self.reply(404, {"error": "not found"})
+        # only this page: a page of another site cannot send JSON here without a CORS preflight
+        # (which gets no answer), and its Origin is not this host
+        origin = self.headers.get("Origin")
+        if origin and origin.split("://", 1)[-1].rstrip("/") != self.headers.get("Host", ""):
+            return self.reply(403, {"error": "origin not allowed"})
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            return self.reply(415, {"error": "send application/json"})
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(size) if 0 < size <= 65536 else b"x")
+        except ValueError:
+            return self.reply(400, {"error": "a JSON object: {\"text\"} or {\"undo\": 1} or {\"redo\": 1}"})
+        if not isinstance(body, dict):
+            return self.reply(400, {"error": "a JSON object"})
+        status, answer = command({k: body[k] for k in ("text", "undo", "redo") if k in body})
+        self.reply(status, answer)
+
     # -- noVNC of the editor -------------------------------------------------------------------
+
+    def novnc_file(self, path):
+        """Serve /novnc/<file> from NOVNC_DIR (kept connection, cached); False to proxy it."""
+        root = env("NOVNC_DIR", "/usr/share/novnc")
+        if not root or not os.path.isfile(os.path.join(root, "vnc.html")):
+            return False
+        root = os.path.realpath(root)
+        rel = unquote(path[len("/novnc"):]).lstrip("/") or "vnc.html"
+        target = os.path.realpath(os.path.join(root, rel))
+        if not target.startswith(root + os.sep) or not os.path.isfile(target):
+            self.reply(404, {"error": "not found"})
+            return True
+        with open(target, "rb") as handle:
+            body = handle.read()
+        mime = self.mime(target)
+        if mime.startswith("text/") or mime in ("application/javascript", "image/svg+xml"):
+            mime += "; charset=utf-8"
+        self.reply(200, body, mime, cache="max-age=3600")
+        return True
 
     def proxy(self):
         """/novnc/<path> -> http://EDITOR_NOVNC/<path>: one request, or a WebSocket kept open.
@@ -241,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
             return "application/x-blender"
         if name.endswith((".idf", ".epw", ".err")):
             return "text/plain; charset=utf-8"
+        if name.endswith((".js", ".mjs")):  # a module script needs a JavaScript type
+            return "application/javascript"
         return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 

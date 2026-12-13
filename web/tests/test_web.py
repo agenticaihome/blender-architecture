@@ -199,6 +199,7 @@ class FakeNoVNC:
 def test_novnc_files_and_websocket_go_through_the_gateway(web, monkeypatch):
     fake = FakeNoVNC()
     monkeypatch.setenv("EDITOR_NOVNC", fake.address)
+    monkeypatch.setenv("NOVNC_DIR", "")  # no novnc package here: the files come from websockify
     try:
         status, headers, body = get(web + "/novnc/vnc.html?autoconnect=1")
         assert (status, body) == (200, b"<html>noVNC /vnc.html?autoconnect=1</html>")
@@ -226,7 +227,42 @@ def test_novnc_files_and_websocket_go_through_the_gateway(web, monkeypatch):
         fake.close()
 
 
+def test_novnc_files_from_the_package_on_kept_connections(web, monkeypatch, tmp_path):
+    """The files of noVNC come from NOVNC_DIR on one kept connection (a `nodo tunnel` opens
+    and charges a stream per TCP connection); only the WebSocket goes to websockify."""
+    (tmp_path / "app").mkdir()
+    (tmp_path / "vnc.html").write_text("<html>vnc</html>")
+    (tmp_path / "app" / "ui.js").write_text("export default 1;")
+    (tmp_path.parent / "secret.txt").write_text("no")
+    monkeypatch.setenv("NOVNC_DIR", str(tmp_path))
+    monkeypatch.delenv("EDITOR_NOVNC", raising=False)  # not needed for the files
+    import http.client
+    host, port = web.rsplit("/", 1)[1].split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=10)
+    try:
+        socks = set()
+        for path, want, mime in (("/novnc/vnc.html?autoconnect=1", b"<html>vnc</html>", "text/html"),
+                                 ("/novnc/app/ui.js", b"export default 1;", "application/javascript"),
+                                 ("/novnc/", b"<html>vnc</html>", "text/html")):
+            conn.request("GET", path)
+            response = conn.getresponse()
+            assert (response.status, response.read()) == (200, want)
+            assert response.getheader("Content-Type").startswith(mime)
+            assert response.getheader("Cache-Control") == "max-age=3600" and not response.will_close
+            socks.add(id(conn.sock))
+        assert len(socks) == 1  # one TCP connection for all
+        for bad in ("/novnc/../secret.txt", "/novnc/%2e%2e/secret.txt", "/novnc/app/nope.js"):
+            conn.request("GET", bad)
+            response = conn.getresponse()
+            assert response.status == 404 and b"no" != response.read()
+    finally:
+        conn.close()
+    # the WebSocket still needs the editor
+    assert get(web + "/novnc/websockify", {"Upgrade": "websocket"})[0] == 503
+
+
 def test_novnc_without_the_editor(web, monkeypatch):
+    monkeypatch.setenv("NOVNC_DIR", "")
     monkeypatch.delenv("EDITOR_NOVNC", raising=False)
     assert get(web + "/novnc/vnc.html")[0] == 503
     with socket.socket() as s:
@@ -235,3 +271,83 @@ def test_novnc_without_the_editor(web, monkeypatch):
     monkeypatch.setenv("EDITOR_NOVNC", "127.0.0.1:%d" % port)  # nobody listens there
     status, _, body = get(web + "/novnc/vnc.html")
     assert status == 502 and b"not running" in body
+
+
+# -- the command box (POST /api/command -> the MCP server's POST /human) ------------------------
+
+
+class FakeMCP:
+    """The /human of the MCP server as the gateway sees it: it echoes what it got."""
+
+    def __init__(self):
+        self.got = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.got.append((self.path, self.headers.get("X-Human-Token"), body))
+                ok = self.headers.get("X-Human-Token") == "t0k"
+                data = json.dumps({"text": body.get("text", ""), "commands": [{"action": "add_tree", "count": 3}],
+                                   "changes": ["3 trees"], "history": {"undo": 1, "redo": 0}}
+                                  if ok else {"error": "token"}).encode()
+                self.send_response(200 if ok else 403)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.address = "127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def send(url, body, **headers):
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    request = urllib.request.Request(url + "/api/command", data=data, method="POST",
+                                     headers=dict({"Content-Type": "application/json"}, **headers))
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def test_the_command_box_goes_to_the_mcp_server(web, monkeypatch):
+    fake = FakeMCP()
+    monkeypatch.setenv("MCP_ADDR", fake.address)
+    monkeypatch.setenv("HUMAN_TOKEN", "t0k")
+    try:
+        status, answer = send(web, {"text": "añade 3 árboles", "extra": 1})
+        assert status == 200 and answer["changes"] == ["3 trees"] and answer["history"]["undo"] == 1
+        assert fake.got[-1] == ("/human", "t0k", {"text": "añade 3 árboles"})  # only text/undo/redo
+        assert send(web, {"undo": 1})[0] == 200 and fake.got[-1][2] == {"undo": 1}
+        # the page of another site: its Origin is not this host
+        host = web.split("://", 1)[1]
+        assert send(web, {"text": "x"}, Origin="http://evil.example")[0] == 403
+        assert send(web, {"text": "x"}, Origin="http://" + host)[0] == 200
+        assert send(web, {"text": "x"}, **{"Content-Type": "text/plain"})[0] == 415
+        assert send(web, b"not json")[0] == 400
+        assert send(web, [1, 2])[0] == 400
+        monkeypatch.setenv("HUMAN_TOKEN", "wrong")
+        assert send(web, {"text": "x"}) == (403, {"error": "token"})  # the MCP server's answer
+    finally:
+        fake.close()
+    status, answer = send(web, {"text": "x"})
+    assert status == 502 and "does not answer" in answer["error"]
+    monkeypatch.delenv("HUMAN_TOKEN")
+    assert send(web, {"text": "x"})[0] == 503
+    assert get(web + "/api/command")[0] == 404
+
+
+def test_the_page_has_the_command_box(web):
+    body = get(web + "/")[2]
+    assert b'id="cmd"' in body and b"api/command" in body and b'id="undo"' in body and b'id="redo"' in body
