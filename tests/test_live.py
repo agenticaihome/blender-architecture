@@ -1,5 +1,5 @@
 """The live link (blender/live.py) with no Blender: the socket protocol, the queue that Blender's
-main thread runs, and the Pusher of the chat and the MCP server.
+main thread runs, and the Pusher of the MCP server.
 
 The Blender side (the real generator behind the link) is tests/test_live_in_blender.py.
 """
@@ -149,6 +149,19 @@ def test_pull_returns_only_a_house_the_editor_changed(blender):
     pusher.close()
 
 
+def test_pull_with_mine_gives_the_house_another_session_sent(blender):
+    """The Pusher is shared by the sessions of a server: what the session before sent is
+    "ours" for the Pusher, but new for the next session (or the web's command box)."""
+    pusher = live.Pusher(blender.address)
+    small = House.load(os.path.join(EXAMPLES, "small_house.json")).to_dict()
+    cottage = House.load(os.path.join(EXAMPLES, "cottage.json")).to_dict()
+    pusher.push(cottage)  # the first session's last house
+    assert pusher.wait(10)
+    assert pusher.pull() is None and pusher.pull(mine=cottage) is None
+    assert pusher.pull(mine=small) == cottage  # a new session, with its default house
+    pusher.close()
+
+
 def test_pull_without_an_editor_is_quick():
     pusher = live.Pusher("127.0.0.1:%d" % free_port())
     started = time.monotonic()
@@ -172,7 +185,7 @@ def test_parse_address():
 
 def test_pull_ignores_the_editor_while_our_house_is_on_its_way(blender):
     """A get_house answered before our set_house reached Blender returns a stale house: the
-    chat must not adopt it (that would undo its own change)."""
+    MCP session must not adopt it (that would undo its own change)."""
     slow = blender.handle
 
     def handle(data):

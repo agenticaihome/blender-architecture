@@ -217,7 +217,7 @@ TOOLS = [
      "outputSchema": FILES_OUT},
 ]
 # -- the tools of README section 18: rooms, walls, openings, roof, environment ----------------
-# They call blender.model.edits (the same functions as the sentences of the chat) through
+# They call blender.model.edits (the same functions as the sentences of app/intents.py) through
 # the executor of the commands (app/commands.py): the change is kept only if House.validate()
 # passes, and undo goes back.
 
@@ -487,7 +487,7 @@ TOOLS[_at:_at] = [
          "render": RENDER}, "required": ["commands"], "additionalProperties": False},
      "outputSchema": COMMAND_TOOLS_OUT},
     {"name": "interpret", "title": "Interpret a sentence",
-     "description": "What the natural language parser of the chat understands of a sentence "
+     "description": "What the natural language parser (app/intents.py, rules, no AI model) understands of a sentence "
                     "(English or Spanish), without changing the house: the intents, the "
                     "structured commands (for execute_commands), or the question it would ask "
                     "when the sentence is ambiguous.",

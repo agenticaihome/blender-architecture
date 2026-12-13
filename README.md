@@ -932,11 +932,16 @@ Principios:
 
 ## Milestone 6 — UX
 
-* [ ] Custom Blender UI
-* [ ] Drag & drop walls
-* [ ] Visual room creation
-* [ ] AI chat panel
-* [ ] Style selector
+Sin chat (diciembre de 2026): la UX es la de la web, que es Blender en el navegador, y la del
+addon dentro de ese Blender; los agentes usan el MCP. Cada punto se hace en el addon (o en la
+página) y se ve igual en un Blender de escritorio con el addon.
+
+* [ ] Custom Blender UI (el panel AI GLADE del addon en el editor de la web)
+* [ ] Drag & drop walls (operadores modales del addon en el Blender de la web)
+* [ ] Visual room creation (ídem)
+* [x] ~~AI chat panel~~ → la **caja de órdenes** de la web: una frase en español o inglés →
+  `interpret` → `execute_commands` en la casa abierta, con deshacer / rehacer; no es un chat
+* [ ] Style selector (en el panel del addon; ya se puede decir "estilo medieval" en la caja de órdenes)
 
 ---
 
@@ -1174,6 +1179,8 @@ Requisitos:
 
 Hecho: ver [Entorno de desarrollo](#entorno-de-desarrollo-docker-compose), incluidos el
 addon (`docker compose run --rm addon`) y el [servidor MCP](#servidor-mcp) (servicio `mcp`).
+En diciembre de 2026 el chat se quitó: la web es ahora Blender en el navegador (perfil
+`editor`) y los agentes usan el MCP (ver [Interfaces](#interfaces-la-web-para-las-personas-el-mcp-para-los-agentes)).
 
 ---
 
@@ -1193,9 +1200,9 @@ Quality)** también: piedra, madera y tejas; terreno, hierba, árboles e ilumina
 **Milestone 3 (Animation)**: la construcción en vídeo (cimientos, muros, ventanas, puertas
 y tejado), el jardín que crece sobre la tierra de la obra y la primera tarde, con el sol
 que se pone y las ventanas que se encienden, con la cámara en una órbita lenta alrededor de
-la casa; un MP4 desde el chat, el MCP y la línea de órdenes. Y el **Milestone 4 (AI)**: el
+la casa; un MP4 desde el MCP y la línea de órdenes. Y el **Milestone 4 (AI)**: el
 servidor MCP con todas las herramientas de §18 (casa, habitaciones, paredes, huecos, tejado y
-entorno), que también entiende el chat. Y el **Milestone 5 (Natural Language)**: una frase se
+entorno). Y el **Milestone 5 (Natural Language)**: una frase se
 convierte en intenciones y en órdenes estructuradas (las herramientas como datos), que se
 validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer. Y empieza la
 **física del edificio** con el Código Técnico de la Edificación (CTE) como referencia: de qué
@@ -1234,8 +1241,8 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 |---|---|
 | Intent parser | ✅ reglas en español e inglés (`service/app/intents.py`): frase → cláusulas → intenciones → órdenes; valores relativos, habitaciones por su nombre o su tipo, varios pasos, preguntas cuando es ambigua; sin LLM (enchufable) |
 | Structured commands | ✅ `{"action": <herramienta>, …}`: el esquema de cada orden es el de su herramienta MCP (`service/app/tools.py`) |
-| Validation | ✅ esquema + `House.validate()` tras cada orden y tras el JSON; una orden rechazada no cambia la casa y dice por qué, en el idioma del usuario |
-| Undo/rollback | ✅ un lote es todo o nada y un solo paso de deshacer; deshacer / rehacer (20 pasos) en el chat, el MCP y el visor web |
+| Validation | ✅ esquema + `House.validate()` tras cada orden y tras el JSON; una orden rechazada no cambia la casa y dice cuál y por qué |
+| Undo/rollback | ✅ un lote es todo o nada y un solo paso de deshacer; deshacer / rehacer (20 pasos) por MCP |
 
 | Física del edificio (CTE) | Estado |
 |---|---|
@@ -1247,8 +1254,8 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 | Condensaciones | ✅ superficiales (f_Rsi frente a f_Rsi,min del DA DB-HE/2) e intersticiales (Glaser en enero y balance mensual de UNE-EN ISO 13788: dónde, cuánta agua, si se seca); orden `set_vapour_barrier` |
 
 **Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, un LLM detrás del
-analizador (es opcional y está por decidir). El MCP (§17) es una capa fina sobre el código del
-chat ([Servidor MCP](#servidor-mcp)).
+analizador (es opcional y está por decidir). Interfaces: la web (Blender en el navegador) para
+las personas y el [servidor MCP](#servidor-mcp) (§17) para los agentes; no hay chat.
 
 ![small_house](docs/preview_small_house.png)
 ![cottage](docs/preview_cottage.png)
@@ -1286,7 +1293,7 @@ blender --background --python build_house.py -- examples/cottage.json \
 blender --background --python build_house.py -- examples/cottage.json \
     --engine WORKBENCH --no-environment --render out/rapido.png
 
-# la construcción en vídeo (§16): el borrador del chat, 480×360, 4 muestras, 24 fps
+# la construcción en vídeo (§16): el borrador de animate_house, 480×360, 4 muestras, 24 fps
 blender --background --python build_house.py -- examples/cottage.json \
     --animate out/cottage.mp4 --fps 24 --engine CYCLES --samples 4 --width 480 --height 360
 
@@ -1344,52 +1351,57 @@ check-jsonschema --schemafile mcp/schemas/house_schema.json examples/*.json
 
 ---
 
-## Entorno de desarrollo (docker compose)
+## Interfaces: la web para las personas, el MCP para los agentes
+
+Desde diciembre de 2026 no hay chat (se quitó la interfaz chat.md / gRPC). Hay dos interfaces,
+las mismas en local (docker compose) y en el servicio Celaut:
+
+```text
+persona ── navegador ── web (:8080) ── noVNC ── Blender 5.1 GUI (el editor)  ◀── enlace en vivo ──┐
+agente  ── cliente MCP ── servidor MCP (:8765/mcp, o stdio) ── service/app ── Blender sin pantalla │
+                                │                                     (render, vídeo, exportar) │
+                                └──────────── cada casa nueva ────────────────────────────────────┘
+```
+
+* **Personas: la web.** La página es Blender entero en el navegador (la interfaz completa,
+  con el addon AI GLADE y Home Builder 5), una **caja de órdenes** (una frase → las órdenes
+  del analizador de reglas) y un panel con los render, vídeos y exportaciones de `./out`. Lo
+  que cambian los agentes se reconstruye en ese Blender; lo que una persona cambia ahí (caja de
+  órdenes, panel AI GLADE, *Load JSON*) es lo que la siguiente herramienta toma.
+* **Agentes: el servidor MCP.** Todas las operaciones de la casa son herramientas MCP:
+  crear y cambiar la casa, órdenes estructuradas, interpretar una frase, deshacer / rehacer,
+  estudios, render, vídeo y exportaciones. **Una sesión MCP a la vez** por instancia (hay un
+  solo editor): ver [Una sesión por instancia](#una-sesión-por-instancia).
+
+### Entorno de desarrollo (docker compose)
 
 Todo en local, sin empaquetar ni ejecutar el servicio en un nodo:
 
 ```bash
-docker compose up          # la primera vez construye la imagen (unos minutos)
-# abre http://localhost:8080
+docker compose --profile editor up   # la primera vez construye las imágenes (unos minutos)
+# personas: http://localhost:8080      agentes: http://localhost:8765/mcp
+docker compose up                    # solo el servidor MCP, sin editor
 ```
 
 ```text
 docker-compose.yml
- ├── celaut     solo construye la imagen del servicio Celaut (.service/Dockerfile, sin cambios)
- ├── blender    esa imagen + pytest y grpcio-tools (dev/Dockerfile): servidor de chat en :50051
- ├── web        la misma imagen: pasarela HTTP del chat y visor en :8080 (web/)
+ ├── celaut     solo construye la imagen del servicio Celaut (.service/Dockerfile)
+ ├── blender    esa imagen + pytest (dev/Dockerfile), para órdenes sueltas: docker compose run --rm blender pytest
  ├── mcp        la misma imagen: servidor MCP (mcp/server.py) en http://localhost:8765/mcp
  ├── mcp-stdio  (perfil stdio) el mismo servidor por stdio: docker compose run --rm -T mcp-stdio
+ ├── editor     (perfil editor) Blender con su interfaz en una pantalla virtual (Xvnc + noVNC)
+ ├── web        (perfil editor) la página de las personas en http://localhost:8080 (web/)
  ├── addon      (perfil addon) construye el addon, lo instala en Blender sin pantalla y usa sus
  │              operadores: docker compose run --rm addon
- └── editor     (perfil editor) la ventana entera de Blender en el navegador, con el chat al lado:
-                docker compose --profile editor up → http://localhost:8080/editor
+ └── energyplus (perfil energyplus) EnergyPlus y los climas del CTE (ver Exportación a EnergyPlus)
 ```
 
-* **blender**: Blender 5.1.2 sin pantalla y el servidor de chat (`service/app`), con
-  Cycles en la CPU como en el microVM. El repositorio se monta en `/src`: al guardar un
-  `.py` de `service/` o `blender/` el servidor se reinicia solo (`dev/reload.py`), sin
-  reconstruir. Un reinicio empieza una conversación nueva (el historial está en memoria,
-  como en el nodo). `build_house.py` se lee en cada render, así que sus cambios no
-  necesitan reinicio. El puerto 50051 queda abierto para cualquier cliente de
-  `chat.proto` (`python3 client/chat_client.py localhost:50051 "hola"`).
-* **web**: el navegador no habla gRPC, así que `web/gateway.py` (biblioteca estándar de
-  Python + grpcio) mantiene un `Connect` con el chat y le da a la página un flujo
-  Server-Sent Events y un `POST` para enviar. La página (`web/index.html`, HTML y JS sin
-  compilar) muestra el historial, la tabla (`html`) y el formulario (`keyboard`) de cada
-  respuesta, las sugerencias, el progreso del render, los PNG, los enlaces de descarga de
-  `house.png`, `house.json`, `house.blend` y `house.glb` (por `FileService.DownloadFile`)
-  y un visor 3D del glTF (`<model-viewer>` 4.0.0, copiado en `web/vendor/model-viewer/`
-  con su licencia y servido por la pasarela: la página funciona sin red).
-* **./out**: cada arranque del servidor escribe en `out/<fecha-hora>/render-NNN/`
-  (`house.png`, `house.json`, `house.blend`, `house.glb`). La página lo lista en
-  `http://localhost:8080/out/`. Los archivos son del usuario dueño del repositorio, no de
-  root.
-* Los stubs de `chat.proto` se generan al arrancar en `service/app/` (no se versionan).
-* **mcp**: el [servidor MCP](#servidor-mcp) con las herramientas de la casa. Usa el mismo
-  código que el chat (`service/app/architect.py` y `render.py`), se reinicia al guardar un
-  `.py` como el chat y deja sus render en `out/mcp/<fecha-hora>/`. Solo escucha en
-  `127.0.0.1` (las herramientas ejecutan Blender).
+* El repositorio se monta en `/src`: al guardar un `.py` de `service/`, `blender/` o `mcp/` el
+  servidor MCP se reinicia solo (`dev/reload.py`), sin reconstruir (las sesiones empiezan de
+  nuevo: las casas están en memoria, como en el nodo). `build_house.py` se lee en cada render.
+* **./out**: cada arranque del servidor MCP escribe en `out/mcp/<fecha-hora>/render-NNN/`
+  (`house.png`, `house.json`, `house.blend`, `house.glb`, `house.mp4`, `house.idf`…). Los
+  archivos son del usuario dueño del repositorio, no de root. La web los lista.
 * **addon** (`docker compose run --rm addon`, `dev/addon.sh`): el camino del addon de
   Blender, sin pantalla. Construye la extensión con `blender --command extension build`
   (`out/addon/ai_glade_house-0.1.0.zip`, la que se instala en un Blender de escritorio), la
@@ -1398,16 +1410,18 @@ docker-compose.yml
   (`examples/cottage.json` y el JSON guardado), un render borrador con Cycles y **Clear**.
   Deja `addon_house.json`, `.png`, `.blend` y el log en `out/addon/<fecha-hora>/`.
 
-![visor web](docs/preview_compose_web.png)
-
 Tests, con Blender de verdad:
 
 ```bash
 docker compose run --rm blender pytest
-# service/tests, tests, web/tests y mcp/tests: 124 passed, incluidos los 59 tests de
-# geometría dentro de Blender (tests/test_in_blender.py), un render borrador real con glTF
+# service/tests, tests, web/tests y mcp/tests, incluidos los tests de geometría dentro de
+# Blender (tests/test_in_blender.py), un render borrador real con glTF
 # (service/tests/test_blender_render.py), el addon construido e instalado en Blender
 # (tests/test_addon_in_blender.py) y un render del servidor MCP; sin Blender esos se saltan
+docker compose --profile editor run --rm editor pytest tests/test_live.py \
+    tests/test_live_in_blender.py tests/test_homebuilder_in_blender.py
+# (tests/test_homebuilder_in_blender.py también corre en `blender`: Home Builder 5 está en la
+# imagen del servicio)
 ```
 
 Otras órdenes útiles:
@@ -1415,75 +1429,191 @@ Otras órdenes útiles:
 ```bash
 docker compose run --rm blender blender --background --python build_house.py -- \
     examples/cottage.json --engine CYCLES --render /out/cottage.png --gltf /out/cottage.glb
-docker compose run --rm -p 50052:50051 celaut     # la imagen Celaut tal cual, como en un nodo
-CHAT_ADDR=localhost:9000 python3 web/gateway.py   # el visor contra un servicio en un nodo (nodo tunnel)
+# la imagen Celaut tal cual, como en un nodo: MCP en :8765 y la web en :8080
+docker compose run --rm -p 127.0.0.1:8765:8765 -p 127.0.0.1:8080:8080 celaut
 ```
 
-### Editor: Blender en el navegador, con el chat al lado
+Requisitos: Docker con Compose v2 y buildx 0.17 o más reciente (la imagen `blender` se
+construye encima de la del servicio con `additional_contexts: service:celaut`).
+Blender solo publica binarios Linux x86_64, así que en un Mac con Apple Silicon la imagen
+corre emulada (más lenta).
+
+### La web: Blender en el navegador
 
 ```bash
-docker compose --profile editor up      # la primera vez construye también la imagen del editor
-# abre http://localhost:8080/editor      (Blender + chat)
-#   o  http://localhost:6080/vnc.html?autoconnect=1&resize=remote   (solo Blender)
+docker compose --profile editor up
+# abre http://localhost:8080
 ```
 
-![editor](docs/preview_editor.png)
+![la web con la caja de órdenes](docs/preview_command_box.png)
 
-El servicio `editor` (`dev/editor/`) es la **misma imagen** de Blender 5.1.2 (la de desarrollo,
-construida sobre la del servicio Celaut) con la interfaz completa de Blender en una pantalla
-virtual, sin GPU:
+Toda la página es la ventana de Blender. La barra de arriba dice si el enlace en vivo con ese
+Blender está conectado (y qué casa tiene), dónde está el servidor MCP de los agentes, tiene la
+**caja de órdenes** y abre el panel **Ficheros**: las carpetas más nuevas de `./out` con los PNG y los MP4 a la vista y
+enlaces a `house.json`, `.blend`, `.glb`, `.idf`… El botón se ilumina cuando llega un render
+nuevo. *Blender a pantalla completa* abre noVNC solo.
+
+**La caja de órdenes** (una línea en la barra; *Órdenes* la oculta). Se escribe una frase en
+español o en inglés ("añade una ventana al salón y 3 árboles", "make the house 12 m wide",
+"tejado más inclinado", "deshaz") y Blender se reconstruye (~1–2 s el cottage). No es un chat:
+encima de Blender quedan solo las dos últimas respuestas (la frase, las órdenes que salieron y
+lo que cambió, o por qué se rechazó), que se cierran con ×.
+
+* El camino es el de los agentes, sin repetir lógica: la página manda la frase a
+  `POST /api/command`; la pasarela la pasa al servidor MCP (`POST /human`, con el secreto
+  `HUMAN_TOKEN`), que la ejecuta con el mismo analizador (`interpret`) y el mismo ejecutor
+  (`execute_commands`: validado, todo o nada, un paso de deshacer) sobre la casa de la sesión
+  activa; la casa nueva va al editor por el enlace en vivo de siempre.
+* Si la frase es ambigua, la pregunta del analizador sale con sus opciones como botones
+  ("¿Cuántas ventanas? 1 · 2 · 3"); al pulsar uno se manda esa frase.
+* ↶ / ↷ deshacen y rehacen en el **historial de la casa**, el mismo que el de la sesión MCP
+  activa (como Ctrl+Z en un documento compartido): pueden deshacer el último cambio de un
+  agente. En el historial los cambios de la caja se llaman `web: <acción>`.
+* Lo que solo hacen las herramientas (vídeo, estudios, exportaciones) no se ejecuta desde la
+  caja: la respuesta dice qué herramienta MCP lo hace. "render" sí: un render que aparece en
+  *Ficheros*. Los motivos de un rechazo vienen del ejecutor, en inglés.
+* La persona no es una segunda sesión MCP: cambia la casa de la sesión activa, como si la
+  cambiara en Blender. Sin ninguna sesión de agente, la caja tiene una casa propia (que toma la
+  del editor antes de cada orden); el siguiente agente toma la del editor.
 
 ```text
-navegador ── noVNC (websockify, :6080) ── Xvnc :1 (TigerVNC) ── Blender GUI (OpenGL en la CPU: Mesa llvmpipe)
-                                                                  ├── addon AI GLADE (zip construido desde blender/)
-                                                                  ├── Home Builder 5 (extensión, sha256 fijado)
-                                                                  └── enlace en vivo :9876 (blender/live.py)
-chat (blender:50051) ─┐
-mcp  (:8765)        ──┴── live.Pusher ──── {"cmd": "set_house", "house": {...}} ────┘
+navegador ── web/gateway.py :8080 ──┬── /            la página (web/index.html)
+                                    ├── /novnc/…     noVNC: archivos del paquete novnc + el WebSocket ── websockify :6080 ── Xvnc :1 ── Blender GUI
+                                    ├── /api/command la caja de órdenes ── servidor MCP (POST /human) ── la casa de la sesión activa
+                                    ├── /api/status  ping del enlace en vivo + ¿responde el MCP?
+                                    ├── /api/files   carpetas de ./out con sus archivos
+                                    └── /out/…       los archivos (con rangos de bytes para el <video>)
+
+Blender GUI (OpenGL en la CPU: Mesa llvmpipe)
+  ├── addon AI GLADE (zip construido desde blender/)
+  ├── Home Builder 5 (extensión, sha256 fijado)
+  └── enlace en vivo :9876 (blender/live.py) ◀── live.Pusher del servidor MCP: {"cmd": "set_house", …}
 ```
 
-* Al arrancar instala el addon desde su zip (como un usuario), activa Home Builder 5, abre
-  `EDITOR_HOUSE` (por defecto `examples/cottage.json`, o un `.blend` con `EDITOR_BLEND`) y
-  la encuadra en sombreado sólido con los colores de los materiales.
-* **El chat y el MCP cambian la casa abierta**: cada casa nueva del chat o de una herramienta
-  MCP (también deshacer / rehacer) se manda al Blender del editor, que la reconstruye en la
-  misma escena (~0,4 s el cottage). Antes de cambiar la casa, el chat y el MCP toman la del
-  editor si no es la suya (la que abrió, o la que el usuario cambió en Blender con el panel
-  AI GLADE o *Load JSON*), como un paso más de deshacer. Sin el perfil `editor` no pasa nada:
-  el chat funciona igual.
+* La pasarela (`web/gateway.py`, solo biblioteca estándar) sirve noVNC en `/novnc/`: sus
+  archivos desde el paquete `novnc` (`NOVNC_DIR`, con conexiones que se mantienen y caché) y el
+  WebSocket del VNC como proxy hacia websockify, así que la página, Blender y los archivos van
+  por **un solo puerto** (un `ssh -L`, un `nodo tunnel`, un slot Celaut). Que los archivos no
+  pasen uno a uno por websockify importa en un `nodo tunnel`: cada conexión TCP es un flujo
+  nuevo que el nodo abre y cobra (ver [Servicio Celaut](#servicio-celaut-mcp--web)).
+* **Sin contraseña** (decidido): quien llega a la web usa el editor, igual que quien llega al
+  slot MCP usa las herramientas. El acceso es el puerto: compose publica la web solo en
+  `127.0.0.1` (el editor y el enlace :9876 no se publican); en un nodo, quien tiene el túnel
+  (el token de la instancia) o el puerto del slot.
+* El editor (`service/editor/start.sh` + `startup.py`, los mismos en compose y en el servicio
+  Celaut) instala el addon desde su zip (como un usuario), activa Home Builder 5 (está en la
+  imagen del servicio, y por tanto en la de compose; `EDITOR_HOME_BUILDER=0` lo deja apagado), abre `EDITOR_HOUSE` (por defecto
+  `examples/cottage.json`, o un `.blend` con `EDITOR_BLEND`) y la encuadra en sombreado sólido.
+* **Los agentes cambian la casa abierta**: cada casa nueva de una herramienta MCP (también
+  deshacer / rehacer) se manda al Blender del editor, que la reconstruye en la misma escena
+  (~0,4 s el cottage). Antes de leer o cambiar la casa, una sesión MCP toma la del editor si no
+  es la suya (la que abrió, o la que una persona cambió en Blender con el panel AI GLADE o
+  *Load JSON*), como un paso más de deshacer. Sin el editor no pasa nada: el MCP funciona igual.
 * El enlace (`blender/live.py`) es TCP con una línea JSON por petición (`ping`, `get_house`,
   `set_house`); solo viajan casas, nunca código. Blender solo se toca desde su hilo principal:
   los hilos del socket encolan y un `bpy.app.timers` las ejecuta cada 0,1 s. En un Blender
   de escritorio con el addon: panel *Model I/O* → **Start live link**.
-* noVNC no tiene contraseña: compose lo publica solo en `127.0.0.1`. El enlace :9876 no se
-  publica (solo lo ven `blender` y `mcp` en la red de compose).
-* Medido en el Alienware (12 hilos, sin GPU, cottage con jardín, 1600×900):
-  tecla → píxeles en el navegador **~83 ms** (mediana); orbitar **~10 imágenes/s**; Blender
-  dibuja la vista 3D en **108 ms** (sólido, escena entera; 85 ms solo la casa), así que el
-  límite es llvmpipe, no el VNC. Una frase del chat → casa reconstruida en Blender: **~1,4 s**.
+* Medido en el Alienware (12 hilos, sin GPU, cottage con jardín, 1600×900): tecla → píxeles
+  en el navegador **~83 ms** (mediana); orbitar **~10 imágenes/s**; Blender dibuja la vista 3D
+  en **108 ms** (sólido, escena entera), así que el límite es llvmpipe, no el VNC.
   `docker compose --profile editor exec editor sh dev/editor/bench.sh` lo mide en otra máquina.
 * GPU: no se usa. En WSL el driver `d3d12` de Mesa con `/dev/dxg` dejó Blender colgado al
   arrancar; con Linux nativo y NVIDIA Container Toolkit se puede probar `gpus: all` en el
-  servicio (EGL de NVIDIA). Ver la sección del PR.
+  servicio (EGL de NVIDIA).
 
 #### Home Builder 5
 
 [Home Builder 5](https://extensions.blender.org/add-ons/home-builder-5/) (Andrew Peel,
-GPL-3.0-or-later) viene activado en el editor: menú *Home Builder* y pestaña del panel lateral.
-Qué hace con nuestra casa y cómo integrarlo: [docs/HOME_BUILDER.md](docs/HOME_BUILDER.md).
+GPL-3.0-or-later) 5.2.4, fijado por su sha256, está en la imagen del servicio
+(`/opt/extensions`, +44,5 MB) y viene activado en el editor, en compose y en el servicio
+Celaut: menú *Home Builder* y pestaña del panel lateral. La construcción de la imagen comprueba
+que se instala y se activa en Blender. Qué hace con nuestra casa y cómo integrarlo: [docs/HOME_BUILDER.md](docs/HOME_BUILDER.md).
 
 ### Servidor MCP
 
-`mcp/server.py` expone la casa del chat como herramientas MCP. Es una capa fina (§17:
-`MCP → Python → Blender`): las herramientas llaman al código del servicio de chat, no a una
-copia. Las herramientas se describen una sola vez, en `service/app/tools.py` (para este
-servidor y para el chat), y toda herramienta que cambia la casa es una **orden estructurada**
-que ejecuta el ejecutor del chat (`service/app/commands.py`, ver
-[Lenguaje natural](#lenguaje-natural-milestone-5)): las mismas reglas, límites e historial de
-deshacer que una frase del chat, con las operaciones de `blender/model/edits.py`;
-`service/app/render.py` ejecuta `build_house.py` en Blender
-sin pantalla. Solo la biblioteca estándar de Python: JSON-RPC 2.0 de MCP por stdio o por
-Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405).
+La interfaz de los agentes. `mcp/server.py` es una capa fina (§17: `MCP → Python → Blender`):
+las herramientas se describen una sola vez, en `service/app/tools.py`; toda herramienta que
+cambia la casa es una **orden estructurada** que ejecuta `service/app/commands.py` (ver
+[Lenguaje natural](#lenguaje-natural-milestone-5)) con las operaciones de
+`blender/model/edits.py`: validada, todo o nada, un paso de deshacer; `interpret` es el
+analizador de reglas de `service/app/intents.py`; `service/app/render.py` ejecuta
+`build_house.py` en Blender sin pantalla. Solo la biblioteca estándar de Python: JSON-RPC 2.0
+de MCP por stdio o por Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp`
+da 405).
+
+#### Una sesión por instancia
+
+Una instancia tiene un editor (un Blender, una casa), así que atiende **una sesión MCP a la
+vez**. Una sesión es:
+
+* por HTTP, un `Mcp-Session-Id`: desde `initialize` hasta que el cliente la cierra
+  (`DELETE /mcp`, lo que hace el SDK al salir) o hasta que pasa `MCP_SESSION_TIMEOUT` segundos
+  sin ninguna petición (600 por defecto; `0` = nunca), para que un agente que murió sin cerrar
+  no bloquee la instancia. Una petición en curso (un render largo) no cuenta como inactividad;
+- por stdio, el proceso (compose `mcp-stdio`, con su propia casa y sin editor).
+
+Un segundo `initialize` mientras hay una sesión activa recibe un error JSON-RPC (`-32000`)
+que lo explica: "one MCP session per instance, and another session is active (…). It is
+released when that client closes its session (DELETE /mcp) or after 600 s without a request".
+Una petición con la sesión ya liberada recibe 404 (el cliente empieza otra). La persona de la
+web no es una sesión: su [caja de órdenes](#la-web-blender-en-el-navegador) trabaja sobre la
+casa de la sesión activa.
+
+En resumen, 41 herramientas:
+
+* **leer**: `get_house`, `get_construction`
+* **cambiar la casa** (validadas, todo o nada, con `render` opcional): `create_house`,
+  `modify_house`, `delete_house`, `set_house_json`; habitaciones, paredes, huecos, tejado y
+  entorno (`create_room` … `add_path`); construcción y emplazamiento (`set_assembly` … `set_site`)
+* **lenguaje natural**: `interpret` (qué órdenes salen de una frase en español o inglés, sin
+  cambiar nada) y `execute_commands` (varias órdenes, todo o nada, un paso de deshacer)
+* **historial**: `undo`, `redo` (20 pasos)
+* **estudios**: `energy_study`, `acoustic_study`, `daylight_study`, `condensation_study`
+* **archivos**: `render_house` (PNG en la respuesta + `.json`, `.blend`, `.glb`),
+  `animate_house` (MP4), `export_house`, `export_energyplus`
+
+Conectar un cliente MCP, con `docker compose up` (o `--profile editor up`) en marcha:
+
+```bash
+# Claude Code
+claude mcp add --transport http blender-architecture http://localhost:8765/mcp
+```
+
+```jsonc
+// Claude Desktop, Cursor y otros clientes con mcpServers: Streamable HTTP
+{ "mcpServers": { "blender-architecture": { "type": "http", "url": "http://localhost:8765/mcp" } } }
+
+// stdio: el cliente arranca el servidor en un contenedor (no hace falta `up`; sin editor)
+{ "mcpServers": { "blender-architecture": {
+    "command": "docker",
+    "args": ["compose", "--project-directory", "/ruta/a/blender-architecture",
+             "run", "--rm", "-T", "mcp-stdio"] } } }
+```
+
+Con el SDK oficial de Python (`pip install mcp`, 2.x; en 1.x el campo es `structuredContent`):
+
+```python
+import asyncio
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+async def main():
+    async with streamable_http_client("http://localhost:8765/mcp") as streams:
+        async with ClientSession(streams[0], streams[1]) as s:
+            await s.initialize()
+            meant = await s.call_tool("interpret", {"text": "añade un porche al sur y ponle una puerta"})
+            await s.call_tool("execute_commands", {"commands": meant.structured_content["commands"]})
+            shot = await s.call_tool("render_house", {"quality": "draft"})
+            print(shot.structured_content["files"])
+
+asyncio.run(main())
+```
+
+Sin Docker, con Blender en el `PATH` (o `BLENDER_BIN`): `python3 mcp/server.py` (stdio) o
+`python3 mcp/server.py --http 127.0.0.1:8765`; los render van a `out/mcp/` (o `WORK_DIR`);
+con `EDITOR_ADDR=host:9876` sigue a un Blender con el enlace en vivo.
+
+Todas las herramientas:
 
 | Herramienta | Qué hace |
 |---|---|
@@ -1500,7 +1630,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | `set_house_json` | carga un JSON de casa |
 | `undo`, `redo` | deshace / rehace el último cambio (de cualquier herramienta; un lote de `execute_commands` es un solo paso), o los últimos `steps`; el historial guarda 20 |
 | `execute_commands` | una lista de órdenes estructuradas (§20), todo o nada: ver [Lenguaje natural](#lenguaje-natural-milestone-5) |
-| `interpret` | lo que el chat entiende de una frase (español o inglés), sin cambiar la casa: intenciones, órdenes o la pregunta que haría |
+| `interpret` | lo que el analizador de reglas entiende de una frase (español o inglés), sin cambiar la casa: intenciones, órdenes o la pregunta que haría si es ambigua, y lo demás que pide (`render`, `animate`, un estudio, una exportación: las herramientas que lo hacen) |
 | `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
 | `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high`, `speed` y `evening` (la tarde, por defecto sí): rutas de `house.mp4` y `house.json`, fotogramas y fps |
 | `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
@@ -1508,12 +1638,13 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 
 **Las herramientas de §18 (Milestone 4).** Habitaciones, paredes, huecos, tejado y entorno.
 Cada una es una operación de `blender/model/edits.py` (Python puro): la misma función que
-usan las frases del chat, sin una segunda copia. Corre como una orden estructurada sobre una
-copia de la casa, que solo se guarda si `House.validate()` pasa (y su JSON también); si no,
-la herramienta da error y la casa no cambia, y `undo` deshace herramienta a herramienta.
-Todas devuelven el resumen, la casa (`house`), sus paredes (`walls`: `id`, planta, exterior o
-no, habitaciones, longitud, extremos, ventanas y puertas) y la lista de cambios. Con `render`
-(`draft` / `normal` / `high`) además renderizan la casa cambiada y devuelven el PNG.
+usan las órdenes que salen de una frase, sin una segunda copia. Corre como una orden
+estructurada sobre una copia de la casa, que solo se guarda si `House.validate()` pasa (y su
+JSON también); si no, la herramienta da error y la casa no cambia, y `undo` deshace
+herramienta a herramienta. Todas devuelven el resumen, la casa (`house`), sus paredes
+(`walls`: `id`, planta, exterior o no, habitaciones, longitud, extremos, ventanas y puertas),
+el historial y la lista de cambios. Con `render` (`draft` / `normal` / `high`) además
+renderizan la casa cambiada y devuelven el PNG.
 
 | Herramienta | Argumentos | Qué hace |
 |---|---|---|
@@ -1541,28 +1672,8 @@ rectángulo lleva un solo tejado a dos aguas sobre todo su rectángulo (los teja
 cuatro aguas llegan después).
 
 Una casa por cliente: por stdio hay una; por HTTP cada sesión (`Mcp-Session-Id`) tiene la
-suya. Las rutas de los archivos son las del contenedor: `/out/…` es `./out/…`.
-
-Conectar un cliente MCP, con `docker compose up` en marcha:
-
-```jsonc
-// Streamable HTTP
-{ "mcpServers": { "blender-architecture": { "type": "http", "url": "http://localhost:8765/mcp" } } }
-
-// stdio: el cliente arranca el servidor en un contenedor (no hace falta `up`)
-{ "mcpServers": { "blender-architecture": {
-    "command": "docker",
-    "args": ["compose", "--project-directory", "/ruta/a/blender-architecture",
-             "run", "--rm", "-T", "mcp-stdio"] } } }
-```
-
-Sin Docker, con Blender en el `PATH` (o `BLENDER_BIN`): `python3 mcp/server.py` (stdio) o
-`python3 mcp/server.py --http 127.0.0.1:8765`; los render van a `out/mcp/` (o `WORK_DIR`).
-
-Requisitos: Docker con Compose v2 y buildx 0.17 o más reciente (la imagen `blender` se
-construye encima de la del servicio con `additional_contexts: service:celaut`).
-Blender solo publica binarios Linux x86_64, así que en un Mac con Apple Silicon la imagen
-corre emulada (más lenta).
+suya. Las rutas de los archivos son las de la máquina del servidor: en compose `/out/…` es
+`./out/…`; la web las sirve en `/out/…`.
 
 ---
 
@@ -1768,7 +1879,7 @@ Escena Blender (frame 1: el solar vacío … la casa y el jardín … la primera
   ni tarde, 115, 134 y 176.
 * **La animación está fuera del modelo de la casa.** `Timing` es un argumento de quien
   pide el vídeo (`animate_house(house, timing=…)`, `build_house.py --fps --speed --orbit
-  --no-growth --no-evening`, `speed` y `evening` en el chat y el MCP), no un campo de
+  --no-growth --no-evening`, `speed` y `evening` en el MCP), no un campo de
   `House`: `house.json` y `mcp/schemas/house_schema.json` no lo llevan, y la misma casa
   se puede animar de muchas maneras.
 * **Salida.** `build_house.py --animate x.mp4` (H.264; o un directorio para PNG,
@@ -1784,8 +1895,8 @@ Tiempos de Blender del Milestone 3 (Alienware, 12 hilos, cámara fija):
 | `medieval_house` | 245 | 80 s (0,33 s/fotograma) | — |
 | solo la construcción (`--no-growth --no-evening`) | 126 / 146 / 191 | 41 / 58 / 65 s | 125 / 155 / — s |
 
-**El vídeo del chat en el servicio Celaut.** El servicio pide **8 CPU** (y 3 GiB, ver
-[Empaquetado](#servicio-celaut-chat)). El vídeo borrador entero (construcción, jardín y
+**El vídeo en el servicio Celaut.** El servicio pide **8 CPU** (y 4 GiB, ver
+[Servicio Celaut](#servicio-celaut-mcp--web)). El vídeo borrador entero (construcción, jardín y
 tarde, con la órbita), medido de punta a punta en un contenedor limitado como el del nodo
 (`docker run --cpus N`, `blender -t N`; Alienware, Ryzen 5 5600X de 6 núcleos / 12 hilos):
 
@@ -1809,7 +1920,7 @@ Lo que pide §20: el lenguaje natural nunca genera código de Blender; pasa por 
 órdenes estructuradas que se validan antes de tocar la casa.
 
 ```text
-"añade un porche al sur y ponle una puerta"          (chat, o interpret por MCP)
+"añade un porche al sur y ponle una puerta"          (interpret por MCP)
        ↓  service/app/intents.py: cláusulas → intenciones
 [add_room {kind: porch, side: south}] [add_door {room: «le» = el porche}]
        ↓  se resuelven sobre una copia de la casa: nombres, valores relativos, «le»
@@ -1842,11 +1953,10 @@ Milestone 5 añade argumentos a algunas herramientas: `create_room.side`,
 empezar; luego las aplica una a una sobre una copia de la casa y la valida tras cada una
 (`House.validate()`), y al final también el JSON que recibe Blender. La primera que falla
 para todo: la casa no cambia y el error dice qué orden y por qué (`orden 2 (add_window): no
-cabe otra ventana en las paredes de porche`). Las razones de `edits.py` están en inglés (las
-leen los clientes MCP) y el chat las traduce (`commands.spanish`). Un lote que sí valida es
-**un solo paso** del historial (`commands.History`, 20 pasos): `deshacer`, `deshaz 3`,
-`rehacer` en el chat; `undo` / `redo` con `steps` por MCP; los botones **Deshacer** /
-**Rehacer** del teclado; y la tabla de la casa muestra cuántos pasos hay de cada uno.
+cabe otra ventana en las paredes de porche`, en inglés: `command 2 (add_window): no room
+porche has room for one more window`). Un lote que sí valida es **un solo paso** del historial
+(`commands.History`, 20 pasos): `undo` / `redo` con `steps` por MCP; cada respuesta de una
+herramienta que cambia la casa trae `history` (cuántos pasos hay de cada uno).
 
 **El analizador** (`intents.RuleParser`, sin modelo de IA ni red, como el resto del servicio):
 
@@ -1866,29 +1976,29 @@ La frase se corta en cláusulas (comas, `y`, `and`, `luego`, `then`…); un verb
 `quita`…) vale para las cláusulas que le siguen (`añade una puerta y dos ventanas`). Las
 habitaciones se nombran por su nombre (`dormitorio_2`) o por su tipo (`la cocina`, `el
 segundo dormitorio`, `the kitchen`); `le` / `it` es la última habitación de la que se habló
-(también en el mensaje siguiente). Los cambios de toda la casa de un mensaje van en una sola
+(en la misma frase). Los cambios de toda la casa de un mensaje van en una sola
 orden `create_house` / `modify_house` (así `120 m² con dos plantas` reparte la superficie).
 Las cláusulas se leen en orden sobre una copia de la casa, así que una puede usar lo que hizo
 la anterior.
 
 **Cuando la frase es ambigua, pregunta en vez de adivinar**: `haz el dormitorio más ancho`
 con dos dormitorios → `¿Cuál: dormitorio_1, dormitorio_2?`; `pon ventanas en el salón` →
-`¿Cuántas ventanas?`; una habitación que no existe → `¿Qué habitación quieres decir?`. Las
-respuestas llegan como botones del teclado y como sugerencias, y cada una es la frase
-completa con la respuesta dentro (`Pon 2 ventanas grandes en el salón`), así que se entiende
-sin contexto. La casa no cambia hasta la respuesta.
+`¿Cuántas ventanas?`; una habitación que no existe → `¿Qué habitación quieres decir?`.
+`interpret` devuelve la pregunta con sus opciones (`question.options`: `label` y `say`), y
+cada `say` es la frase completa con la respuesta dentro (`Pon 2 ventanas grandes en el
+salón`), así que se puede volver a interpretar sin contexto. No hay órdenes hasta la respuesta.
 
-**Transparencia.** Cada respuesta del chat lleva las órdenes que ejecutó (o rechazó) en un
-bloque plegable (`<details>` dentro del bloque `html`). Por MCP, `interpret` devuelve las
-intenciones, las órdenes o la pregunta de una frase sin cambiar nada, y `execute_commands`
-ejecuta una lista de órdenes. En el chat también se puede pegar una orden o una lista de
-órdenes en JSON.
+**Transparencia.** `interpret` devuelve las intenciones, las órdenes o la pregunta de una
+frase sin cambiar nada (y en `other` lo demás que pide: `render`, `animate`, un `study`, un
+`export`, que hacen las herramientas `render_house`, `animate_house`, `*_study` y
+`export_energyplus`); `execute_commands` ejecuta una lista de órdenes y las devuelve.
 
 **Un LLM, opcional.** No hay ninguno: el servicio Celaut no tiene red, y las reglas cubren
 las frases de §19. El analizador es enchufable (`intents.Parser`: `understand(text, house,
-lang)` → `Understanding`; `Architect(parser=…)`), y todo lo que devuelva pasa por el mismo
-ejecutor, así que un LLM no puede hacer más que las herramientas. Un LLM fuera del servicio
-ya puede usar el camino estructurado hoy: es un cliente MCP que llama a `execute_commands`.
+lang)` → `Understanding`; `HouseSession(parser=…)` en `mcp/server.py`), y todo lo que
+devuelva pasa por el mismo ejecutor, así que un LLM no puede hacer más que las herramientas.
+Un LLM fuera del servicio usa el camino estructurado: es un cliente MCP que llama a
+`execute_commands` (o a `interpret` y luego a `execute_commands`).
 
 ```bash
 docker compose run --rm blender pytest service/tests/test_intents.py service/tests/test_commands.py
@@ -1927,7 +2037,7 @@ modelo (`House.construction`, `House.site`; en el JSON, `construction` y `site`,
   de piedra con revoco de cal **sin aislamiento** (un muro tradicional), cubierta de teja sobre
   tablas. `set_assembly(preset=…)` aplica la de un estilo.
 
-Desde el chat (español o inglés) y el MCP, con el camino de §20 (frase → intenciones → órdenes
+Desde el MCP (herramientas, o una frase en español o inglés con `interpret` + `execute_commands`), con el camino de §20 (frase → intenciones → órdenes
 → validación → casa, deshacer incluido):
 
 ```text
@@ -1955,8 +2065,8 @@ cuándo una regla del CTE no se aplica entera.
 
 ### Transmitancia térmica (U) de la construcción
 
-`blender/physics/thermal.py`, `get_construction` (MCP) y *¿de qué está hecha?* (chat; la fila
-*Envolvente U* del widget). Según el **DA DB-HE/1** del CTE:
+`blender/physics/thermal.py`, `get_construction` (MCP; *¿de qué está hecha?* con `interpret` da
+`other.study: construction`). Según el **DA DB-HE/1** del CTE:
 
 * Muros y cubierta: `U = 1 / (Rsi + Σ e/λ + Rse)` con las resistencias superficiales de la
   tabla 1 (muros: 0,13 + 0,04; cubierta, flujo ascendente: 0,10 + 0,04) y de la tabla 6 para
@@ -1987,8 +2097,8 @@ docker compose run --rm blender pytest tests/test_construction.py
 ### Energía (CTE DB-HE, método mensual)
 
 `blender/physics/envelope.py` + `energy.py`, `energy_study` (MCP) y *estudio energético* /
-*¿cuánta energía gasta?* / *energy study* (chat: totales, un gráfico mensual en texto, las
-pérdidas por elemento y la tabla de comprobaciones).
+*¿cuánta energía gasta?* / *energy study* (con `interpret`: `other.study: energy`). Devuelve
+los totales, los 12 meses, las pérdidas por elemento y las comprobaciones.
 
 * **Envolvente, del modelo**: una sola zona calefactada (todas las habitaciones y el bajo
   cubierta, porque las cubiertas por defecto se aíslan en los faldones). Muros exteriores de
@@ -2042,7 +2152,7 @@ docker compose run --rm blender pytest tests/test_energy.py
 ### Exportación a EnergyPlus
 
 `blender/physics/energyplus.py` + `weather.py`, `export_energyplus` (MCP) y *exporta a
-EnergyPlus* (chat: adjunta `house.idf`). El IDF se escribe en Python puro; EnergyPlus **no** es
+EnergyPlus* (con `interpret`: `other.export: energyplus`). El IDF se escribe en Python puro; EnergyPlus **no** es
 una dependencia del servicio Celaut. Un perfil opcional de compose (`dev/energyplus/Dockerfile`:
 EnergyPlus 26.2 para CPU y el zip oficial de climas del CTE, ambos con sha256 fijado, 740 MB) lo
 simula:
@@ -2091,7 +2201,7 @@ docker compose run --rm blender pytest tests/test_energyplus.py   # sin EnergyPl
 ### Acústica (CTE DB-HR)
 
 `blender/physics/acoustics.py`, `acoustic_study` (MCP) y *estudio acústico* / *ruido exterior de
-68 dBA* / *acoustic study* (chat: tabla de elementos y de habitaciones). Una casa es **una sola
+68 dBA* / *acoustic study* (con `interpret`: `other.study: acoustic`; el ruido es una orden `set_site`). Una casa es **una sola
 unidad de uso**: el DB-HR le pide la tabiquería y las fachadas; los forjados y medianerías solo
 tienen límites entre viviendas distintas (se dan como información).
 
@@ -2131,7 +2241,7 @@ docker compose run --rm blender pytest tests/test_acoustics.py
 ### Luz natural
 
 `blender/physics/daylight.py`, `daylight_study` (MCP) y *¿cuánta luz natural tiene?* / *luz
-natural* / *daylight study* (chat: una fila por habitación). El CTE no exige luz natural en
+natural* / *daylight study* (con `interpret`: `other.study: daylight`; una fila por habitación). El CTE no exige luz natural en
 viviendas, así que la referencia son las recomendaciones habituales.
 
 * **Factor de luz diurna medio** de cada habitación con cielo cubierto (BRE 209 "Site layout
@@ -2164,8 +2274,7 @@ docker compose run --rm blender pytest tests/test_daylight.py
 ### Condensaciones
 
 `blender/physics/condensation.py`, `condensation_study` (MCP) y *¿tiene riesgo de
-condensaciones?* / *condensation risk* (chat: dos tablas y, si hace falta, la frase que lo
-arregla). Según el **DA DB-HE/2** del CTE: dentro 20 °C y 55 % (vivienda, higrometría 3);
+condensaciones?* / *condensation risk* (con `interpret`: `other.study: condensation`). Según el **DA DB-HE/2** del CTE: dentro 20 °C y 55 % (vivienda, higrometría 3);
 fuera la media mensual de temperatura y humedad del clima de referencia de la zona.
 
 * **Superficiales**: `f_Rsi = 1 − 0,25·U` (ec. 9) de fachadas, cubierta y solera frente al
@@ -2200,102 +2309,64 @@ docker compose run --rm blender pytest tests/test_condensation.py
 
 ---
 
-## Servicio Celaut (chat)
+## Servicio Celaut (MCP + web)
 
-El repositorio es también un servicio Celaut: un microVM con Blender 5.1 sin
-pantalla y un servidor de chat que sigue la interfaz **chat** de superapp
-(`celaut-project/superapp` → `docs/celaut/chat.md`, revisión 6; gRPC sobre HTTP/2
-en claro). Se habla con él desde la app superapp o desde cualquier cliente de
-`chat.proto`. Usa widgets ```` ```html ````, formularios ```` ```keyboard ````
-y archivos por hash SHA3-256.
+El repositorio es también un servicio Celaut: un microVM con Blender 5.1 y las dos interfaces,
+cada una en su slot. No hay modelo de IA ni red.
 
 ```text
-superapp ──gRPC h2c──▶ slot :50051 (http2 / grpc / chat)
-                       service/app/server.py    ChatService + FileService
-                       service/app/chat.py      historial, secuencia, eventos de Connect, archivos
-                       service/app/architect.py la frase → intents.py → commands.py → House → widget + teclado
-                       service/app/render.py    blender --background … build_house.py (Cycles, CPU)
+agente  ── nodo tunnel ──▶ slot :8765 (http / mcp)     mcp/server.py --http   las herramientas de la casa
+                                                        service/app/          órdenes, intérprete, render
+                                                        blender --background  render, vídeo, exportaciones
+persona ── nodo tunnel ──▶ slot :8080 (http / web)     web/gateway.py        la página, /novnc/, /out/
+                                                        service/editor/       Xvnc + websockify (127.0.0.1:6080)
+                                                                              + Blender GUI, enlace en vivo 127.0.0.1:9876
 ```
 
-**Un turno.** El usuario escribe en inglés o en español; no hay modelo de IA
-ni red: un analizador convierte la frase en órdenes estructuradas
-([Lenguaje natural](#lenguaje-natural-milestone-5)) que cambian el modelo paramétrico
-(`blender.model`), y `House.validate()` decide. Un cambio que no valida no se guarda y la
-respuesta dice por qué; una frase ambigua recibe una pregunta. La respuesta muestra las
-órdenes en un bloque plegable. Cada respuesta lleva una tabla (bloque `html`), un
-formulario (bloque `keyboard`: ancho, fondo, plantas, pendiente, estilo,
-árboles, muros de piedra y **Aplicar y renderizar**) y 3 sugerencias. El título
-de la conversación es el tamaño de la casa.
-
-| El usuario dice | Qué hace |
-|---|---|
-| `Crea una casa de 120 m² con dos plantas y tres dormitorios` | 2 plantas, 60 m² por planta, salón + cocina abajo y 3 dormitorios arriba |
-| `12 x 9`, `ancho 14`, `fondo 10`, `más grande`, `más ancha` | Cambia la planta con `House.resize()` (los huecos guardan su posición) |
-| `3 plantas`, `añade una planta`, `quita una planta` | Copia la planta de arriba (la puerta pasa a ser ventana) o quita la última |
-| `4 habitaciones`, `3 dormitorios` | Rehace las plantas como una fila de habitaciones con puerta y ventanas |
-| `pendiente 40`, `estilo medieval`, `muros de piedra`, `8 árboles`, `semilla 3`, `otra variación` | Campos del `House` y del `Roof` |
-| `añade una ventana`, `quita una ventana` | Ventana en el hueco libre más grande de una pared exterior |
-| `añade una puerta`, `quita una puerta` | Puerta en el tramo libre más largo de una pared exterior de la planta baja |
-| `añade una habitación de 4 x 3`, `quita la habitación dormitorio_2` | `create_room` (adosada al este) y `delete_room` |
-| `grosor de pared 30 cm`, `alero 0,8` | Grosor de las paredes de cada planta y alero del tejado |
-| `terreno 60`, `relieve 1.5`, `sin camino`, `sin hierba`, `20 rocas`, `añade 2 árboles` | El entorno (`create_terrain`, `add_path`, `add_vegetation`, `add_tree`) |
-| `ejemplo cottage`, `ejemplo medieval`, `nueva casa`, un JSON pegado | Carga `examples/*.json`, la casa por defecto o el JSON (validado) |
-| `añade un porche al sur y ponle una puerta`, `haz la cocina un metro más ancha`, `pon 2 ventanas grandes en el salón`, `quita la pared entre la cocina y el salón` | Habitaciones por su nombre o su tipo, valores relativos, varios pasos en un lote (ver [Lenguaje natural](#lenguaje-natural-milestone-5)) |
-| `json`, `deshacer`, `deshaz 3`, `rehacer`, `ayuda` | Muestra el modelo, deshace / rehace (hasta 20 pasos), ayuda |
-| `renderiza` / `renderiza borrador` / `renderiza alta` | Render 1024×768 / 640×480 / 1600×1200 |
-| `anima la construcción`, `vídeo`, `time-lapse` (`… normal` / `… alta`) | Vídeo MP4 de la construcción, 480×360 (640×480 / 960×720), 24 fps |
-
-Solo existe el tejado a dos aguas (Milestone 1): `tejado plano` o `a cuatro
-aguas` reciben esa respuesta.
-
-**Un render.** La respuesta crece mientras Cycles renderiza (texto y eventos
-`MessageProgress` con las muestras). Un mensaje abierto no puede recibir partes
-que no son texto (chat.md 5.2), así que los archivos llegan en un segundo
-mensaje del asistente con el mismo `reply_to_message_id`: `image/png` (el
-render), `application/json` (el modelo, `house.json`) y
-`application/x-blender` (la escena, `house.blend`), y `model/gltf-binary` (la escena
-en glTF, `house.glb`, para un visor 3D) si Blender lo pudo exportar. El cliente los descarga
-con `FileService.DownloadFile` por su hash SHA3-256.
-
-**Un vídeo.** `anima la construcción` (o el botón **Vídeo de la construcción** del
-teclado) ejecuta `build_house.py --animate`: el progreso son los fotogramas
-(`Frame n/N`) y el segundo mensaje trae `video/mp4` (`construction.mp4`, 0,4–0,6 MB) y
-`house.json`. chat.proto no tiene una parte de vídeo, así que va como `FileReference`;
-el visor web lo muestra en un `<video>` (la pasarela sirve rangos de bytes). **De momento el
-vídeo es solo para la web**: no se propone una parte de vídeo para chat.md, y un cliente
-de chat que no lo muestre lo ve como un archivo más. El usuario solo envía
-texto: `accepted_mime_types` está vacío y una subida recibe `unsupported_media`.
-
-**Empaquetado.** `.service/` en la raíz:
-`service.json` (slot `http2`/`grpc`/`chat` en el puerto 50051, `linux/amd64`,
-8 CPU, 3 GiB, 4 GiB de disco, sin red ni variables; con 8 CPU el vídeo borrador del chat
-tarda alrededor de minuto y medio, y un render `alta` llega a unos 2 GiB de memoria), `pack_config.json` (lista
-`include`) y el `Dockerfile` (Blender 5.1.2 oficial comprobado por sha256, sin
-los kernels de GPU; los stubs de `chat.proto` se generan en una etapa de
-construcción; un render de 1 muestra en la construcción comprueba las
-bibliotecas). Blender no publica binarios Linux arm64, así que no hay variante
-arm64.
+* `service/start.sh` (el `init.entry_path`) arranca todo como un usuario sin privilegios: el
+  editor y la web en segundo plano y el servidor MCP como proceso principal. El MCP sigue al
+  editor (`EDITOR_ADDR=127.0.0.1:9876`): lo que hace un agente se ve en la web de la misma
+  instancia, y lo que una persona cambia ahí lo toma el agente. Los archivos van a `/work/out`
+  y la web los lista. Con la variable `WEB_EDITOR=0` arranca solo el MCP. Una sesión MCP a la
+  vez (`MCP_SESSION_TIMEOUT`, 600 s); la caja de órdenes de la web habla con el MCP con un
+  `HUMAN_TOKEN` aleatorio que `start.sh` crea en cada arranque.
+* `service.json`: dos slots, `8765` (`http` + `mcp`) y `8080` (`http` + `web`/`novnc`: la
+  página, los archivos de noVNC y su WebSocket por el mismo puerto), `linux/amd64`, 8 CPU,
+  **4 GiB** (antes 3: medido en `docker run --cpus 8 --memory 4g`, el editor, la web y el MCP
+  en reposo ocupan 0,9 GiB y el pico con el editor abierto y un render `high` es 2,97 GiB),
+  4 GiB de disco. La web no tiene contraseña (decidido): el acceso es llegar al slot, por el
+  túnel del nodo (con el token de la instancia) o por su puerto.
+* `Dockerfile`: Blender 5.1.2 oficial comprobado por sha256 (sin los kernels de GPU), las
+  bibliotecas X11/GL y los programas del editor (TigerVNC, noVNC + websockify, Mesa llvmpipe,
+  xdotool) y Home Builder 5.2.4 (sha256 fijado); sin paquetes de pip (todo es biblioteca
+  estándar). Un render de 1 muestra en la construcción comprueba las bibliotecas y otra orden,
+  que Home Builder se instala y se activa. Imagen: 1 910 MB (1 909 793 073 B; antes 1 865 MB:
+  +44,5 MB, +2,4 %, por Home Builder; 1 600 MB antes del editor). Blender no publica binarios Linux arm64, así que no hay variante arm64.
 
 ```bash
 nodo pack .                          # en un nodo x86_64 con KVM
-nodo execute <service_id>            # el slot del chat sale en Instance.uri_slot
-python3 client/chat_client.py <host:puerto> "Crea una casa de 120 m2 con dos plantas" "renderiza borrador"
+nodo execute <service_id>            # los slots salen en Instance.uri_slot
+nodo tunnel …                        # un puerto local hacia el slot 8765 (MCP) y otro hacia el 8080 (web)
 ```
 
-**Tests** (sin Blender: un renderizador falso escribe los archivos):
+Sin nodo, la misma imagen: `docker compose run --rm -p 127.0.0.1:8765:8765 -p
+127.0.0.1:8080:8080 celaut`.
+
+**La web por un `nodo tunnel`.** El túnel es un tubo de bytes (WebSocket incluido), pero cada
+conexión TCP que acepta es un flujo `ServiceTunnel` nuevo, que el nodo abre (handshake,
+comprobación, cobro de `pricing.TUNNEL_OPEN_MU`) antes del primer byte. noVNC son ~115 archivos:
+cuando la pasarela los pedía uno a uno a websockify con `Connection: close`, el navegador abría
+una conexión (un flujo) por archivo. Ahora la pasarela los sirve del paquete con conexiones que
+se mantienen y caché, y solo el WebSocket del VNC es una conexión larga. Medido en el nodo del
+Alienware (nodo dev 66721709, `nodo tunnel` local): el WebSocket de noVNC pasa por el túnel
+(`101` y el saludo `RFB 003.008` en 0,34 s); abrir una conexión cuesta ~0,54 s, así que los 116
+archivos de noVNC tardan 62 s con una conexión cada uno y 5,6 s por una conexión mantenida; la
+página, con Blender del microVM conectado, carga en 3,6 s y una frase de la caja de órdenes se ve
+reconstruida en 1,5 s.
+
+**Tests** (sin Blender: un renderizador falso escribe los archivos; solo pytest y jsonschema):
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r service/requirements-dev.txt
-PATH=$PWD/.venv/bin:$PATH sh service/gen_proto.sh
-.venv/bin/python -m pytest -q service/tests tests
+.venv/bin/python -m pytest -q service/tests tests mcp/tests web/tests
 ```
-
-`service/proto/chat.proto` es una copia de `docs/celaut/chat.proto` de superapp
-(master 9e5501f0, el archivo cambió por última vez en a495fbb6); si la especificación
-cambia, se copia el archivo entero. Esa copia ya trae la ronda 12 de chat.md (§5.9,
-**propuesta, pendiente de revisión**): las partes `contract` (`ContractCard`) y `service`
-(`ServiceCard`) de un mensaje del asistente. Es un añadido puro (campos 8 y 9 de
-`ContentPart` y mensajes nuevos), así que no cambia nada en el cable: el servicio no las
-envía y rechaza un mensaje de usuario que las traiga (como cualquier parte que un cliente
-no puede enviar), y el visor web las ignora, como pide chat.md a un cliente que no las
-conoce. Si la ronda 12 cambia al aceptarse, se vuelve a copiar.

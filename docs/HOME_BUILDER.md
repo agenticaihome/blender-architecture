@@ -11,7 +11,7 @@ molduras y vistas 2D (planta, alzados, vista 3D) con cotas, exportables a PDF.
 |---|---|
 | Licencia | **GPL-3.0-or-later** (`blender_manifest.toml` y `LICENSE` del zip; extensions.blender.org exige GPL). Igual que nuestro addon. |
 | Versión instalada | **5.2.4**, `blender_version_min = "5.1.0"`: vale para nuestro Blender 5.1.2 (la 5.1.0 pide ≥ 5.0.0 y también vale; la 5.2.4 trae más: escaleras, armarios, superficies). |
-| Archivo | `add-on-home-builder-5-v5.2.4-linux-x64.zip`, 44 031 026 bytes, sha256 `298d8ddcd943e5149897db770e4f13afdf75e6a3b26a513f6a71ff56fe07879a` (fijado en `dev/editor/Dockerfile`). Lleva la rueda de Pillow cp313 para Linux (exportar PDF). |
+| Archivo | `add-on-home-builder-5-v5.2.4-linux-x64.zip`, 44 031 026 bytes, sha256 `298d8ddcd943e5149897db770e4f13afdf75e6a3b26a513f6a71ff56fe07879a` (fijado en `.service/Dockerfile`: está en la imagen del servicio Celaut y, por tanto, en las de compose). Lleva la rueda de Pillow cp313 para Linux (exportar PDF). |
 | Descarga | La URL de la API de extensiones `https://extensions.blender.org/download/sha256:<hash>/<archivo>` responde **302** a `/media/files/…`: hay que seguir la redirección (`curl -L`, `urllib`). No dio 403 (a diferencia de download.blender.org). |
 | Registro | Sin ventana (`--background`): se instala y registra en 1,5–2,2 s; sus operadores existen y un muro se crea desde Python (`tests/test_homebuilder_in_blender.py`). Con ventana: menú *Home Builder* y pestaña del panel lateral en el editor. |
 

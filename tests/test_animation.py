@@ -91,7 +91,7 @@ def test_speed_and_fps_change_the_frames_not_the_order():
 
 
 def test_default_animation_is_short():
-    # the chat renders it on CPUs: a few seconds of video
+    # the service renders it on CPUs: a few seconds of video
     for name in ("small_house", "cottage", "medieval_house"):
         seconds = tl.total_seconds(tl.plan(example(name)))
         assert 3.0 < seconds < 11.0, (name, seconds)

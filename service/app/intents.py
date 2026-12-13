@@ -81,7 +81,7 @@ CREATE_HOUSE = re.compile(r"\b(?:(?:crea|create|quiero|i want|i would like|i'd l
                           r"casa nueva|empezar de nuevo|start again|reset)\b")
 MERGE = ("create_terrain", "modify_roof", "add_vegetation", "set_site", "set_windows")
 UNITS = {"cm": 0.01, "mm": 0.001, "m": 1.0}
-#: Questions about the house that the chat answers with a study (a table), no change.
+#: Questions about the house that a study answers (the *_study tools of the MCP server), no change.
 STUDIES = [
     ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
                      r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
@@ -121,10 +121,33 @@ FACINGS.update((v, v) for v in list(FACINGS.values()))
 IT = r"(?:ponle|anadele|agregale|dale|le|les|it|to it|in it|give it)"
 
 
+#: Words that tell the language of a sentence (folded: no accents, lower case).
+SPANISH_WORDS = re.compile(r"\b(casa|planta|plantas|ancho|ancha|fondo|tejado|ventana|ventanas|renderiza|hola|ayuda|"
+                     r"dormitorios?|habitaciones?|arboles|estilo|piedra|nueva|deshacer|deshaz|rehacer|rehaz|quita|"
+                     r"anade|pon|ponle|quiero|haz|hazla|muestra|ensename|mas|metros?|con|una|dos|tres|anima|"
+                     r"construccion|construyela|puerta|puertas|terreno|camino|hierba|rocas|alero|relieve|grosor|"
+                     r"pared|paredes|salon|cocina|dormitorio|porche|bano|mueve|divide|entre|norte|sur|oeste|"
+                     r"grande|grandes|inclinado|cual|el|la|los|las|del|al|aislamiento|fachadas?|ladrillo|hormigon|vidrio|"
+                     r"zona|orientada|materiales|envolvente|tabiques|cubierta|madera|estudio|energetico|energia|"
+                     r"calefaccion|refrigeracion|demanda|ejemplo|cuanta|cuanto|acustico|ruido|exporta|luz|natural|"
+                     r"obstruccion|enfrente|condensaciones|humedad|moho)\b")
+ENGLISH_WORDS = re.compile(r"\b(the|house|floors?|render|width|depth|please|add|with|and|make|wider|bigger|"
+                     r"kitchen|room|rooms|door|window|windows|redo|move|remove|steeper|it|energy|study|"
+                     r"heating|cooling|insulation|walls|made|glazing|frames|zone|facing|acoustic|noise|export|"
+                     r"daylight|light|obstruction|condensation|mould|mold|damp)\b")
+
+
 def fold(text):
     """Lower case with no accents, for the matching only (same length as the text)."""
     text = unicodedata.normalize("NFKD", text.lower())
     return "".join(c for c in text if not unicodedata.combining(c)).replace("²", "2")
+
+
+def language(text, current=0):
+    """0 (English) or 1 (Spanish): the one with more of its words; a tie keeps ``current``."""
+    low = fold(text)
+    es, en = len(SPANISH_WORDS.findall(low)), len(ENGLISH_WORDS.findall(low))
+    return 1 if es > en else 0 if en > es else current
 
 
 def num(value):
@@ -166,7 +189,8 @@ class Question:
 
 @dataclass
 class Understanding:
-    """What a message means: structured commands, a question, or the other wishes of the chat."""
+    """What a sentence means: structured commands, a question, or the other wishes in it
+    (render, animate, a study, an export: the MCP tools that do them)."""
     lang: int = 0
     intents: List[Intent] = field(default_factory=list)
     commands: List[Dict] = field(default_factory=list)
@@ -263,7 +287,7 @@ def split(text, low):
 
 
 class RuleParser(Parser):
-    """The rules of the chat, in English and Spanish."""
+    """The rules of the parser, in English and Spanish."""
 
     def understand(self, text, house, lang=0, focus=None, examples=None):
         u = Understanding(lang=lang, focus=focus, raw=text)

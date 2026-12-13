@@ -116,7 +116,7 @@ def province(name: str) -> str:
 
 
 def province_names() -> List[str]:
-    """Every folded name the chat understands, longest first (for a regular expression)."""
+    """Every folded name the natural language parser understands, longest first (for a regular expression)."""
     return sorted(_FOLDED, key=len, reverse=True)
 
 

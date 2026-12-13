@@ -1,13 +1,13 @@
-"""The start of the GUI Blender of the editor (dev/editor/start.sh):
+"""The start of the GUI Blender of the editor (service/editor/start.sh):
 
-    blender --python dev/editor/startup.py -- ai_glade_house-0.1.0.zip
+    blender --python service/editor/startup.py -- ai_glade_house-0.1.0.zip
 
 1. installs and enables our add-on from its zip (as PR #6's `addon` service does) and, when
    $HOME_BUILDER_ZIP is there, Home Builder 5;
 2. opens the house: $EDITOR_BLEND (a .blend) or $EDITOR_HOUSE (a house JSON, default
    examples/cottage.json) built by the generator, in metres;
-3. starts the live link (blender/live.py) on $AIG_LIVE_HOST:$AIG_LIVE_PORT: the chat and the MCP
-   tools send their house there and it is rebuilt in this scene;
+3. starts the live link (blender/live.py) on $AIG_LIVE_HOST:$AIG_LIVE_PORT: the MCP tools send
+   their house there and it is rebuilt in this scene;
 4. frames the house in the 3D view (solid shading with the colours of the materials: cheap on
    the CPU) and opens the sidebar (N) with the AI GLADE and Home Builder tabs.
 
@@ -122,7 +122,7 @@ def main(addon_zip):
 if __name__ == "__main__":
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if len(argv) != 1:
-        raise SystemExit("usage: blender --python dev/editor/startup.py -- ADDON.zip")
+        raise SystemExit("usage: blender --python service/editor/startup.py -- ADDON.zip")
     try:
         main(argv[0])
     except Exception:

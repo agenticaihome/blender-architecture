@@ -8,6 +8,8 @@
         "build_house.py",
         "examples",
         "service",
+        "mcp",
+        "web",
         ".service/pack_config.json"
     ],
     "ignore": [
@@ -16,8 +18,7 @@
         "out/",
         "*.blend1",
         ".DS_Store",
-        "chat_pb2.py",
-        "chat_pb2_grpc.py",
-        ".git/"
+        ".git/",
+        "tests/"
     ]
 }

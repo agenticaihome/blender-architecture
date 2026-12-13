@@ -249,3 +249,10 @@ def test_condensation_question_and_vapour_barrier():
     assert understand("quita la barrera de vapor", 1).commands == [
         {"action": "set_vapour_barrier", "element": "exterior_wall", "on": False}]
     assert understand("is there a risk of mould?", 0).study == "condensation"
+
+
+def test_language_of_a_sentence():
+    """The MCP tool interpret reads a sentence in the language that has more of its words."""
+    assert intents.language("añade una ventana al salón") == 1
+    assert intents.language("add a window to the living room") == 0
+    assert intents.language("12 x 9") == 0 and intents.language("12 x 9", 1) == 1  # a tie keeps it

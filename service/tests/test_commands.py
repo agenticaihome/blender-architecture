@@ -86,18 +86,10 @@ def test_a_command_with_no_change_keeps_the_same_house():
     assert new is h and changes == [[]]
 
 
-def test_reasons_in_spanish():
+def test_a_refused_command_names_itself():
     with pytest.raises(cmds.CommandError) as error:
         cmds.execute(cottage(), [{"action": "resize_room", "name": "salon", "width_delta": 2}], EXAMPLES)
-    assert error.value.text(1) == "orden 1 (resize_room): la habitación 'salon' se solaparía con 'cocina' en la planta 0"
-    for reason, spanish in [
-        ("there is no room 'x'; the rooms are a (floor 0), b (floor 1)",
-         "no hay ninguna habitación 'x'; las habitaciones son a (planta 0), b (planta 1)"),
-        ("no room salon has room for one more window", "no cabe otra ventana en las paredes de salon"),
-        ("the roof pitch is 10 to 60 degrees", "la pendiente del tejado es de 10 a 60 grados"),
-        ("something new", "something new"),
-    ]:
-        assert cmds.spanish(reason) == spanish
+    assert error.value.text() == "command 1 (resize_room): room 'salon' would overlap room 'cocina' on floor 0"
 
 
 def test_history_undo_redo_and_its_bound():

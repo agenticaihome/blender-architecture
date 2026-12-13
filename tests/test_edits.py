@@ -21,7 +21,7 @@ def cottage():
 
 
 def run(h, operation, *args, **kwargs):
-    """Like Architect.apply: on a copy, kept only if the house validates."""
+    """Like commands.execute: on a copy, kept only if the house validates."""
     work = copy.deepcopy(h)
     text = operation(work, *args, **kwargs)
     work.validate()

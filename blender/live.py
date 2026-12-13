@@ -1,9 +1,10 @@
 """Live link: a running Blender (the editor of docker-compose.yml, or a desktop Blender with the
-add-on) takes the house from the chat and the MCP tools, and rebuilds it in the open scene.
+add-on) takes the house from the MCP tools, and rebuilds it in the open scene.
 
 The protocol is TCP, one JSON object per line, one JSON reply per line:
 
-    {"cmd": "ping"}                       -> {"ok": true, "blender": "5.1.2", "summary": "..."|null}
+    {"cmd": "ping"}                       -> {"ok": true, "blender": "5.1.2", "summary": "..."|null,
+                                              "scene": {"windows": n, "doors": n, "objects": n}}
     {"cmd": "get_house"}                  -> {"ok": true, "house": {...}|null}
     {"cmd": "set_house", "house": {...}}  -> {"ok": true, "summary": "...", "objects": N, "seconds": s}
     anything wrong                        -> {"ok": false, "error": "..."}
@@ -15,7 +16,7 @@ put each request in a queue and wait; :meth:`Listener.pump` runs the queued requ
 ``bpy.app.timers`` function calls it every 0.1 s (:func:`start`), so the rebuild happens between
 two redraws of the window, as if the user had pressed Generate House.
 
-:class:`Pusher` is the other end, in the chat service and the MCP server (no ``bpy``): it sends
+:class:`Pusher` is the other end, in the MCP server (no ``bpy``): it sends
 the newest house to the editor in the background, the latest one wins, and it sends it again
 when the editor comes (back) up.
 
@@ -136,7 +137,7 @@ class Listener:
             count += 1
 
 
-# -- the client side (chat service, MCP server, web gateway): no bpy ------------------------------
+# -- the client side (MCP server, web gateway): no bpy --------------------------------------------
 
 def parse_address(address: str) -> Tuple[str, int]:
     host, _, port = address.rpartition(":")
@@ -204,11 +205,14 @@ class Pusher:
                 self.lock.wait(left)
             return True
 
-    def pull(self, timeout: float = 1.0) -> Optional[Dict[str, Any]]:
+    def pull(self, timeout: float = 1.0, mine: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """The house the editor has now, if it is there and differs from what we sent.
 
         The editor opens with its own house, and a user can change it in Blender (the add-on
         panel, Load JSON): the caller adopts that house before it changes the house again.
+        With ``mine`` (the caller's house), also when the editor has what we sent but that is
+        not ``mine``: the Pusher is shared, so the house sent by the session before (or by the
+        web's command box) is new to this one.
         None when the editor is not there (a refused connection or an unknown host answer at
         once), has our house, or our newest house is still on its way (its house is stale)."""
         with self.lock:
@@ -224,7 +228,9 @@ class Pusher:
             return None
         theirs = canonical(house)
         with self.lock:
-            if self.sending or self.generation != generation or theirs in (self.sent, self.wanted):
+            if self.sending or self.generation != generation:
+                return None
+            if theirs in (self.sent, self.wanted) and (mine is None or canonical(mine) == theirs):
                 return None
         return house
 
@@ -294,7 +300,7 @@ def blender_handler() -> Handler:
         if cmd == "ping":
             house = generator.load_model(scene)
             return {"ok": True, "blender": bpy.app.version_string,
-                    "summary": house.summary() if house else None}
+                    "summary": house.summary() if house else None, "scene": scene_counts(scene)}
         if cmd == "get_house":
             house = generator.load_model(scene)
             return {"ok": True, "house": house.to_dict() if house else None}
@@ -322,6 +328,14 @@ def blender_handler() -> Handler:
         return error("unknown cmd %r (ping, get_house, set_house)" % cmd)
 
     return handle
+
+
+def scene_counts(scene) -> Dict[str, int]:
+    """What the generator built in the scene: its objects, windows (one glass each) and doors
+    (one leaf each). A client checks with it that the scene follows the house it sent."""
+    kinds = [obj.get("aig_type") for obj in scene.objects if obj.get("aig_type")]
+    return {"windows": kinds.count("window_glass"), "doors": kinds.count("door_leaf"),
+            "objects": len(kinds)}
 
 
 def redraw() -> None:
