@@ -84,13 +84,13 @@ def test_initialize_and_list_tools(session):
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
     assert names == ["get_house", "create_house", "delete_house", "modify_house", "set_house_json",
-                     "undo", "create_room", "delete_room", "resize_room", "move_room",
+                     "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
                      "add_tree", "add_vegetation", "add_path", "render_house", "animate_house",
                      "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[6:-3]:  # the tools of README 18 can render after the change
+    for name in names[9:-3]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -170,6 +170,64 @@ def test_room_wall_opening_roof_and_environment_tools(session):
     fresh = call(session, "delete_house")["structuredContent"]
     assert fresh["changes"] == ["new house"] and House.from_dict(fresh["house"]).width == 10
     assert House.from_dict(call(session, "undo")["structuredContent"]["house"]).width == 17
+
+
+def test_execute_commands_is_all_or_nothing_and_one_undo_step(session):
+    """README 20: structured commands, the same as the tools, validated before the house changes."""
+    call(session, "create_house", example="cottage")
+    before = call(session, "get_house")["structuredContent"]["house"]
+    batch = [{"action": "create_room", "name": "porch", "width": 4, "depth": 2, "side": "south"},
+             {"action": "add_door", "room": "porch"},
+             {"action": "resize_room", "name": "cocina", "width_delta": 1.5, "push": True}]
+    bad = call(session, "execute_commands", commands=batch + [{"action": "modify_roof", "pitch": 90}])
+    assert bad["isError"] and bad["content"][0]["text"] == \
+        "command 4 (modify_roof): the roof pitch is 10 to 60 degrees"
+    assert call(session, "get_house")["structuredContent"]["house"] == before
+    bad = call(session, "execute_commands", commands=[{"action": "render_house"}])
+    assert bad["isError"] and "unknown action 'render_house'" in bad["content"][0]["text"]
+    done = call(session, "execute_commands", commands=batch)
+    assert not done["isError"], done["content"][0]["text"]
+    data = done["structuredContent"]
+    assert data["commands"] == batch and len(data["changes"]) == 3
+    assert data["history"] == {"undo": 2, "redo": 0, "last": "create_room (+2)", "next": None}
+    house = House.from_dict(data["house"])
+    assert house.floor(0).room("porch").bounds == (0, 0, 4, 2) and house.floor(0).room("cocina").width == 6.5
+    back = call(session, "undo")["structuredContent"]
+    assert back["house"] == before and back["history"]["redo"] == 1
+    again = call(session, "redo")["structuredContent"]
+    assert again["house"] == data["house"]
+    assert call(session, "redo")["isError"]
+    call(session, "undo", steps=2)
+    assert call(session, "get_house")["structuredContent"]["history"]["redo"] == 2
+
+
+def test_interpret_shows_the_commands_of_a_sentence(session):
+    call(session, "create_house", example="cottage")
+    before = call(session, "get_house")["structuredContent"]["house"]
+    data = call(session, "interpret", text="añade un porche y ponle una puerta")["structuredContent"]
+    assert data["language"] == "es" and data["question"] is None
+    assert data["commands"] == [{"action": "create_room", "name": "porche", "width": 4.0, "depth": 2.0},
+                                {"action": "add_door", "room": "porche"}]
+    assert call(session, "get_house")["structuredContent"]["house"] == before  # nothing ran
+    ran = call(session, "execute_commands", commands=data["commands"])["structuredContent"]
+    assert "porche" in [r["name"] for r in ran["house"]["floors"][0]["rooms"]]
+    asked = call(session, "interpret", text="Put windows in the living room")["structuredContent"]
+    assert asked["commands"] == [] and asked["question"]["text"].startswith("How many windows")
+    assert [o["label"] for o in asked["question"]["options"]] == ["1", "2", "3"]
+
+
+def test_structured_content_matches_the_output_schema(session):
+    """The official SDK validates structuredContent against outputSchema: so do we."""
+    jsonschema = pytest.importorskip("jsonschema")
+    calls = [("create_house", {"example": "cottage"}), ("get_house", {}),
+             ("interpret", {"text": "añade un porche y ponle una puerta"}),
+             ("interpret", {"text": "pon ventanas en el salón"}),
+             ("execute_commands", {"commands": [{"action": "add_door"}]}),
+             ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1})]
+    for tool, arguments in calls:
+        result = call(session, tool, **arguments)
+        assert not result["isError"], (tool, result["content"][0]["text"])
+        jsonschema.validate(result["structuredContent"], server.TOOL[tool]["outputSchema"])
 
 
 def test_a_model_tool_renders_after_the_change(session):

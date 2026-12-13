@@ -6,16 +6,18 @@ cliente y el servicio `mcp` de `docker-compose.yml`.
 
 Sigue el orden de §17: `MCP → Python → Blender`. El servidor es una capa fina: el transporte
 (JSON-RPC 2.0 por stdio o Streamable HTTP, solo biblioteca estándar) y la comprobación de los
-argumentos. Los cambios de la casa son los del chat (`service/app/architect.py`:
-`Architect.change`, `apply`, `load`, `revert` y las funciones `set_*` que también usan las
-frases; las herramientas de §18 llaman a `blender/model/edits.py`, como las frases), y el
-render es el del chat (`service/app/render.py` → `build_house.py`).
+argumentos. Las herramientas se describen en `service/app/tools.py` (las usan este servidor y
+el chat), y cada herramienta que cambia la casa es una orden estructurada (§20) que corre el
+ejecutor del chat (`service/app/commands.py` → `blender/model/edits.py`, como las frases,
+con el mismo historial de deshacer / rehacer); el render es el del chat
+(`service/app/render.py` → `build_house.py`).
 
 ```text
 herramienta MCP (mcp/server.py, comprueba los argumentos con su inputSchema)
-    ↓  Architect.change(...) / Architect.apply(edits.create_room…)  ← como una frase del chat
-House (blender.model)
-    ↓  House.validate() + JSON    ← un cambio que no valida no se guarda
+    ↓  {"action": "create_room", …}  ← una orden estructurada, como una frase del chat
+commands.execute (app/commands.py) → blender/model/edits.py, sobre una copia de la casa
+    ↓  House.validate() + JSON    ← todo o nada: un cambio que no valida no se guarda
+History (undo / redo)
 Renderer.render()                 ← blender --background … build_house.py (Cycles, CPU)
 ```
 
@@ -38,6 +40,8 @@ check-jsonschema --schemafile mcp/schemas/house_schema.json examples/*.json
 ## Herramientas
 
 Las de la casa (`get_house`, `create_house`, `delete_house`, `modify_house`,
-`set_house_json`, `undo`, `render_house`, `animate_house`, `export_house`) y las de §18:
+`set_house_json`, `undo`, `redo`, `render_house`, `animate_house`, `export_house`), las del
+lenguaje natural (`execute_commands`: varias órdenes, todo o nada; `interpret`: qué órdenes
+salen de una frase) y las de §18:
 habitaciones, paredes, huecos, tejado y entorno (`create_room` … `add_path`). La tabla con sus
 argumentos está en el [README principal](../README.md#servidor-mcp).

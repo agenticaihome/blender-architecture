@@ -220,3 +220,64 @@ def test_walls_list_every_wall_with_its_openings():
     south = next(w for w in listed if w["id"] == "L0_salon:south")
     assert (south["exterior"], south["doors"], south["windows"], south["length"]) == (True, 1, 1, 7)
     assert sum(w["windows"] + w["doors"] for w in listed) == len(cottage().floors[0].openings)
+
+
+# -- Milestone 5: what the structured commands of the natural language need -----------------
+
+
+def test_create_room_on_a_side():
+    h, _ = run(cottage(), edits.create_room, name="porch", width=4, depth=2, side="north")
+    assert h.floor(0).room("porch").bounds == (0, 10, 4, 12) and (h.width, h.depth) == (12, 12)
+    before = openings(cottage())
+    h, text = run(cottage(), edits.create_room, name="porch", width=4, depth=2, side="south")
+    # the house moved 2 m north to make room; its doors and windows went with it
+    assert h.floor(0).room("porch").bounds == (0, 0, 4, 2) and h.floor(0).room("salon").bounds[1] == 2
+    assert (h.width, h.depth) == (12, 12) and len(openings(h)) == len(before)
+    h, _ = run(cottage(), edits.create_room, name="shed", width=3, depth=3, side="west")
+    assert h.floor(0).room("shed").bounds == (0, 0, 3, 3) and h.floor(0).room("salon").bounds[0] == 3
+    with pytest.raises(ValueError, match="side or x and y"):
+        run(cottage(), edits.create_room, x=0, y=10, side="north")
+    with pytest.raises(ValueError, match="side is"):
+        run(cottage(), edits.create_room, side="up")
+
+
+def test_resize_room_by_a_delta_and_push():
+    h, _ = run(cottage(), edits.resize_room, "dormitorio", depth_delta=1)
+    assert h.floor(0).room("dormitorio").bounds == (0, 6, 12, 11) and h.depth == 11
+    with pytest.raises(ValueError, match="overlap"):  # the kitchen is in the way...
+        run(cottage(), edits.resize_room, "salon", width_delta=1.5)
+    h, text = run(cottage(), edits.resize_room, "salon", width_delta=1.5, push=True)  # ...or moves
+    assert h.floor(0).room("salon").bounds == (0, 0, 8.5, 6)
+    assert h.floor(0).room("cocina").bounds == (8.5, 0, 13.5, 6) and "moved cocina" in text
+    h, _ = run(h, edits.resize_room, "salon", width_delta=-1.5, push=True)
+    assert h.floor(0).room("cocina").bounds == (7, 0, 12, 6)
+    with pytest.raises(ValueError, match="not both"):
+        run(cottage(), edits.resize_room, "salon", width=8, width_delta=1)
+
+
+def test_windows_and_doors_of_a_room():
+    h, text = run(cottage(), edits.add_window, room="dormitorio", count=2, size="large")
+    f = h.floor(0)
+    walls = {w["id"]: w for w in edits.walls(h)}
+    new = f.windows[-2:]
+    assert all("dormitorio" in walls[w.wall]["rooms"] and walls[w.wall]["exterior"] for w in new)
+    assert all((w.width, w.height) == edits.WINDOW_SIZES["large"] for w in new)
+    assert text.startswith("2 windows")
+    with pytest.raises(ValueError, match="no room cocina has room"):
+        run(cottage(), edits.add_window, room="cocina", count=12, size="large")
+    h, text = run(cottage(), edits.add_door, room="cocina")
+    assert walls[h.floor(0).doors[-1].wall]["exterior"] and "cocina" in walls[h.floor(0).doors[-1].wall]["rooms"]
+    n = len(h.floor(0).windows)
+    h, text = run(h, edits.remove_window, room="salon", count=1)
+    assert len(h.floor(0).windows) == n - 1 and text == "one window less in salon"
+    with pytest.raises(ValueError, match="wall or a room"):
+        run(cottage(), edits.add_window, wall="L0_salon:south", room="salon")
+
+
+def test_change_house_is_create_and_modify_house():
+    h = cottage()
+    done = edits.change_house(h, EXAMPLES, floors=2, area=120, bedrooms=3, language="es")
+    assert done == ["2 floor(s)", "120 m2 (8.5 x 7.1 m)", "3 bedrooms"]
+    assert [r.name for r in h.floor(0).rooms] == ["salon", "cocina"]
+    with pytest.raises(ValueError, match="unknown change"):
+        edits.change_house(h, EXAMPLES, colour="red")

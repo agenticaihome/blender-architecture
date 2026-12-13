@@ -1,0 +1,346 @@
+"""The tools of the house (README sections 17 and 18): one list, two users.
+
+The MCP server (mcp/server.py) lists them to its clients, and the structured commands of the
+natural language (README section 20, app/commands.py) are the tools that change the house:
+a command is ``{"action": <tool name>, <tool arguments>...}``, and its JSON Schema is the
+input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
+"""
+
+from blender.model import edits
+
+from .render import ANIMATION, QUALITY
+
+#: Changes that undo can take back (and redo bring again).
+HISTORY = 20
+
+NUMBER = {"type": "number"}
+CHANGES = {
+    "width": dict(NUMBER, description="Footprint along X in metres (5 to 40)."),
+    "depth": dict(NUMBER, description="Footprint along Y in metres (5 to 40)."),
+    "area": dict(NUMBER, description="Built area in m2 (20 to 1200), shared by the floors; "
+                                     "ignored when width or depth is given."),
+    "floors": {"type": "integer", "description": "Number of floors (1 to 4)."},
+    "rooms": {"type": "integer", "description": "Lay out each floor again as a row of N rooms (1 to 8)."},
+    "bedrooms": {"type": "integer", "description": "Lay out again: a living room (and a kitchen "
+                                                   "with 2+ floors) and N bedrooms (1 to 8)."},
+    "floor_height": dict(NUMBER, description="Height of each floor in metres (2.4 to 4.5)."),
+    "roof_pitch": dict(NUMBER, description="Pitch of the gable roof in degrees (10 to 60)."),
+    "style": {"type": "string", "enum": ["cottage", "medieval", "modern"]},
+    "stone_walls": {"type": "boolean"},
+    "trees": {"type": "integer", "description": "Trees around the house (0 to 60)."},
+    "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},
+    "add_windows": {"type": "integer", "description": "Windows to add on the largest free walls."},
+    "remove_windows": {"type": "integer", "description": "Windows to remove."},
+    "name": {"type": "string", "description": "Name of the house: letters, digits, _ or -."},
+    "language": {"type": "string", "enum": list(edits.LANGUAGES),
+                 "description": "Language of the room names that rooms / bedrooms make "
+                                "(default en: living, kitchen, bedroom_1...)."},
+}
+STEPS = {"type": "integer", "minimum": 1, "default": 1,
+         "description": "How many changes (the history keeps the last %d)." % HISTORY}
+HOUSE_OUT = {"type": "object", "properties": {
+    "summary": {"type": "string"}, "changes": {"type": "array", "items": {"type": "string"}},
+    "history": {"type": "object", "description": "undo / redo: how many changes each can take "
+                                                 "back, and the last one."},
+    "house": {"type": "object"},
+    "walls": {"type": "array", "items": {"type": "object"},
+              "description": "The walls (derived from the rooms): id, level, exterior, rooms, "
+                             "length, start, end and how many windows and doors they have."},
+    "render": {"type": "object", "description": "With render: quality, seconds and files."}},
+    "required": ["summary", "house", "walls"]}
+FILES_OUT = {"type": "object", "properties": {
+    "summary": {"type": "string"}, "quality": {"type": "string"}, "seconds": {"type": "number"},
+    "files": {"type": "object", "additionalProperties": {"type": "string"}}},
+    "required": ["summary", "files"]}
+
+ANIMATION_OUT = {"type": "object", "properties": {
+    "summary": {"type": "string"}, "quality": {"type": "string"}, "seconds": {"type": "number"},
+    "frames": {"type": "integer"}, "fps": {"type": "integer"},
+    "files": {"type": "object", "additionalProperties": {"type": "string"}}},
+    "required": ["summary", "files", "frames", "fps"]}
+
+TOOLS = [
+    {"name": "get_house", "title": "Get the house",
+     "description": "The current house: a summary and its JSON model (mcp/schemas/house_schema.json).",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": HOUSE_OUT, "annotations": {"readOnlyHint": True}},
+    {"name": "create_house", "title": "Create a house",
+     "description": "Start a new house: 10 x 8 m with one floor, or an example, then apply the "
+                    "optional changes. The old house can come back with undo.",
+     "inputSchema": {"type": "object", "properties": dict(
+         {"example": {"type": "string", "enum": edits.EXAMPLES}}, **CHANGES),
+         "additionalProperties": False},
+     "outputSchema": HOUSE_OUT},
+    {"name": "modify_house", "title": "Modify the house",
+     "description": "Change the house. Every change is checked (House.validate) before it is "
+                    "kept; if one fails, the house stays as it was and the tool returns an error.",
+     "inputSchema": {"type": "object", "properties": CHANGES, "additionalProperties": False},
+     "outputSchema": HOUSE_OUT},
+    {"name": "set_house_json", "title": "Load a house JSON",
+     "description": "Replace the house by a house model (the JSON of get_house or examples/*.json).",
+     "inputSchema": {"type": "object", "properties": {"house": {"type": "object"}},
+                     "required": ["house"], "additionalProperties": False},
+     "outputSchema": HOUSE_OUT},
+    {"name": "undo", "title": "Undo",
+     "description": "Undo the last change of the house (a batch of execute_commands is one "
+                    "change), or the last steps changes. redo brings them back.",
+     "inputSchema": {"type": "object", "properties": {"steps": STEPS},
+                     "additionalProperties": False},
+     "outputSchema": HOUSE_OUT},
+    {"name": "redo", "title": "Redo",
+     "description": "Redo what undo took back (a new change forgets it).",
+     "inputSchema": {"type": "object", "properties": {"steps": STEPS},
+                     "additionalProperties": False},
+     "outputSchema": HOUSE_OUT},
+    {"name": "render_house", "title": "Render the house",
+     "description": "Build the house in headless Blender and render it with Cycles on the CPU. "
+                    "draft: 640x480, 8 samples (seconds); normal: 1024x768, 24; high: 1600x1200, 64. "
+                    "Writes house.png, house.json, house.blend and house.glb; returns their paths "
+                    "and the PNG.",
+     "inputSchema": {"type": "object", "properties": {
+         "quality": {"type": "string", "enum": list(QUALITY), "default": "draft"},
+         "include_image": {"type": "boolean", "default": True}}, "additionalProperties": False},
+     "outputSchema": FILES_OUT},
+    {"name": "animate_house", "title": "Animate the construction",
+     "description": "Render the construction of the house (README section 16) as an MP4 video: "
+                    "foundations, walls course by course (stone by stone with stone walls), "
+                    "windows, doors, the roof tiled from the eaves up, then the garden grows on "
+                    "the bare earth and (evening, default true) the sun sets and the windows "
+                    "light up. Cycles on the CPU; draft: 480x360, 4 samples, 24 fps (180-250 "
+                    "frames, about 1.5 min on 8 CPUs); normal: 640x480, 8; high: 960x720, "
+                    "16. speed 2 = half the frames. Writes house.mp4 and house.json.",
+     "inputSchema": {"type": "object", "properties": {
+         "quality": {"type": "string", "enum": list(ANIMATION), "default": "draft"},
+         "speed": {"type": "number", "minimum": 0.5, "maximum": 4, "default": 1},
+         "evening": {"type": "boolean", "default": True}},
+         "additionalProperties": False},
+     "outputSchema": ANIMATION_OUT},
+    {"name": "export_house", "title": "Export the house",
+     "description": "Write the house as files: json (no Blender), blend (Blender scene) and glb "
+                    "(binary glTF). blend and glb come from a draft render.",
+     "inputSchema": {"type": "object", "properties": {"formats": {
+         "type": "array", "items": {"type": "string", "enum": ["json", "blend", "glb"]},
+         "default": ["json", "blend", "glb"]}}, "additionalProperties": False},
+     "outputSchema": FILES_OUT},
+]
+# -- the tools of README section 18: rooms, walls, openings, roof, environment ----------------
+# They call blender.model.edits (the same functions as the sentences of the chat) through
+# the executor of the commands (app/commands.py): the change is kept only if House.validate()
+# passes, and undo goes back.
+
+LEVEL = {"type": "integer", "minimum": 0, "description": "Floor level (0 = ground floor)."}
+ROOM = {"type": "string", "description": "Room name (see house.floors[].rooms)."}
+WALL = {"type": "string", "description": "Wall id, such as L0_living:south (see walls)."}
+POSITION = dict(NUMBER, minimum=0, maximum=1,
+                description="Along the wall: 0 = its start, 1 = its end (default: the middle "
+                            "of its largest free part).")
+RENDER = {"type": "string", "enum": list(QUALITY),
+          "description": "Render the house after the change (as render_house) and return the PNG."}
+
+
+def _tool(name, title, description, properties, required=()):
+    properties = dict(properties, render=RENDER)
+    schema = {"type": "object", "properties": properties, "additionalProperties": False}
+    if required:
+        schema["required"] = list(required)
+    return {"name": name, "title": title, "description": description, "inputSchema": schema,
+            "outputSchema": HOUSE_OUT}
+
+
+ROOF = {"pitch": dict(NUMBER, description="Degrees, 10 to 60."),
+        "overhang": dict(NUMBER, description="Metres past the walls, 0 to 2."),
+        "thickness": dict(NUMBER, description="Metres, 0.05 to 0.5."),
+        "ridge_axis": {"type": "string", "enum": ["auto", "x", "y"],
+                       "description": "auto: along the longer side of the house."}}
+MODEL_TOOLS = [
+    _tool("delete_house", "Delete the house",
+          "Throw the house away and start again from the default one (10 x 8 m, one floor). "
+          "undo brings it back.", {}),
+    # rooms
+    _tool("create_room", "Create a room",
+          "A new rectangular room. Without x and y it is built on to the east side of its floor. "
+          "The footprint of the house grows to hold it; the new room must not overlap another.",
+          {"name": dict(ROOM, description="Name: a letter, then letters, digits, _ or - "
+                                          "(default room_N)."),
+           "level": LEVEL, "x": dict(NUMBER, description="West side, metres (>= 0)."),
+           "y": dict(NUMBER, description="South side, metres (>= 0)."),
+           "width": dict(NUMBER, description="Along X, metres (1.5 to 40, default 4)."),
+           "depth": dict(NUMBER, description="Along Y, metres (1.5 to 40, default 3)."),
+           "side": {"type": "string", "enum": list(edits.SIDES),
+                    "description": "Without x and y: the side of the floor it is built on to "
+                                   "(default east). south / west move the house to make room."}}),
+    _tool("delete_room", "Delete a room",
+          "Remove a room (not the last one of its floor), with the doors and windows of the walls "
+          "that go with it.", {"name": ROOM, "level": LEVEL}, ["name"]),
+    _tool("resize_room", "Resize a room",
+          "New width and/or depth (or width_delta / depth_delta metres more, - for less); the "
+          "south-west corner stays. Doors and windows keep their place. push: the rooms east "
+          "(width) or north (depth) of it move with its wall instead of being in the way.",
+          {"name": ROOM, "level": LEVEL, "width": NUMBER, "depth": NUMBER,
+           "width_delta": NUMBER, "depth_delta": NUMBER,
+           "push": {"type": "boolean", "default": False}}, ["name"]),
+    _tool("move_room", "Move a room",
+          "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls.",
+          {"name": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER},
+          ["name"]),
+    # walls
+    _tool("create_wall", "Create a wall",
+          "A wall across a room, at x (it runs south-north) or at y (west-east): the room is split "
+          "in two and the part east / north of the wall is a new room.",
+          {"room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER,
+           "name": dict(ROOM, description="Name of the new room (default <room>_2).")}, ["room"]),
+    _tool("modify_wall", "Modify a wall",
+          "offset: move the wall that many metres (+ = east for a south-north wall, north for a "
+          "west-east one); the rooms on both sides follow. thickness (0.1 to 0.6 m) and height "
+          "(2.4 to 4.5 m) are the ones of the whole floor of the wall.",
+          {"wall": WALL, "offset": NUMBER, "thickness": NUMBER, "height": NUMBER}, ["wall"]),
+    _tool("delete_wall", "Delete a wall",
+          "Remove an interior wall: its two rooms become one (they must make a rectangle). "
+          "Exterior walls close the house: move them, or delete their room.",
+          {"wall": WALL}, ["wall"]),
+    # openings
+    _tool("add_window", "Add a window",
+          "A window on a wall, or on the exterior walls of a room (default: the largest free "
+          "part of an exterior wall). count: that many, one after the other.",
+          {"wall": WALL, "room": dict(ROOM, description="Instead of wall: a room (its exterior "
+                                                         "walls)."),
+           "level": LEVEL, "position": POSITION, "width": NUMBER, "height": NUMBER,
+           "sill": dict(NUMBER, description="Height of its bottom above the floor, metres."),
+           "size": {"type": "string", "enum": list(edits.WINDOW_SIZES),
+                    "description": "Instead of width and height: %s." % ", ".join(
+                        "%s %g x %g m" % (k, w, h) for k, (w, h) in edits.WINDOW_SIZES.items())},
+           "count": {"type": "integer", "minimum": 1, "maximum": 12, "default": 1}}),
+    _tool("remove_window", "Remove a window",
+          "The window of the wall nearest to position, or the last one of a room (default: the "
+          "last window of the house). count: that many.",
+          {"wall": WALL, "room": ROOM, "level": LEVEL, "position": POSITION,
+           "count": {"type": "integer", "minimum": 1, "maximum": 12, "default": 1}}),
+    _tool("add_door", "Add a door",
+          "A door on a wall (default: the largest free part of an exterior wall of the ground "
+          "floor), or of a room (outside if it has an exterior wall, else to a neighbour). On "
+          "an interior wall it joins two rooms.",
+          {"wall": WALL, "room": dict(ROOM, description="Instead of wall: a room."),
+           "level": LEVEL, "position": POSITION, "width": NUMBER, "height": NUMBER}),
+    _tool("remove_door", "Remove a door",
+          "The door of the wall nearest to position, or the last one of a room (default: the "
+          "last door of the house).",
+          {"wall": WALL, "room": ROOM, "level": LEVEL, "position": POSITION}),
+    # roof
+    _tool("create_roof", "Create the roof",
+          "A new roof over the whole house, with the default values for what is not given. Only "
+          "gable roofs exist yet (README section 12).",
+          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
+    _tool("modify_roof", "Modify the roof", "Change some values of the roof.",
+          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
+    # environment
+    _tool("create_terrain", "Create the terrain",
+          "A new terrain (README section 14), with the default values for what is not given: "
+          "size 50 m, resolution 64, relief 0.8 m, a path, grass, 10 rocks.",
+          {"size": dict(NUMBER, description="Side of the terrain, metres (10 to 400)."),
+           "resolution": {"type": "integer", "description": "Grid cells per side (8 to 256)."},
+           "relief": dict(NUMBER, description="Height of the hills, metres (0 to 10)."),
+           "path": {"type": "boolean"}, "grass": {"type": "boolean"},
+           "rocks": {"type": "integer", "description": "0 to 500."},
+           "garden": dict(NUMBER, description="Garden around the house, metres (0 to 30).")}),
+    _tool("add_tree", "Add trees",
+          "More trees in the garden (at most 60); where they stand comes from the seed.",
+          {"count": {"type": "integer", "minimum": 1, "default": 1}}),
+    _tool("add_vegetation", "Add vegetation",
+          "Grass and flowers on or off, and how many rocks and trees (what is not given stays).",
+          {"grass": {"type": "boolean"}, "rocks": {"type": "integer"},
+           "trees": {"type": "integer"}}),
+    _tool("add_path", "Add the path",
+          "The path from the front door to the edge of the terrain (path false takes it away).",
+          {"path": {"type": "boolean", "default": True}}),
+]
+_at = [t["name"] for t in TOOLS].index("create_house") + 1
+TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house
+_at = [t["name"] for t in TOOLS].index("redo") + 1
+TOOLS[_at:_at] = MODEL_TOOLS[1:]  # then the model tools, before render / animate / export
+TOOL = {t["name"]: t for t in TOOLS}
+MODEL_NAMES = {t["name"] for t in MODEL_TOOLS} - {"delete_house"}
+TYPES = {"number": (int, float), "integer": (int,), "string": (str,), "boolean": (bool,),
+         "object": (dict,), "array": (list,)}
+
+
+class ArgumentError(ValueError):
+    """Arguments that do not match the input schema of a tool (or of a command)."""
+
+
+def check_arguments(schema, arguments):
+    """The checks of an input schema that the operations do not make themselves: required,
+    unknown names, types, enum and const. Integers given as 2.0 become 2 (in place)."""
+    if not isinstance(arguments, dict):
+        raise ArgumentError("arguments must be an object")
+    for name in schema.get("required", []):
+        if name not in arguments:
+            raise ArgumentError("missing argument: %s" % name)
+    for name, value in arguments.items():
+        spec = schema["properties"].get(name)
+        if spec is None:
+            raise ArgumentError("unknown argument: %s" % name)
+        kinds = TYPES[spec["type"]]
+        if spec["type"] == "integer" and isinstance(value, float) and value.is_integer():
+            value = arguments[name] = int(value)  # 2.0 from a client that has only numbers
+        if isinstance(value, bool) and bool not in kinds or not isinstance(value, kinds):
+            raise ArgumentError("%s must be of type %s" % (name, spec["type"]))
+        if "const" in spec and value != spec["const"]:
+            raise ArgumentError("%s must be %s" % (name, spec["const"]))
+        if "enum" in spec and value not in spec["enum"]:
+            raise ArgumentError("%s must be one of %s" % (name, ", ".join(spec["enum"])))
+        if spec["type"] == "array":
+            allowed = spec["items"].get("enum")
+            if allowed and any(v not in allowed for v in value):
+                raise ArgumentError("%s items must be among %s" % (name, ", ".join(allowed)))
+
+
+# -- the structured commands (README section 20) -------------------------------------------
+# A command is a tool that changes the house, as {"action": <name>, <arguments>}; its schema
+# is the input schema of the tool without render (a render is not a change of the house).
+
+COMMAND_TOOLS = ["create_house", "delete_house", "modify_house", "set_house_json"] + \
+    [t["name"] for t in MODEL_TOOLS if t["name"] != "delete_house"]
+
+
+def command_schema(name):
+    tool = TOOL[name]["inputSchema"]
+    properties = {"action": {"type": "string", "const": name}}
+    properties.update((k, v) for k, v in tool["properties"].items() if k != "render")
+    return {"type": "object", "title": TOOL[name]["title"], "properties": properties,
+            "required": ["action"] + list(tool.get("required", [])),
+            "additionalProperties": False}
+
+
+COMMAND_SCHEMAS = {name: command_schema(name) for name in COMMAND_TOOLS}
+
+COMMAND_TOOLS_OUT = dict(HOUSE_OUT, properties=dict(
+    HOUSE_OUT["properties"], commands={"type": "array", "items": {"type": "object"}}))
+_at = [t["name"] for t in TOOLS].index("redo") + 1
+TOOLS[_at:_at] = [
+    {"name": "execute_commands", "title": "Execute structured commands",
+     "description": "Run a list of structured commands (README section 20) on the house, all or "
+                    "nothing: each command is {\"action\": <tool>, <arguments of that tool>} "
+                    "for a tool that changes the house (%s). Every command is checked against its "
+                    "schema and the house is validated after each one; if one is refused, the "
+                    "house stays as it was and the error names the command. A batch is one undo "
+                    "step." % ", ".join(COMMAND_TOOLS),
+     "inputSchema": {"type": "object", "properties": {
+         "commands": {"type": "array", "minItems": 1, "maxItems": 50,
+                      "items": {"oneOf": [COMMAND_SCHEMAS[n] for n in COMMAND_TOOLS]}},
+         "render": RENDER}, "required": ["commands"], "additionalProperties": False},
+     "outputSchema": COMMAND_TOOLS_OUT},
+    {"name": "interpret", "title": "Interpret a sentence",
+     "description": "What the natural language parser of the chat understands of a sentence "
+                    "(English or Spanish), without changing the house: the intents, the "
+                    "structured commands (for execute_commands), or the question it would ask "
+                    "when the sentence is ambiguous.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}},
+                     "required": ["text"], "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "language": {"type": "string"}, "intents": {"type": "array", "items": {"type": "object"}},
+         "commands": {"type": "array", "items": {"type": "object"}},
+         "question": {"type": ["object", "null"]}, "other": {"type": "object"}},
+         "required": ["commands"]},
+     "annotations": {"readOnlyHint": True}},
+]
+TOOL.update((t["name"], t) for t in TOOLS[_at:_at + 2])
