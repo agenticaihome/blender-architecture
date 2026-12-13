@@ -389,7 +389,7 @@ export class Builder {
     else if (hit.kind === "roof") this.drag.mode = "pitch";
     else if (hit.kind === "room") this.drag.mode = "room";
     else if (hit.kind === "piece") { this.drag.mode = "piece"; this.drag.rotation = hit.piece.rotation; }
-    this.drag.z = hit.kind === "piece" ? hit.piece.z || 0 : z;
+    this.drag.z = z;  // (a piece: the plane of the point it was grabbed by)
     this.drag.start = hit.kind === "ground" ? hit.point : this.onPlane(e, z) || hit.point;
   }
 
@@ -503,7 +503,7 @@ export class Builder {
     const s = F.spec(piece.type);
     if (s.wall && !turned) rotation = F.facing(at.plan, x, y);
     let moved = { ...piece, rotation, room: at.room.name };
-    [moved.x, moved.y] = F.snapPiece(at.plan, moved, x, y);
+    [moved.x, moved.y] = F.snapPiece(at.plan, moved, x, y, 0.25, [piece.x, piece.y]);
     const others = this.pieces.filter((q) => q.room === at.room.name && q.level === piece.level && !(q.id === piece.id && q.room === piece.room));
     if (at.room.name !== piece.room) moved = { ...moved, id: "__moved", parent: "" };
     const problem = F.problem(at.plan, moved, others);

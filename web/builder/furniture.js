@@ -336,10 +336,11 @@ export function problem(plan, p, others = []) {
   return null;
 }
 
-// Snap a centre to the STEP grid, and the back of a piece that stands against a wall onto the
-// wall it is near (within ``reach`` metres): [x, y].
-export function snapPiece(plan, p, x, y, reach = 0.25) {
-  x = Math.round(x / STEP) * STEP; y = Math.round(y / STEP) * STEP;
+// Snap a centre to the STEP grid (or, from ``origin``, the move: a piece keeps its place off the grid),
+// and the sides of a piece onto the walls they are near (within ``reach`` metres): [x, y].
+export function snapPiece(plan, p, x, y, reach = 0.25, origin = null) {
+  if (origin) { x = origin[0] + Math.round((x - origin[0]) / STEP) * STEP; y = origin[1] + Math.round((y - origin[1]) / STEP) * STEP; }
+  else { x = Math.round(x / STEP) * STEP; y = Math.round(y / STEP) * STEP; }
   const moved = { ...p, x, y };
   const [a, b, c, d] = footprint(moved), [ix0, iy0, ix1, iy1] = plan.interior;
   if (Math.abs(a - ix0) < reach) x += ix0 + GAP - a; else if (Math.abs(ix1 - c) < reach) x -= c - (ix1 - GAP);

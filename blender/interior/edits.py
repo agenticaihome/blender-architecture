@@ -224,8 +224,8 @@ def clear_furniture(h: House, room: Optional[str] = None, level: Optional[int] =
                 r.furniture = None
         return "no furniture"
     f, r = _rooms(h, room, level)[0]
-    if h.furnished and r.furniture == []:
-        return None
+    if not h.furnished or r.furniture == []:
+        return None  # (an unfurnished house has empty rooms already)
     _furnish_on(h)
     r.furniture = []
     return "%s is empty" % r.name

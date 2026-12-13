@@ -318,6 +318,8 @@ def test_clear_furniture_of_a_room_and_of_the_house():
     assert all(r.furniture is None for r in h3.floors[0].rooms)
     _, changes = run(h3, {"action": "clear_furniture"})
     assert changes == [[]]
+    _, changes = run(h3, {"action": "clear_furniture", "room": "salon"})
+    assert changes == [[]]
 
 
 def test_set_room_kind_changes_the_automatic_furniture():

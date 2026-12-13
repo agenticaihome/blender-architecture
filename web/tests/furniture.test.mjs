@@ -79,6 +79,7 @@ test("snap: onto the grid and back against the wall it is near; facing: back to 
   const bed = { type: "bed", width: 1.6, depth: 2.0, height: 0.55, rotation: 0, x: 2, y: 2 };
   assert.deepEqual(F.snapPiece(plan, bed, 2.012, 1.31), [2, 1.145]);  // the back on the south wall (gap 0.02)
   assert.deepEqual(F.snapPiece(plan, bed, 2.012, 1.9), [2, 1.9]);  // far from the walls: the grid
+  assert.deepEqual(F.snapPiece(plan, bed, 1.99, 1.93, 0.25, [1.975, 1.975]), [1.975, 1.925]);  // the move on the grid
   assert.equal(F.facing(plan, 0.5, 2), 270);
   assert.equal(F.facing(plan, 2, 3.6), 180);
   assert.equal(F.facing(plan, 3.7, 1.0), 90);
