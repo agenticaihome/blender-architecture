@@ -205,11 +205,14 @@ class Pusher:
                 self.lock.wait(left)
             return True
 
-    def pull(self, timeout: float = 1.0) -> Optional[Dict[str, Any]]:
+    def pull(self, timeout: float = 1.0, mine: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """The house the editor has now, if it is there and differs from what we sent.
 
         The editor opens with its own house, and a user can change it in Blender (the add-on
         panel, Load JSON): the caller adopts that house before it changes the house again.
+        With ``mine`` (the caller's house), also when the editor has what we sent but that is
+        not ``mine``: the Pusher is shared, so the house sent by the session before (or by the
+        web's command box) is new to this one.
         None when the editor is not there (a refused connection or an unknown host answer at
         once), has our house, or our newest house is still on its way (its house is stale)."""
         with self.lock:
@@ -225,7 +228,9 @@ class Pusher:
             return None
         theirs = canonical(house)
         with self.lock:
-            if self.sending or self.generation != generation or theirs in (self.sent, self.wanted):
+            if self.sending or self.generation != generation:
+                return None
+            if theirs in (self.sent, self.wanted) and (mine is None or canonical(mine) == theirs):
                 return None
         return house
 

@@ -11,9 +11,16 @@ parser of `service/app/intents.py`; `service/app/render.py` runs `build_house.py
 Blender. Only the Python standard library: JSON-RPC 2.0 of MCP over newline-delimited stdio,
 or over HTTP POST with JSON answers (no server-initiated stream, so GET /mcp is 405).
 
-One house per client: stdio has one; over HTTP each session (Mcp-Session-Id) has its own.
+One session at a time, because an instance has one editor (one Blender, one house): over HTTP a
+session is an Mcp-Session-Id (from `initialize` until the client's DELETE /mcp, or until it sends
+nothing for $MCP_SESSION_TIMEOUT seconds, 600 by default, 0 = never); a second `initialize`
+while one is active gets a JSON-RPC error that says so. On stdio the session is the process.
 With $EDITOR_ADDR (the live link of the web editor, blender/live.py) every new house is rebuilt
 in the open Blender, and a change made there is taken before the next tool changes the house.
+
+The human of the web page is not a second session: its command box (web/gateway.py ->
+POST /human, with $HUMAN_TOKEN) works on the house of the active session, with its history,
+like a human changing the house in Blender; with no agent session it has a house of its own.
 Renders go to WORK_DIR (docker-compose.yml: ./out/mcp/<date-time>/render-NNN/).
 """
 
@@ -23,7 +30,9 @@ import json
 import logging
 import os
 import sys
+import hmac
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -48,6 +57,11 @@ log = logging.getLogger("mcp")
 # The tools (and the structured commands, which are the tools that change the house) are
 # described once, in service/app/tools.py.
 TOOLS, TOOL = tools.TOOLS, tools.TOOL
+#: Seconds without a request after which an MCP session over HTTP is released (0: never), so a
+#: client that died without DELETE /mcp does not keep the instance.
+SESSION_TIMEOUT = float(os.environ.get("MCP_SESSION_TIMEOUT") or 600)
+#: The wishes of a sentence that the command box of the web leaves to the agents' tools.
+AGENT_ONLY = ("animate", "study", "export", "json")
 
 
 def g(value):
@@ -102,7 +116,7 @@ class HouseSession:
         before a tool reads or changes the house. Return True if the house changed."""
         if self.editor is None:
             return False
-        theirs = self.editor.pull()
+        theirs = self.editor.pull(mine=self._house.to_dict())
         if theirs is None:
             return False
         self.editor.adopted(theirs)  # no need to send it back
@@ -112,12 +126,12 @@ class HouseSession:
             return False
         return True
 
-    def execute(self, batch):
+    def execute(self, batch, who=""):
         """Run structured commands, all or nothing (app/commands.py); one undo step.
         Return the list of changes; raise CommandError (the house stays) if one is refused."""
         house, changes = commands.execute(self.house, batch, self.examples)
         if house is not self.house:
-            self.history.push(self.house, commands.label(batch))
+            self.history.push(self.house, who + commands.label(batch))
             self.house = house
         return [c for done in changes for c in done]
 
@@ -155,6 +169,60 @@ class HouseSession:
         if image:
             content.append({"type": "image", "mimeType": "image/png", "data": image})
         return {"content": content, "structuredContent": data, "isError": False}
+
+    def command(self, text=None, undo=0, redo=0):
+        """The command box of the web (the human): a sentence -> interpret -> execute_commands,
+        or undo/redo; the same parser, executor and history as the tools. Never raises for a
+        refused or not understood sentence: the answer says why ("error", "question")."""
+        with self.lock:
+            if text or undo or redo:  # (nothing: only the state, for the undo/redo buttons)
+                self.from_editor()
+            out = {"text": text or "", "commands": [], "changes": [], "question": None,
+                   "error": None, "notes": []}
+            lang = intents.language(text or "")
+            if text:
+                understood = self.parser.understand(text, self.house, lang=lang, examples=self.examples)
+                said = understood.to_dict()
+                lang = understood.lang
+                out.update(commands=said["commands"], question=said["question"],
+                           notes=said["other"].get("notes", []))
+                undo, redo = understood.undo, understood.redo
+                other = said["other"]
+                left = [k for k in AGENT_ONLY if other.get(k)]
+                if left:
+                    out["notes"].append(("Only the agents (MCP tools) do: %s." if lang == 0 else
+                                         "Eso lo hacen los agentes (herramientas MCP): %s.")
+                                        % ", ".join(left))
+                if not (understood.commands or understood.question or undo or redo or left
+                        or understood.render):
+                    out["error"] = ("I did not understand it. Try: \"add a window to the kitchen\", "
+                                    "\"make the house 12 m wide\", \"add 3 trees\"." if lang == 0 else
+                                    "No lo he entendido. Prueba: \"añade una ventana a la cocina\", "
+                                    "\"casa de 12 x 9\", \"añade 3 árboles\".")
+            try:
+                if text and understood.commands and not understood.question:
+                    out["changes"] = self.execute(understood.commands, who="web: ")
+                if undo:
+                    names = self.undo_steps(undo)
+                    out["changes"].append("undone: " + ", ".join(names) if names else "")
+                    if not names:
+                        out["error"] = "there is nothing to undo" if lang == 0 else "no hay nada que deshacer"
+                if redo:
+                    names = self.redo_steps(redo)
+                    out["changes"].append("redone: " + ", ".join(names) if names else "")
+                    if not names:
+                        out["error"] = "there is nothing to redo" if lang == 0 else "no hay nada que rehacer"
+                if text and understood.render and not out["error"]:
+                    shot = self.tool_render_house(understood.render, include_image=False)
+                    out["render"] = {k: shot[k] for k in ("quality", "seconds", "files")}
+            except commands.CommandError as error:
+                out["error"] = error.text()
+            except RenderError as error:
+                out["error"] = "the render failed: %s" % error
+            out["changes"] = [c for c in out["changes"] if c]
+            out.update(language=("en", "es")[lang], summary=self.summary(),
+                       history=self.history.state())
+            return out
 
     def state(self, changes=None):
         data = {"summary": self.summary(), "house": self.house.to_dict(),
@@ -351,12 +419,21 @@ def serve_stdio(make_house, stdin=sys.stdin, stdout=sys.stdout):
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Streamable HTTP (MCP 2025-03-26 and later) with JSON answers only."""
+    """Streamable HTTP (MCP 2025-03-26 and later) with JSON answers only; one session at a time.
+
+    POST /human is the command box of the web page (web/gateway.py), not MCP: a JSON object
+    {"text"} or {"undo": n} or {"redo": n} with the header X-Human-Token = $HUMAN_TOKEN, run by
+    HouseSession.command on the house of the active session (or the house of the humans)."""
 
     server_version = "blender-architecture-mcp"
     protocol_version = "HTTP/1.1"
     make_house = None
-    sessions = {}
+    sessions = {}  # Mcp-Session-Id -> HouseSession: at most one
+    seen = {}  # Mcp-Session-Id -> time.monotonic() of its last request (or of its end)
+    busy = {}  # Mcp-Session-Id -> requests running now (a long render is not idle)
+    human = None  # the HouseSession of the web when no agent has a session
+    human_token = os.environ.get("HUMAN_TOKEN", "")
+    timeout = SESSION_TIMEOUT
     lock = threading.Lock()
 
     def log_message(self, fmt, *args):
@@ -374,8 +451,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def allowed(self):
-        """Only /mcp, and no page of another site (DNS rebinding): Origin must be local."""
-        if urlsplit(self.path).path != "/mcp":
+        """Only /mcp (and /human), and no page of another site (DNS rebinding): Origin must be local."""
+        if urlsplit(self.path).path not in ("/mcp", "/human"):
             self.reply(404, error(None, -32600, "the endpoint is /mcp"))
             return False
         origin = self.headers.get("Origin")
@@ -384,6 +461,38 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    @classmethod
+    def expire(cls, now=None):
+        """Forget the sessions idle for longer than the timeout (the caller holds the lock)."""
+        if cls.timeout <= 0:
+            return
+        now = time.monotonic() if now is None else now
+        for sid in [s for s in cls.sessions if not cls.busy.get(s)
+                    and now - cls.seen.get(s, now) > cls.timeout]:
+            log.info("MCP session %s… released after %.0f s without a request", sid[:8], now - cls.seen[sid])
+            cls.end(sid)
+
+    @classmethod
+    def end(cls, sid):
+        cls.seen.pop(sid, None)
+        cls.busy.pop(sid, None)
+        return cls.sessions.pop(sid, None)
+
+    @classmethod
+    def refusal(cls, now=None):
+        """The text of the error for a second session, or None when a new one can start."""
+        if not cls.sessions:
+            return None
+        sid = next(iter(cls.sessions))
+        idle = (time.monotonic() if now is None else now) - cls.seen.get(sid, 0)
+        timeout = ("after %d s without a request (MCP_SESSION_TIMEOUT)" % cls.timeout
+                   if cls.timeout > 0 else "never by itself (MCP_SESSION_TIMEOUT=0)")
+        return ("blender-architecture: one MCP session per instance, and another session is "
+                "active (%s, idle for %d s). The instance has one editor (one Blender, one house) "
+                "that the session changes. It is released when that client closes its session "
+                "(DELETE /mcp) or %s. Try again later, or use another instance."
+                % ("busy now" if cls.busy.get(sid) else "not busy", max(0, idle), timeout))
+
     def do_GET(self):
         if self.allowed():
             self.reply(405, headers=[("Allow", "POST, DELETE")])
@@ -391,34 +500,86 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if self.allowed():
             with self.lock:
-                gone = self.sessions.pop(self.headers.get("Mcp-Session-Id", ""), None)
+                gone = self.end(self.headers.get("Mcp-Session-Id", ""))
             self.reply(204 if gone else 404)
+
+    def read_body(self):
+        try:
+            return True, json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
+        except ValueError:
+            return False, None
 
     def do_POST(self):
         if not self.allowed():
             return
-        try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
-        except ValueError:
+        ok, body = self.read_body()
+        if not ok:
             return self.reply(400, error(None, -32700, "parse error"))
+        if urlsplit(self.path).path == "/human":
+            return self.do_human(body)
         messages = body if isinstance(body, list) else [body]
         starts = any(isinstance(m, dict) and m.get("method") == "initialize" for m in messages)
         sid = self.headers.get("Mcp-Session-Id")
         headers = []
         with self.lock:
+            self.expire()
             if starts:
+                refused = self.refusal()
+                if refused:
+                    log.info("a second MCP session refused")
+                    first = next((m for m in messages if isinstance(m, dict)
+                                  and m.get("method") == "initialize"), {})
+                    return self.reply(200, error(first.get("id"), -32000, refused))
                 sid = uuid.uuid4().hex
                 self.sessions[sid] = self.make_house()
+                self.seen[sid] = time.monotonic()
                 headers.append(("Mcp-Session-Id", sid))
             elif not sid:
                 return self.reply(400, error(None, -32600, "Mcp-Session-Id header required"))
             house = self.sessions.get(sid)
+            if house is not None:
+                self.busy[sid] = self.busy.get(sid, 0) + 1
         if house is None:
-            return self.reply(404, error(None, -32600, "unknown session"))
-        out = answer(house, body)
+            return self.reply(404, error(None, -32600, "unknown session (closed, or released after "
+                                                        "%d s without a request)" % self.timeout))
+        try:
+            out = answer(house, body)
+        finally:
+            with self.lock:
+                if sid in self.sessions:
+                    self.busy[sid] -= 1
+                    self.seen[sid] = time.monotonic()
         if out is None:
             return self.reply(202, headers=headers)
         self.reply(200, out, headers)
+
+    def do_human(self, body):
+        """The command box of the web page on the house of the instance (see the class)."""
+        token = self.headers.get("X-Human-Token", "")
+        if not self.human_token or not hmac.compare_digest(token.encode(), self.human_token.encode()):
+            return self.reply(403, {"error": "the command box needs $HUMAN_TOKEN (web/gateway.py sends it)"})
+        if not isinstance(body, dict):
+            return self.reply(400, {"error": "a JSON object: {\"text\"} or {\"undo\": 1} or {\"redo\": 1}"})
+        text = body.get("text")
+        try:
+            undo, redo = int(body.get("undo") or 0), int(body.get("redo") or 0)
+        except (TypeError, ValueError):
+            return self.reply(400, {"error": "undo and redo are numbers of steps"})
+        if text is not None and (not isinstance(text, str) or len(text) > 2000):
+            return self.reply(400, {"error": "text is a sentence (2000 characters at most)"})
+        with self.lock:
+            self.expire()
+            sid = next(iter(self.sessions), None)
+            if sid is not None:
+                house = self.sessions[sid]
+            else:
+                cls = type(self)
+                if cls.human is None:
+                    cls.human = self.make_house()
+                house = cls.human
+        out = house.command((text or "").strip() or None, undo=max(0, undo), redo=max(0, redo))
+        out["agent"] = sid is not None  # the house of an agent's session, or the humans' own
+        self.reply(200, out)
 
 
 def main(argv=None):
@@ -446,7 +607,9 @@ def main(argv=None):
     Handler.make_house = staticmethod(make_house)
     server = ThreadingHTTPServer((host or "0.0.0.0", int(port)), Handler)
     server.daemon_threads = True
-    log.info("MCP on http://%s:%s/mcp; renders in %s", host or "0.0.0.0", port, renderer.work)
+    log.info("MCP on http://%s:%s/mcp (one session; released after %s s idle); renders in %s; "
+             "command box of the web %s", host or "0.0.0.0", port, g(SESSION_TIMEOUT) if SESSION_TIMEOUT > 0
+             else "never", renderer.work, "on (/human)" if Handler.human_token else "off (no HUMAN_TOKEN)")
     server.serve_forever()
 
 

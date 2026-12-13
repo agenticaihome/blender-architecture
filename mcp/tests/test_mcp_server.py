@@ -325,7 +325,8 @@ def test_stdio(tmp_path):
 def http(tmp_path):
     renderer = FakeRenderer(str(tmp_path))
     server.Handler.make_house = staticmethod(lambda: server.HouseSession(renderer, os.path.join(REPO, "examples")))
-    server.Handler.sessions = {}
+    server.Handler.sessions, server.Handler.seen, server.Handler.busy = {}, {}, {}
+    server.Handler.human, server.Handler.human_token, server.Handler.timeout = None, "secret", 600
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield "http://127.0.0.1:%d/mcp" % httpd.server_address[1]
@@ -357,12 +358,6 @@ def test_streamable_http_sessions(http):
         "name": "modify_house", "arguments": {"width": 14}}}, **{"Mcp-Session-Id": sid})
     assert status == 200 and body["result"]["structuredContent"]["house"]["house"]["width"] == 14
 
-    # A second session has its own house.
-    other = post(http, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})[1]["Mcp-Session-Id"]
-    width = post(http, {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                        "params": {"name": "get_house"}}, **{"Mcp-Session-Id": other})[2]
-    assert width["result"]["structuredContent"]["house"]["house"]["width"] == 10
-
     assert post(http, {"jsonrpc": "2.0", "id": 4, "method": "ping"})[0] == 400  # no session
     assert post(http, {"jsonrpc": "2.0", "id": 4, "method": "ping"}, **{"Mcp-Session-Id": "x"})[0] == 404
     assert post(http, {"jsonrpc": "2.0", "id": 4, "method": "ping"},
@@ -371,6 +366,166 @@ def test_streamable_http_sessions(http):
     assert post(http, None, method="DELETE", **{"Mcp-Session-Id": sid})[0] == 204
     assert post(http, {"jsonrpc": "2.0", "id": 5, "method": "ping"}, **{"Mcp-Session-Id": sid})[0] == 404
     assert post(http.replace("/mcp", "/other"), {"jsonrpc": "2.0", "id": 6, "method": "ping"})[0] == 404
+
+
+def initialize(url, id_=1):
+    return post(url, {"jsonrpc": "2.0", "id": id_, "method": "initialize",
+                      "params": {"protocolVersion": "2025-06-18"}})
+
+
+def tool(url, sid, name, **arguments):
+    return post(url, {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                      "params": {"name": name, "arguments": arguments}}, **{"Mcp-Session-Id": sid})[2]
+
+
+def test_a_second_session_is_refused_until_the_first_closes(http):
+    sid = initialize(http)[1]["Mcp-Session-Id"]
+    tool(http, sid, "modify_house", width=14)
+    status, headers, body = initialize(http, id_=7)
+    assert status == 200 and "Mcp-Session-Id" not in headers
+    assert body["id"] == 7 and body["error"]["code"] == -32000
+    text = body["error"]["message"]
+    assert "one MCP session per instance" in text and "DELETE /mcp" in text and "600 s" in text
+    # the first session goes on with its house
+    assert tool(http, sid, "get_house")["result"]["structuredContent"]["house"]["house"]["width"] == 14
+    # closed: a new session starts (with a new house: there is no editor here)
+    assert post(http, None, method="DELETE", **{"Mcp-Session-Id": sid})[0] == 204
+    status, headers, body = initialize(http)
+    new = headers["Mcp-Session-Id"]
+    assert status == 200 and new != sid and "result" in body
+    assert tool(http, new, "get_house")["result"]["structuredContent"]["house"]["house"]["width"] == 10
+    assert post(http, {"jsonrpc": "2.0", "id": 4, "method": "ping"}, **{"Mcp-Session-Id": sid})[0] == 404
+
+
+def test_an_idle_session_is_released_after_the_timeout(http):
+    server.Handler.timeout = 0.3
+    sid = initialize(http)[1]["Mcp-Session-Id"]
+    assert "error" in initialize(http)[2]  # still active
+    time.sleep(0.5)
+    status, headers, body = initialize(http)  # the idle one is released, this one starts
+    assert status == 200 and "result" in body and headers["Mcp-Session-Id"] != sid
+    status, _, body = post(http, {"jsonrpc": "2.0", "id": 4, "method": "ping"}, **{"Mcp-Session-Id": sid})
+    assert status == 404 and "released" in body["error"]["message"]
+
+
+def test_a_busy_session_is_not_idle_and_zero_means_never():
+    handler = server.Handler
+    handler.sessions, handler.seen, handler.busy, handler.timeout = {"a": object()}, {"a": 0.0}, {"a": 1}, 10
+    handler.expire(now=1000.0)  # a long render: a request is running
+    assert "a" in handler.sessions and "busy now" in handler.refusal(now=1000.0)
+    handler.busy["a"] = 0
+    handler.timeout = 0
+    handler.expire(now=1e9)
+    assert "a" in handler.sessions and "never by itself" in handler.refusal(now=1e9)
+    handler.timeout = 10
+    handler.expire(now=1000.0)
+    assert handler.sessions == {} and handler.refusal() is None
+
+
+def human(url, body, token="secret"):
+    return post(url.replace("/mcp", "/human"), body, **({"X-Human-Token": token} if token else {}))
+
+
+def test_the_command_box_works_on_the_house_of_the_active_session(http):
+    assert human(http, {"text": "add 2 trees"}, token=None)[0] == 403
+    assert human(http, {"text": "add 2 trees"}, token="wrong")[0] == 403
+    assert human(http, ["add 2 trees"])[0] == 400
+    assert human(http, {"text": 5})[0] == 400
+
+    # no agent: the humans have a house of their own
+    status, _, alone = human(http, {"text": "haz la casa de 12 x 9"})
+    assert status == 200 and alone["agent"] is False and alone["language"] == "es"
+    assert alone["commands"] == [{"action": "modify_house", "width": 12.0, "depth": 9.0}] and not alone["error"]
+    assert alone["history"]["last"] == "web: modify_house"
+
+    sid = initialize(http)[1]["Mcp-Session-Id"]
+    tool(http, sid, "create_house", example="cottage")
+    status, _, done = human(http, {"text": "add a window to the living room and add 3 trees"})
+    assert status == 200 and done["agent"] is True and done["language"] == "en" and not done["error"]
+    assert [c["action"] for c in done["commands"]] == ["add_window", "add_tree"]
+    assert done["changes"] and done["history"]["undo"] == 2
+    # the agent sees the human's change, and can undo it like its own
+    house = tool(http, sid, "get_house")["result"]["structuredContent"]
+    assert house["history"]["last"] == "web: add_window (+1)"
+
+    # a question comes back with its options, nothing runs
+    _, _, asked = human(http, {"text": "pon ventanas en la habitación"})
+    assert asked["question"]["options"] and asked["question"]["options"][0]["say"]
+    assert asked["history"]["undo"] == 2 and not asked["changes"]
+    # refused: why, and the house stays
+    _, _, bad = human(http, {"text": "tejado con pendiente de 85 grados"})
+    assert "10 to 60 degrees" in bad["error"] and bad["history"]["undo"] == 2
+    _, _, unknown = human(http, {"text": "hola qué tal"})
+    assert unknown["error"].startswith("No lo he entendido")
+    # undo / redo buttons, and "deshaz" in a sentence
+    _, _, back = human(http, {"undo": 1})
+    assert back["changes"] == ["undone: web: add_window (+1)"] and back["history"]["redo"] == 1
+    _, _, again = human(http, {"redo": 1})
+    assert again["changes"] == ["redone: web: add_window (+1)"]
+    _, _, said = human(http, {"text": "deshaz"})
+    assert said["changes"] and said["history"]["redo"] == 1
+    _, _, nothing = human(http, {"redo": 5})
+    _, _, none_left = human(http, {"redo": 1})
+    assert none_left["error"] == "there is nothing to redo"
+    # {} is only the state (for the buttons)
+    _, _, state = human(http, {})
+    assert state["history"] == none_left["history"] and not state["changes"]
+    # what only the tools do is said, not done
+    _, _, video = human(http, {"text": "anima la construcción"})
+    assert any("MCP" in n for n in video["notes"]) and video["history"] == state["history"]
+
+
+def test_a_new_session_and_the_command_box_take_the_house_in_the_editor(tmp_path):
+    """One live editor shared by the sessions in a row: each one starts from the house the
+    editor shows (the one the session before or the web's command box left)."""
+    from blender import live
+
+    class Editor:  # the live link as a Pusher sees it: it keeps the house it was sent
+        house = None
+
+        def __init__(self):
+            self.listener = live.Listener(self.answer, "127.0.0.1", 0, timeout=5).start()
+            self.stop = threading.Event()
+            threading.Thread(target=self.pump, daemon=True).start()
+
+        def answer(self, request):
+            if request["cmd"] == "set_house":
+                self.house = request["house"]
+                return {"ok": True}
+            return {"ok": True, "house": self.house}
+
+        def pump(self):
+            while not self.stop.is_set():
+                self.listener.pump()
+                time.sleep(0.01)
+
+    editor = Editor()
+    pusher = live.Pusher("127.0.0.1:%d" % editor.listener.address[1])
+    renderer = FakeRenderer(str(tmp_path))
+    make = lambda: server.HouseSession(renderer, os.path.join(REPO, "examples"), pusher)  # noqa: E731
+    try:
+        first = make()
+        call(first, "create_house", example="cottage")
+        assert pusher.wait(10)
+        second = make()  # the next agent: its own history, the editor's house
+        data = call(second, "get_house")["structuredContent"]
+        assert data["house"]["house"]["name"] == "cottage" and data["history"]["last"] == "set_house_json"
+        box = make()  # the web's own house (no agent session)
+        assert box.command("add 2 trees")["history"]["undo"] == 2  # adopted, then the trees
+        assert pusher.wait(10)
+        assert House.from_dict(editor.house).to_dict() == box.house.to_dict()
+        # the agent takes the human's change before its next tool
+        assert call(second, "get_house")["structuredContent"]["house"] == box.house.to_dict()
+    finally:
+        editor.stop.set()
+        editor.listener.stop()
+        pusher.close()
+
+
+def test_the_command_box_is_off_without_a_token(http):
+    server.Handler.human_token = ""
+    assert human(http, {"text": "add 2 trees"})[0] == 403
+    assert human(http, {"text": "add 2 trees"}, token="")[0] == 403
 
 
 @pytest.mark.skipif(not BLENDER or not os.path.exists(BLENDER), reason="no Blender binary")

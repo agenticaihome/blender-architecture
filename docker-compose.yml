@@ -67,6 +67,11 @@ services:
       RENDER_THREADS: "0"
       # The live editor (profile "editor"): it gets each new house. Nothing happens without it.
       EDITOR_ADDR: editor:9876
+      # One MCP session at a time (one editor): an idle one is released after this many seconds.
+      MCP_SESSION_TIMEOUT: ${MCP_SESSION_TIMEOUT:-600}
+      # The command box of the web (POST /human): the web service sends the same secret. Port
+      # 8765 is only on this machine; the Celaut service makes a random one at each start.
+      HUMAN_TOKEN: ${HUMAN_TOKEN:-compose-local}
     volumes:
       - .:/src
       - ./out:/out
@@ -77,6 +82,7 @@ services:
 
   # The same server on stdio, for an MCP client that starts its server as a command:
   #   docker compose run --rm -T mcp-stdio
+  # Its session is the process, with a house of its own: it is not on the editor (no EDITOR_ADDR).
   mcp-stdio:
     image: blender-architecture-dev
     platform: linux/amd64
@@ -104,6 +110,7 @@ services:
       EDITOR_NOVNC: editor:6080
       MCP_ADDR: mcp:8765
       MCP_URL: http://localhost:8765/mcp
+      HUMAN_TOKEN: ${HUMAN_TOKEN:-compose-local}
     volumes:
       - .:/src:ro
       - ./out:/out:ro

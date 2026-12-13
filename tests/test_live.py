@@ -149,6 +149,19 @@ def test_pull_returns_only_a_house_the_editor_changed(blender):
     pusher.close()
 
 
+def test_pull_with_mine_gives_the_house_another_session_sent(blender):
+    """The Pusher is shared by the sessions of a server: what the session before sent is
+    "ours" for the Pusher, but new for the next session (or the web's command box)."""
+    pusher = live.Pusher(blender.address)
+    small = House.load(os.path.join(EXAMPLES, "small_house.json")).to_dict()
+    cottage = House.load(os.path.join(EXAMPLES, "cottage.json")).to_dict()
+    pusher.push(cottage)  # the first session's last house
+    assert pusher.wait(10)
+    assert pusher.pull() is None and pusher.pull(mine=cottage) is None
+    assert pusher.pull(mine=small) == cottage  # a new session, with its default house
+    pusher.close()
+
+
 def test_pull_without_an_editor_is_quick():
     pusher = live.Pusher("127.0.0.1:%d" % free_port())
     started = time.monotonic()
