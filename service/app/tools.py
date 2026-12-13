@@ -98,6 +98,21 @@ TOOLS = [
          "checks": {"type": "array", "items": {"type": "object"}}},
          "required": ["summary", "zone", "heating_kwh_m2", "cooling_kwh_m2", "monthly", "checks"]},
      "annotations": {"readOnlyHint": True}},
+    {"name": "acoustic_study", "title": "Acoustic study (CTE DB-HR)",
+     "description": "An estimate of the acoustics of the house with CTE DB-HR as the reference: "
+                    "airborne sound insulation R_A of each element (mass law of DB-HR + the "
+                    "mass-spring-mass correction of UNE-EN ISO 12354-1 for double leaves), the "
+                    "facade and roof insulation D2m,nT,Atr of every room against DB-HR table 2.1 "
+                    "for the outdoor noise Ld of the site (set_site ld, default 60 dBA), the "
+                    "interior walls against R_A >= 33 dBA, and the reverberation time of every "
+                    "room (Sabine, empty). Not a certified DB-HR tool.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "ld": {"type": "number"}, "elements": {"type": "object"},
+         "rooms": {"type": "array", "items": {"type": "object"}},
+         "checks": {"type": "array", "items": {"type": "object"}}},
+         "required": ["summary", "ld", "elements", "rooms", "checks"]},
+     "annotations": {"readOnlyHint": True}},
     {"name": "create_house", "title": "Create a house",
      "description": "Start a new house: 10 x 8 m with one floor, or an example, then apply the "
                     "optional changes. The old house can come back with undo.",
@@ -354,7 +369,9 @@ MODEL_TOOLS = [
            "facing": {"type": "string", "enum": list(construction.FACING),
                       "description": "Instead of north: where the front (south side) faces."},
            "n50": dict(NUMBER, description="Air changes per hour at 50 Pa."),
-           "q50": dict(NUMBER, description="Air permeability at 50 Pa, m3/h per m2 of envelope.")}),
+           "q50": dict(NUMBER, description="Air permeability at 50 Pa, m3/h per m2 of envelope."),
+           "ld": dict(NUMBER, description="Day noise index outside, Ld in dBA (CTE DB-HR; "
+                                          "default 60).")}),
 ]
 _at = [t["name"] for t in TOOLS].index("create_house") + 1
 TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house

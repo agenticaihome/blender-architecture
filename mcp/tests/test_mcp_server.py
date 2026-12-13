@@ -83,7 +83,7 @@ def test_initialize_and_list_tools(session):
         == server.PROTOCOLS[0]
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
-    assert names == ["get_house", "get_construction", "energy_study", "create_house", "delete_house", "modify_house", "set_house_json",
+    assert names == ["get_house", "get_construction", "energy_study", "acoustic_study", "create_house", "delete_house", "modify_house", "set_house_json",
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
@@ -91,7 +91,7 @@ def test_initialize_and_list_tools(session):
                      "set_structure", "set_windows", "set_site", "render_house", "animate_house",
                      "export_energyplus", "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[11:-4]:  # the tools of README 18 can render after the change
+    for name in names[12:-4]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -226,7 +226,8 @@ def test_structured_content_matches_the_output_schema(session):
              ("execute_commands", {"commands": [{"action": "add_door"}]}),
              ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1}),
              ("get_construction", {"materials": True}), ("set_insulation", {"thickness": 0.1}),
-             ("set_site", {"province": "Burgos"}), ("energy_study", {}), ("export_energyplus", {})]
+             ("set_site", {"province": "Burgos"}), ("energy_study", {}), ("export_energyplus", {}),
+             ("acoustic_study", {})]
     for tool, arguments in calls:
         result = call(session, tool, **arguments)
         assert not result["isError"], (tool, result["content"][0]["text"])
@@ -445,3 +446,16 @@ def test_export_energyplus(session, monkeypatch):
     monkeypatch.setattr(server.energyplus, "available", lambda: False)
     refused = call(session, "export_energyplus", run=True)
     assert refused["isError"] and "not installed" in refused["content"][0]["text"]
+
+
+def test_acoustic_study(session):
+    call(session, "create_house", example="cottage")
+    quiet = call(session, "acoustic_study")["structuredContent"]
+    assert quiet["ld"] == 60 and {r["room"] for r in quiet["rooms"]} == {"salon", "cocina", "dormitorio"}
+    call(session, "set_site", ld=72)
+    loud = call(session, "acoustic_study")["structuredContent"]
+    assert loud["ld"] == 72
+    bedroom = next(r for r in loud["rooms"] if r["room"] == "dormitorio")
+    assert bedroom["facade"]["limit"] == 42 and bedroom["kind"] == "dormitorio"
+    kitchen = next(r for r in loud["rooms"] if r["room"] == "cocina")
+    assert kitchen["protected"] is False and kitchen["facade"]["pass"] is None

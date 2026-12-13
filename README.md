@@ -1242,7 +1242,7 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 | Construcción | ✅ capas (material + espesor) de fachadas, tabiques, cubierta, solera y forjados; ventanas (vidrio, marco, U, g); emplazamiento (zona climática DB-HE por provincia y altitud, norte, n50); el grosor de los muros sale de sus capas; U de cada elemento (DA DB-HE/1) |
 | Energía (CTE DB-HE, mensual) | ✅ envolvente leída del modelo (U·A + puentes térmicos ψ·L medidos), ventilación DB-HS 3 + infiltración n50, demanda mensual de calefacción y refrigeración (UNE-EN ISO 13790, clima de referencia del CTE, Anejo D) y comprobaciones DB-HE (U, K, q_sol;jul, n50) |
 | Exportación a EnergyPlus | ✅ `house.idf` (una zona, construcciones de las capas, ventanas, Anejo D, cargas ideales) + EPW del clima de referencia del CTE; perfil opcional `energyplus` de compose que lo simula y compara con el método mensual |
-| Acústica (CTE DB-HR) | ⏳ |
+| Acústica (CTE DB-HR) | ✅ R_A de cada elemento (ley de masa del DB-HR + doble hoja por UNE-EN ISO 12354-1), D2m,nT,Atr de fachada y cubierta de cada habitación frente a la tabla 2.1 (ruido exterior Ld del emplazamiento), tabiquería ≥ 33 dBA, tiempo de reverberación por habitación (Sabine) |
 | Luz natural | ⏳ |
 | Condensaciones | ⏳ |
 
@@ -1434,6 +1434,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
 | `energy_study` | estudio energético: demanda mensual de calefacción y refrigeración, pérdidas por elemento y comprobaciones del DB-HE con ✔/✘. Ver [Energía](#energía-cte-db-he-método-mensual) |
+| `acoustic_study` | estudio acústico: R_A de cada elemento, fachada y cubierta de cada habitación (D2m,nT,Atr con su límite del DB-HR), tabiquería y tiempo de reverberación. Ver [Acústica](#acústica-cte-db-hr) |
 | `export_energyplus` | `house.idf` (y el EPW de su zona si están los ficheros climáticos del CTE); `run: true` lo simula si EnergyPlus está instalado y compara con `energy_study`. Ver [EnergyPlus](#exportación-a-energyplus) |
 | `get_construction` | capas de cada elemento con su R y su U, ventanas (Uw, g), puertas y emplazamiento (zona climática); `materials: true` añade la biblioteca de materiales. Ver [Construcción](#construcción-y-emplazamiento) |
 | `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
@@ -2028,6 +2029,46 @@ esas ganancias). Sumar las ganancias solares de los opacos al método mensual (U
 
 ```bash
 docker compose run --rm blender pytest tests/test_energyplus.py   # sin EnergyPlus: IDF y EPW
+```
+
+### Acústica (CTE DB-HR)
+
+`blender/physics/acoustics.py`, `acoustic_study` (MCP) y *estudio acústico* / *ruido exterior de
+68 dBA* / *acoustic study* (chat: tabla de elementos y de habitaciones). Una casa es **una sola
+unidad de uso**: el DB-HR le pide la tabiquería y las fachadas; los forjados y medianerías solo
+tienen límites entre viviendas distintas (se dan como información).
+
+* **Aislamiento a ruido aéreo de cada elemento, R_A**: la **ley de masa** del DB-HR (Anejo A,
+  ec. A.15 `16,6·lg m + 5` si m ≥ 150 kg/m², A.16 `36,5·lg m − 38,5` si no) con la masa de
+  todas las capas; si una capa aislante o de aire separa dos hojas, es un sistema
+  masa-muelle-masa: `f0 = 160·√(s'·(1/m1 + 1/m2))` y la mejora (o pérdida) **ΔR** de los
+  trasdosados de **UNE-EN ISO 12354-1, anexo D** (tabla D.1). `s'` = 111/d (d en mm) para lana
+  mineral, fibra de madera o aire; EPS 30, XPS 100, PUR 60 MN/m³ (valores típicos pegados).
+  Por eso un SATE de EPS bajo un revoco fino pierde algún dB y un trasdosado de lana mineral
+  gana. Por debajo de ~50 kg/m² la ley de masa se queda corta: se marca *ligero*.
+* **Fachada y cubierta de cada habitación protegida** (dormitorios y estancias; no cocinas,
+  baños, pasillos): `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
+  transmisiones indirectas ni forma de fachada), con el R_A,tr de muro (R_A − 4), ventanas
+  (sencillo 24, doble 28, bajo emisivo 29, triple 31 dBA) y puertas (20) combinado por áreas.
+  Límite de la **tabla 2.1** según el ruido exterior `Ld` del emplazamiento (`set_site ld`; sin
+  dato, 60 dBA como dice el DB-HR): 30/32/37/42/47 dBA en dormitorios, 30/30/32/37/42 en estancias.
+* **Tabiquería**: R_A ≥ 33 dBA (DB-HR 2.1.1 a.i).
+* **Tiempo de reverberación** de cada habitación vacía (Sabine, ec. 3.25): `T = 0,16·V/A` con
+  los coeficientes de absorción medios del acabado interior de suelo, techo, paredes, ventanas
+  y puertas. El DB-HR no lo limita en viviendas (solo aulas 0,7 s y comedores 0,9 s, que se
+  muestran como referencia); una habitación vacía de acabados duros da ~2 s, amueblada ~0,5 s.
+* **Impacto** de forjados macizos: `L_n,w = 164 − 35·lg m` (ec. A.26), información.
+
+**Limitaciones**: sin transmisiones indirectas (flancos) ni ensayos; aproximaciones de C y Ctr;
+coeficientes de absorción típicos; habitaciones vacías.
+
+Comprobado a mano (`tests/test_acoustics.py`): 200 kg/m² → 43,20 dBA, 100 kg/m² → 34,50; 24 cm
+de ladrillo macizo enlucido (555,3 kg/m²) → **50,56 dBA**; 15 cm de hormigón + 5 cm de lana
+mineral + PYL: f0 = **68,9 Hz**, ΔR = +11,07 → **R_A = 58,93 dBA**; la fachada y el T de la casa
+caja, término a término.
+
+```bash
+docker compose run --rm blender pytest tests/test_acoustics.py
 ```
 
 ---
