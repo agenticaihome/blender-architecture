@@ -107,7 +107,7 @@ export class Builder {
     requestAnimationFrame((now) => this.loop(now));
     const moved = this.controls.update();
     if (this.pendingPreview) {
-      this.show(this.pendingPreview.house, this.pendingPreview.env, true);
+      this.show(this.pendingPreview.house, this.pendingPreview.env, true, this.pendingPreview.roof);
       this.pendingPreview = null;
     }
     if (moved || this.dirty || this.benching) {
@@ -124,9 +124,10 @@ export class Builder {
   adapt(now) {
     const dt = now - (this.lastFrame || now);
     this.lastFrame = now;
-    if (!this.adaptive || dt <= 0 || dt > 250) { this.slow = 0; return; }
-    this.slow = dt > 40 ? (this.slow || 0) + 1 : 0;
-    if (this.slow >= 12 && this.scale > 0.5) {
+    if (!this.adaptive || dt <= 0 || dt > 1000) { this.slow = 0; this.avg = 0; return; }  // a pause
+    this.avg = this.avg ? this.avg * 0.8 + dt * 0.2 : dt;
+    this.slow = this.avg > 40 ? (this.slow || 0) + 1 : 0;
+    if (this.slow >= 10 && this.scale > 0.5) {
       this.scale = Math.max(0.5, Math.round((this.scale - 0.15) * 100) / 100);
       this.slow = 0;
       this.resize();
@@ -134,10 +135,10 @@ export class Builder {
   }
 
   // The house (or a preview of it) as meshes: one mesh per material.
-  show(house, env = this.env, preview = false) {
+  show(house, env = this.env, preview = false, roof = true) {
     const t0 = performance.now();
     restyle(this.mats, house.house.style);
-    const built = buildHouse(house, env, { roof: this.roofShown });
+    const built = buildHouse(house, env, { roof: this.roofShown && roof });
     for (const child of [...this.group.children]) {
       child.geometry.dispose();
       this.group.remove(child);
@@ -396,7 +397,8 @@ export class Builder {
       this.guide(null);
       return;
     }
-    if (result.preview) this.pendingPreview = { house: result.preview, env: this.env };
+    // drawing or moving rooms and walls: no roof, the walls rise under the mouse
+    if (result.preview) this.pendingPreview = { house: result.preview, env: this.env, roof: !["draw", "wall", "room"].includes(drag.mode) };
     this.showLabel(result.text ? (result.problem ? `${result.text} · ${result.problem}` : result.text) : result.problem, result.at, !!result.problem);
     this.guide(result);
   }

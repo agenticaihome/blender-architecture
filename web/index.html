@@ -116,6 +116,8 @@
         <i class="sep"></i>
         <button id="b-undo" title="deshacer (Ctrl+Z)"><span>↶</span></button>
         <button id="b-redo" title="rehacer (Ctrl+Shift+Z)"><span>↷</span></button>
+        <i class="sep"></i>
+        <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
       </div>
       <div class="sel" id="sel"><span id="seltext"></span><button id="seldel" title="Supr">Borrar</button></div>
       <div class="toast" id="toast"></div>
@@ -264,6 +266,16 @@ for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () 
 for (const b of document.querySelectorAll(".tools .style")) b.onclick = () => builder.setStyle(b.dataset.style);
 document.getElementById("b-roof").onclick = (e) => e.currentTarget.classList.toggle("on", builder.toggleRoof());
 document.getElementById("b-undo").onclick = () => builder.undo();
+// Render: the sentence "render borrador" of the command box (the MCP server renders a draft in Blender);
+// the panel of the files opens on it
+document.getElementById("b-render").onclick = async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  say({ changes: ["render en Blender…"] });
+  try { await send({ text: "render borrador" }); } finally { button.disabled = false; }
+  await files();
+  if (!open) document.getElementById("toggle").click();
+};
 document.getElementById("b-redo").onclick = () => builder.redo();
 const selBox = document.getElementById("sel");
 document.getElementById("design").addEventListener("selection", (e) => {
@@ -289,6 +301,12 @@ function tab(blender) {
 document.getElementById("tab-design").onclick = () => tab(false);
 document.getElementById("tab-blender").onclick = () => tab(true);
 if (location.hash === "#blender") tab(true);
+// #bench: frames per second of this browser turning around the house (shown and in the title)
+if (location.hash === "#bench") builder.refresh().then(() => setTimeout(async () => {
+  const r = await builder.bench(5000);
+  document.title = `bench ${r.fps} fps`;
+  say({ changes: [`bench ${r.fps} fps (${builder.renderer.domElement.width}×${builder.renderer.domElement.height})`] });
+}, 1500));
 
 status(); files(); refreshHistory(); builder.refresh().then(() => builder.poll());
 setInterval(status, 3000); setInterval(files, 4000); setInterval(refreshHistory, 5000);

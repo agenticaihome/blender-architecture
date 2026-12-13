@@ -831,6 +831,12 @@ Herramientas:
 
 El objetivo es ocultar progresivamente la complejidad de Blender.
 
+Hecho (diciembre de 2026) **en la web, no dentro de Blender**: Blender por noVNC va a ~10
+imágenes/s en la CPU, poco para construir arrastrando, así que la web abre en **Diseñar**, una
+vista 3D ligera en el navegador (three.js) con estas herramientas (habitación, pared, puerta,
+ventana, tejado, árbol, estilo) y Blender sigue siendo el motor (enlace en vivo, render,
+animación, Home Builder). Ver [La web: Diseñar](#la-web-diseñar-la-casa-con-el-ratón).
+
 ---
 
 # 23. Fase 14 — Sistema de estilos
@@ -937,11 +943,13 @@ addon dentro de ese Blender; los agentes usan el MCP. Cada punto se hace en el a
 página) y se ve igual en un Blender de escritorio con el addon.
 
 * [ ] Custom Blender UI (el panel AI GLADE del addon en el editor de la web)
-* [ ] Drag & drop walls (operadores modales del addon en el Blender de la web)
-* [ ] Visual room creation (ídem)
+* [x] Drag & drop walls → en la vista **Diseñar** de la web (three.js), no en Blender: arrastrar
+  una pared la mueve (`modify_wall`); ventanas y puertas con un clic y se deslizan por la pared
+* [x] Visual room creation → ídem: arrastrar en el suelo dibuja una habitación (`create_room`)
 * [x] ~~AI chat panel~~ → la **caja de órdenes** de la web: una frase en español o inglés →
   `interpret` → `execute_commands` en la casa abierta, con deshacer / rehacer; no es un chat
-* [ ] Style selector (en el panel del addon; ya se puede decir "estilo medieval" en la caja de órdenes)
+* [x] Style selector → botones Cottage · Medieval · Moderna de la vista **Diseñar** (y "estilo
+  medieval" en la caja de órdenes); en el panel del addon sigue pendiente
 
 ---
 
@@ -1363,9 +1371,12 @@ agente  ── cliente MCP ── servidor MCP (:8765/mcp, o stdio) ── servi
                                 └──────────── cada casa nueva ────────────────────────────────────┘
 ```
 
-* **Personas: la web.** La página es Blender entero en el navegador (la interfaz completa,
-  con el addon AI GLADE y Home Builder 5), una **caja de órdenes** (una frase → las órdenes
-  del analizador de reglas) y un panel con los render, vídeos y exportaciones de `./out`. Lo
+* **Personas: la web.** La página abre en **Diseñar**: una vista 3D en el navegador (three.js)
+  donde la casa se construye con el ratón a la velocidad del navegador; cada gesto son órdenes
+  estructuradas del mismo ejecutor que usa el MCP. A un clic, la pestaña **Blender**: Blender
+  entero en el navegador (la interfaz completa, con el addon AI GLADE y Home Builder 5). Y una
+  **caja de órdenes** (una frase → las órdenes del analizador de reglas) y un panel con los
+  render, vídeos y exportaciones de `./out`. Lo
   que cambian los agentes se reconstruye en ese Blender; lo que una persona cambia ahí (caja de
   órdenes, panel AI GLADE, *Load JSON*) es lo que la siguiente herramienta toma.
 * **Agentes: el servidor MCP.** Todas las operaciones de la casa son herramientas MCP:
@@ -1438,6 +1449,70 @@ construye encima de la del servicio con `additional_contexts: service:celaut`).
 Blender solo publica binarios Linux x86_64, así que en un Mac con Apple Silicon la imagen
 corre emulada (más lenta).
 
+### La web: Diseñar (la casa con el ratón)
+
+```bash
+docker compose --profile editor up
+# abre http://localhost:8080 (Diseñar; la pestaña Blender al lado, o http://localhost:8080/#blender)
+```
+
+![Diseñar: arrastrar en el suelo dibuja una habitación; las paredes suben bajo el ratón](docs/preview_web_builder.png)
+
+![arrastrar una habitación, una ventana con un clic, mover una pared](docs/preview_web_builder.gif)
+
+La página abre en **Diseñar**: la casa en 3D en el navegador (three.js 0.187, en
+`web/vendor/three/`, sin CDN), con un aspecto propio (colores suaves, hiladas de piedra, filas de
+tejas, tablas de madera pintadas en un `<canvas>`, sombras suaves). Todo con el ratón, sin
+menús; cada gesto se ve al instante (la casa se vuelve a mallar en cada imagen, ~1,5 ms el
+cottage) y se manda al soltar:
+
+| gesto | qué hace | orden estructurada |
+| --- | --- | --- |
+| arrastrar en el suelo | dibuja una habitación (se ajusta a las paredes que hay a 0,4 m, si no a una rejilla de 0,25 m; mínimo 1,5 m; se ven las medidas) | `create_room` |
+| arrastrar una pared | la mueve (y las habitaciones a los dos lados, como `modify_wall`) | `modify_wall` |
+| arrastrar el suelo de una habitación (⌂ oculta el tejado) | la mueve, ajustando sus lados a los de las demás | `move_room` |
+| herramienta Ventana / Puerta + clic en una pared | la pone ahí (se ve antes, al pasar el ratón) | `add_window` / `add_door` |
+| arrastrar una ventana o una puerta | la desliza por su pared | `remove_*` + `add_*` en un lote (un paso de deshacer) |
+| arrastrar el tejado arriba / abajo | más o menos pendiente (10–60°) | `modify_roof` |
+| herramienta Árbol + clic en el jardín | un árbol más | `add_tree` |
+| Cottage · Medieval · Moderna | el estilo | `modify_house` |
+| clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
+| ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
+| 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
+| botón derecho / central / rueda | girar / desplazar / zoom | — |
+
+```text
+gesto ──▶ vista previa (web/builder/model.js: una copia de la casa cambiada como la cambiará el
+          servidor, mallada por web/builder/mesh.js en cada imagen)
+soltar ──▶ POST /api/build {commands} ──▶ web/gateway.py ──▶ servidor MCP POST /human {"builder"}
+           ──▶ el ejecutor de siempre (validado, todo o nada, un paso de deshacer "web: <acción>")
+       ◀── la casa canónica (la vista la dibuja), o por qué no (la vista vuelve atrás y lo dice)
+           y el Blender del editor la reconstruye por el enlace en vivo, como con cualquier herramienta
+GET /api/house?since=<versión> cada 1,5 s ──▶ lo que cambiaron un agente, la caja de órdenes o Blender
+```
+
+* **Sin lógica de casa duplicada**: el navegador solo propone órdenes estructuradas; las
+  valida y ejecuta `service/app/commands.py` sobre `blender/model/edits.py`, con el mismo
+  historial que las herramientas MCP y la caja de órdenes (deshacer en la vista puede deshacer
+  el cambio de un agente). Lo que el navegador sabe de la casa (`web/builder/model.js`) es
+  leerla: las paredes derivadas de las habitaciones como `Floor.walls` (los tests comparan con
+  Python: `web/tests/fixtures/houses.json`), el tejado, el ajuste y las vistas previas.
+* **Al oeste o al sur de la casa**: el modelo empieza en (0, 0). Una habitación dibujada (o
+  movida, o una pared arrastrada) al oeste o al sur ya no se rechaza: toda la casa se desplaza
+  al este / norte para que vuelva a empezar en (0, 0) (`edits.shift_to_origin`, lo mismo que
+  ya hacía `create_room(side="west")`), y la vista mueve la cámara lo mismo, así que no se nota.
+  Vale también para los agentes (`create_room` con `x < 0`).
+* Los árboles, el camino y la explanada salen de `blender/environment/layout.py` (el servidor
+  manda dónde están), así que son los mismos que en Blender. El árbol de un clic va donde el
+  jardín lo pone (el modelo no guarda la posición de cada árbol).
+* Velocidad: medida en Chromium sin pantalla con WebGL **en la CPU** (SwiftShader, sin GPU, en
+  el Alienware), es decir el mínimo: ~9–12 imágenes/s a 1600×900 girando la cámara sin parar,
+  y ~22 cuando la vista baja sola la resolución a la mitad (ver abajo). Con GPU, Edge sin pantalla en el Windows del mismo Alienware (RTX 3090,
+  D3D11): **60 imágenes/s** (el tope del vsync) a 1600×900 y a 1920×1080; la escena es pequeña
+  (unas decenas de mallas, sombras de 2048²). Si las imágenes tardan más de 40 ms (media) la vista baja la resolución,
+  hasta la mitad (`?adaptive=0` lo apaga). `http://localhost:8080/#bench` mide este navegador. De soltar el ratón a la casa canónica en la vista: ~30 ms; al
+  Blender del editor reconstruido: ~0,4–0,7 s más.
+
 ### La web: Blender en el navegador
 
 ```bash
@@ -1447,7 +1522,7 @@ docker compose --profile editor up
 
 ![la web con la caja de órdenes](docs/preview_command_box.png)
 
-Toda la página es la ventana de Blender. La barra de arriba dice si el enlace en vivo con ese
+La pestaña **Blender** es la ventana de Blender (noVNC se carga la primera vez que se abre). La barra de arriba dice si el enlace en vivo con ese
 Blender está conectado (y qué casa tiene), dónde está el servidor MCP de los agentes, tiene la
 **caja de órdenes** y abre el panel **Ficheros**: las carpetas más nuevas de `./out` con los PNG y los MP4 a la vista y
 enlaces a `house.json`, `.blend`, `.glb`, `.idf`… El botón se ilumina cuando llega un render
@@ -1479,6 +1554,9 @@ lo que cambió, o por qué se rechazó), que se cierran con ×.
 ```text
 navegador ── web/gateway.py :8080 ──┬── /            la página (web/index.html)
                                     ├── /novnc/…     noVNC: archivos del paquete novnc + el WebSocket ── websockify :6080 ── Xvnc :1 ── Blender GUI
+                                    ├── /builder/, /vendor/  la vista Diseñar (módulos ES) y three.js (gzip)
+                                    ├── /api/house   Diseñar: la casa canónica y su versión ── servidor MCP (POST /human {"builder"})
+                                    ├── /api/build   Diseñar: las órdenes de un gesto, deshacer, rehacer ── ídem
                                     ├── /api/command la caja de órdenes ── servidor MCP (POST /human) ── la casa de la sesión activa
                                     ├── /api/status  ping del enlace en vivo + ¿responde el MCP?
                                     ├── /api/files   carpetas de ./out con sus archivos
