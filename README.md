@@ -1197,7 +1197,10 @@ la casa; un MP4 desde el chat, el MCP y la línea de órdenes. Y el **Milestone 
 servidor MCP con todas las herramientas de §18 (casa, habitaciones, paredes, huecos, tejado y
 entorno), que también entiende el chat. Y el **Milestone 5 (Natural Language)**: una frase se
 convierte en intenciones y en órdenes estructuradas (las herramientas como datos), que se
-validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer.
+validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer. Y empieza la
+**física del edificio** con el Código Técnico de la Edificación (CTE) como referencia: de qué
+está hecha la casa (capas de cada muro, cubierta y suelo; ventanas; emplazamiento y zona
+climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certificada del CTE).
 
 | Milestone 1 | Estado |
 |---|---|
@@ -1233,6 +1236,15 @@ validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer.
 | Structured commands | ✅ `{"action": <herramienta>, …}`: el esquema de cada orden es el de su herramienta MCP (`service/app/tools.py`) |
 | Validation | ✅ esquema + `House.validate()` tras cada orden y tras el JSON; una orden rechazada no cambia la casa y dice por qué, en el idioma del usuario |
 | Undo/rollback | ✅ un lote es todo o nada y un solo paso de deshacer; deshacer / rehacer (20 pasos) en el chat, el MCP y el visor web |
+
+| Física del edificio (CTE) | Estado |
+|---|---|
+| Construcción | ✅ capas (material + espesor) de fachadas, tabiques, cubierta, solera y forjados; ventanas (vidrio, marco, U, g); emplazamiento (zona climática DB-HE por provincia y altitud, norte, n50); el grosor de los muros sale de sus capas; U de cada elemento (DA DB-HE/1) |
+| Energía (CTE DB-HE, mensual) | ⏳ |
+| Exportación a EnergyPlus | ⏳ |
+| Acústica (CTE DB-HR) | ⏳ |
+| Luz natural | ⏳ |
+| Condensaciones | ⏳ |
 
 **Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, un LLM detrás del
 analizador (es opcional y está por decidir). El MCP (§17) es una capa fina sobre el código del
@@ -1421,6 +1433,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | Herramienta | Qué hace |
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
+| `get_construction` | capas de cada elemento con su R y su U, ventanas (Uw, g), puertas y emplazamiento (zona climática); `materials: true` añade la biblioteca de materiales. Ver [Construcción](#construcción-y-emplazamiento) |
 | `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
 | `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms` (+ `language`: nombres de las habitaciones en `en` o `es`), `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
 | `delete_house` | tira la casa y vuelve a la de por defecto (`undo` la recupera) |
@@ -1431,6 +1444,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
 | `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high`, `speed` y `evening` (la tarde, por defecto sí): rutas de `house.mp4` y `house.json`, fotogramas y fps |
 | `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
+| `set_assembly`, `set_insulation`, `set_structure`, `set_windows`, `set_site` | la construcción y el emplazamiento (órdenes como las demás: validadas, todo o nada, deshacer): ver [Construcción](#construcción-y-emplazamiento) |
 
 **Las herramientas de §18 (Milestone 4).** Habitaciones, paredes, huecos, tejado y entorno.
 Cada una es una operación de `blender/model/edits.py` (Python puro): la misma función que
@@ -1818,6 +1832,95 @@ ya puede usar el camino estructurado hoy: es un cliente MCP que llama a `execute
 
 ```bash
 docker compose run --rm blender pytest service/tests/test_intents.py service/tests/test_commands.py
+```
+
+---
+
+## Construcción y emplazamiento
+
+`blender/model/construction.py` (Python puro) dice de qué está hecha la casa, dentro del mismo
+modelo (`House.construction`, `House.site`; en el JSON, `construction` y `site`, opcionales):
+
+* **Elementos** (`exterior_wall`, `interior_wall`, `roof`, `ground_floor`,
+  `intermediate_floor`): una lista de capas `{material, thickness}` de **fuera (o abajo) a
+  dentro (o arriba)**. La suma de las capas de las fachadas **es** el grosor de los muros
+  exteriores en la geometría (`Floor.wall_thickness`), y la de los tabiques el de los interiores
+  (`Floor.interior_wall_thickness`, nuevo); `House.validate()` lo comprueba y el JSON lo
+  respeta al cargarse. Una casa sin construcción (todas las de antes) no cambia: sus estudios
+  usan la construcción por defecto de su estilo con la capa principal ajustada al grosor que ya
+  tienen sus muros; el primer cambio de la construcción parte de ahí.
+* **Ventanas** (`window`): vidrio (`single`, `double`, `double_low_e`, `triple_low_e`), marco
+  (`wood`, `pvc`, `aluminium`, `aluminium_rpt`), fracción de marco, o la `u` y la `g` medidas del
+  producto; `door_u` para las puertas.
+* **Emplazamiento** (`site`): la zona climática del CTE (`D3`, `alfa3`...) o una provincia y su
+  altitud (tabla a-Anejo B del DB-HE 2019; sin altitud, la de referencia de la capital del
+  DB-HE 2013); `north` (acimut del eje +y del modelo desde el norte) o hacia dónde mira la
+  fachada principal; la estanqueidad (`n50` o `q50`). Sin `site`, Madrid (D3).
+* **Biblioteca de materiales** (`blender/physics/materials.py`): λ, ρ, c y μ típicos de piedras,
+  ladrillos, hormigón, morteros, yeso, aislantes (lana mineral, EPS, XPS, PUR, fibra de madera),
+  maderas, tejas, baldosas y láminas, del Catálogo de Elementos Constructivos del CTE y de la
+  UNE-EN ISO 10456 (cada material dice su fuente). Son valores genéricos: un proyecto real usa
+  los declarados por el fabricante.
+* **Estilos**: `modern` = SATE (8 cm de EPS sobre 24 cm de ladrillo perforado), forjados de
+  hormigón y ventanas de PVC con doble vidrio bajo emisivo; `cottage` = 25 cm de piedra con
+  trasdosado de 8 cm de lana mineral y ladrillo hueco, forjados de madera; `medieval` = 50 cm
+  de piedra con revoco de cal **sin aislamiento** (un muro tradicional), cubierta de teja sobre
+  tablas. `set_assembly(preset=…)` aplica la de un estilo.
+
+Desde el chat (español o inglés) y el MCP, con el camino de §20 (frase → intenciones → órdenes
+→ validación → casa, deshacer incluido):
+
+```text
+pon 8 cm de aislamiento en las fachadas        → set_insulation(element=exterior_wall, thickness=0.08)
+set the walls to brick with mineral wool       → set_structure(brick_perforated) + set_insulation(mineral_wool)
+10 cm de lana mineral en el tejado             → set_insulation(element=roof, thickness=0.1, material=mineral_wool)
+muros de hormigón de 20 cm · sin aislamiento en el suelo
+ventanas de triple vidrio con carpintería de PVC · double glazing with wooden frames
+la casa está en Burgos a 900 m · zona climática D3, orientada al norte · n50 de 3
+¿de qué está hecha? / what is it made of?      → tabla de capas, espesores y U
+```
+
+`muros de piedra` sigue siendo las piedras del render (`stone_walls`); `set_structure` con una
+piedra en las fachadas las enciende, y con otro material las apaga.
+
+---
+
+## Estudios
+
+Los estudios leen la construcción y la geometría del modelo y calculan en Python puro
+(`blender/physics/`), sin Blender. **Son estimaciones para decidir en el diseño, no una
+herramienta certificada de cumplimiento del CTE** (para eso están HULC y los programas
+reconocidos): simplifican la geometría, usan valores genéricos de los materiales y dicen
+cuándo una regla del CTE no se aplica entera.
+
+### Transmitancia térmica (U) de la construcción
+
+`blender/physics/thermal.py`, `get_construction` (MCP) y *¿de qué está hecha?* (chat; la fila
+*Envolvente U* del widget). Según el **DA DB-HE/1** del CTE:
+
+* Muros y cubierta: `U = 1 / (Rsi + Σ e/λ + Rse)` con las resistencias superficiales de la
+  tabla 1 (muros: 0,13 + 0,04; cubierta, flujo ascendente: 0,10 + 0,04) y de la tabla 6 para
+  tabiques y forjados interiores. Cámaras de aire sin ventilar: tabla 2 (interpolada).
+* Solera: tabla 3 con la longitud característica `B' = A / (P/2)` (área de la planta baja y
+  longitud de sus muros exteriores) y la resistencia del aislante `Ra`; columnas `Ra = 0` y
+  `D ≥ 1,5 m` (aislamiento continuo), interpolación lineal; por encima de `Ra = 2,5` se suma en
+  serie (extrapolación nuestra).
+* Ventanas: UNE-EN ISO 10077-1, `Uw = (Ag·Ug + Af·Uf + lg·ψg) / Aw`, con un marco de ancho
+  constante según la fracción de marco y ψg de la tabla 10 del DA DB-HE/1; `g` del vidrio de la
+  tabla 11.
+
+Comprobado a mano (`tests/test_construction.py`): fachada `modern` (1 cm de mortero, 8 cm de
+EPS, 24 cm de ladrillo perforado, 1,5 cm de yeso) R = 2,726 m²K/W → **U = 0,367 W/m²K**; solera
+de 10 × 8 m (B' = 4,44) con 5 cm de XPS (Ra = 1,47) → **U = 0,537 W/m²K**; ventana de referencia
+1,23 × 1,48 m, doble bajo emisivo (Ug 1,3) en PVC (Uf 1,8), 25 % de marco → **Uw = 1,63 W/m²K**.
+
+Datos: los climas de referencia del CTE (los ficheros `zonaXX.met` del DB-HE, 32 zonas), con
+la temperatura y la humedad medias de cada mes y la radiación mensual por orientación
+(calculada por R. Villar, IETcc-CSIC, en `cteenergymodel`, licencia MIT), compactados en
+`blender/physics/climate_data.py` por `dev/make_cte_climate.py`.
+
+```bash
+docker compose run --rm blender pytest tests/test_construction.py
 ```
 
 ---

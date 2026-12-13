@@ -21,7 +21,9 @@
       "description": "One entry per storey, ordered by level."
     },
     "roof": { "$ref": "#/$defs/roof" },
-    "terrain": { "$ref": "#/$defs/terrain" }
+    "terrain": { "$ref": "#/$defs/terrain" },
+    "construction": { "$ref": "#/$defs/construction" },
+    "site": { "$ref": "#/$defs/site" }
   },
   "$defs": {
     "house": {
@@ -95,7 +97,13 @@
         "wall_thickness": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "default": 0.25
+          "default": 0.25,
+          "description": "Thickness of the exterior walls (of every wall without interior_wall_thickness). With a construction it is the total of the exterior wall assembly."
+        },
+        "interior_wall_thickness": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Thickness of the interior walls (shared by two rooms); absent = wall_thickness. With a construction it is the total of the interior wall assembly."
         },
         "rooms": {
           "type": "array",
@@ -211,6 +219,60 @@
         "path": { "type": "boolean", "default": true, "description": "A path of earth and stepping stones from the front door to the edge of the terrain." },
         "grass": { "type": "boolean", "default": true, "description": "Grass blades and flowers (Geometry Nodes instances); off, the ground is only its material." },
         "rocks": { "type": "integer", "minimum": 0, "maximum": 500, "default": 10, "description": "Rocks on the terrain, mostly in the rocky zones." }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "required": ["material", "thickness"],
+      "additionalProperties": false,
+      "properties": {
+        "material": { "type": "string", "description": "A key of the material library (blender/physics/materials.py) or air_gap." },
+        "thickness": { "type": "number", "minimum": 0.001, "maximum": 1, "description": "Metres." }
+      }
+    },
+    "assembly": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": { "$ref": "#/$defs/layer" },
+      "description": "Layers from the outside (or below) to the inside (or above)."
+    },
+    "construction": {
+      "type": "object",
+      "required": ["exterior_wall", "interior_wall", "roof", "ground_floor", "intermediate_floor"],
+      "additionalProperties": false,
+      "description": "What the house is made of (blender/model/construction.py). Absent = the defaults of the style, fitted to the wall thickness. The walls of every floor are as thick as their assemblies.",
+      "properties": {
+        "exterior_wall": { "$ref": "#/$defs/assembly" },
+        "interior_wall": { "$ref": "#/$defs/assembly" },
+        "roof": { "$ref": "#/$defs/assembly" },
+        "ground_floor": { "$ref": "#/$defs/assembly" },
+        "intermediate_floor": { "$ref": "#/$defs/assembly" },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "glazing": { "enum": ["single", "double", "double_low_e", "triple_low_e"], "default": "double_low_e" },
+            "frame": { "enum": ["wood", "pvc", "aluminium", "aluminium_rpt"], "default": "pvc" },
+            "frame_fraction": { "type": "number", "minimum": 0.05, "maximum": 0.6, "default": 0.25 },
+            "u": { "type": "number", "minimum": 0.3, "maximum": 7, "description": "Measured U of the window (W/m2K); wins over glazing + frame." },
+            "g": { "type": "number", "minimum": 0, "maximum": 0.95, "description": "Measured g of the glazing." }
+          }
+        },
+        "door_u": { "type": "number", "minimum": 0.3, "maximum": 7, "default": 2.2 }
+      }
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the house is. Absent = climate zone D3 (Madrid), north up, the reference airtightness of DB-HE Anejo H.",
+      "properties": {
+        "zone": { "type": "string", "description": "CTE DB-HE climate zone: A3..E1, A1c..E1c, alfa1c..alfa4c." },
+        "province": { "type": "string", "description": "A Spanish province; its zone comes from DB-HE tabla a-Anejo B with the altitude." },
+        "altitude": { "type": "number", "minimum": -100, "maximum": 4000 },
+        "north": { "type": "number", "minimum": 0, "exclusiveMaximum": 360, "default": 0, "description": "Azimuth of the model's +y axis, degrees clockwise from true north." },
+        "n50": { "type": "number", "minimum": 0.1, "maximum": 30 },
+        "q50": { "type": "number", "minimum": 0.1, "maximum": 30 }
       }
     }
   }
