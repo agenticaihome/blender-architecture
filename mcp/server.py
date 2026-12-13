@@ -35,11 +35,11 @@ for path in (os.path.join(REPO, "service"), REPO):
 from app import architect as arch  # noqa: E402
 from app import commands, tools  # noqa: E402
 from blender.model import construction, edits  # noqa: E402
-from blender.physics import acoustics, energy, energyplus  # noqa: E402
+from blender.physics import acoustics, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
@@ -127,6 +127,9 @@ class HouseSession:
 
     def tool_get_house(self):
         return self.state()
+
+    def tool_daylight_study(self):
+        return dict({"summary": self.architect.summary()}, **daylight.study(self.architect.house))
 
     def tool_acoustic_study(self):
         return dict({"summary": self.architect.summary()}, **acoustics.study(self.architect.house))

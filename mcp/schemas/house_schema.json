@@ -273,7 +273,8 @@
         "north": { "type": "number", "minimum": 0, "exclusiveMaximum": 360, "default": 0, "description": "Azimuth of the model's +y axis, degrees clockwise from true north." },
         "n50": { "type": "number", "minimum": 0.1, "maximum": 30 },
         "q50": { "type": "number", "minimum": 0.1, "maximum": 30 },
-        "ld": { "type": "number", "minimum": 30, "maximum": 90, "description": "Day noise index outside (dBA) for the facades, CTE DB-HR table 2.1; absent = 60." }
+        "ld": { "type": "number", "minimum": 30, "maximum": 90, "description": "Day noise index outside (dBA) for the facades, CTE DB-HR table 2.1; absent = 60." },
+        "obstruction": { "type": "number", "minimum": 0, "maximum": 80, "description": "Angle (degrees above the horizon) of the obstructions in front of the windows; absent = 0." }
       }
     }
   }

@@ -235,3 +235,9 @@ def test_acoustic_question_and_outdoor_noise():
     u = understand("ruido exterior de 68 dBA", 1)
     assert u.study == "acoustic" and u.commands == [{"action": "set_site", "ld": 68.0}]
     assert understand("acoustic study", 0).study == "acoustic"
+
+
+def test_daylight_question_and_obstruction():
+    u = understand("obstrucción de 25 grados y luz natural", 1)
+    assert u.study == "daylight" and u.commands == [{"action": "set_site", "obstruction": 25.0}]
+    assert understand("how much natural light?", 0).study == "daylight"

@@ -530,3 +530,13 @@ def test_acoustic_study_in_the_chat(architect):
     assert "Estudio acústico (CTE DB-HR) — ruido exterior Ld 68,0 dBA" in turn.text
     assert "<td>tabiques</td>" in turn.text and "dormitorio" in turn.text and "T vacía (s)" in turn.text
     assert "no una verificación certificada del DB-HR" in turn.text
+
+
+def test_daylight_study_in_the_chat(architect):
+    say(architect, "ejemplo cottage")
+    turn = say(architect, "edificios enfrente a 20 grados, ¿cuánta luz natural tiene?")
+    assert "obstrucciones a 20°" in turn.text
+    assert "Luz natural (factor de luz diurna medio, cielo cubierto) — obstrucciones a 20°" in turn.text
+    assert "<td>dormitorio</td>" in turn.text and "no es una simulación" in turn.text.lower()
+    turn = say(architect, "daylight study")
+    assert "Natural light (average daylight factor" in turn.text

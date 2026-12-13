@@ -86,6 +86,8 @@ STUDIES = [
     ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
                      r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
                      r"la construccion de la casa|informe de construccion)\b"),
+    ("daylight", r"\b(luz natural|luz diurna|factor de luz\w*|iluminacion natural|luminosidad|cuanta luz|"
+                 r"daylight\w*|natural light|how much light|how bright)\b"),
     ("acoustic", r"\b(acustic\w*|estudio acustico|ruido|ruidos|reverberacion|eco|db-?hr|aislamiento acustico|"
                  r"acoustic\w*|noise|sound insulation|reverberation|echo)\b"),
     ("energy", r"(?<!energy)(?<!energy )\b(estudio energetico|estudio de energia|energia|energetic\w*|demanda|calefaccion|"
@@ -499,6 +501,11 @@ class RuleParser(Parser):
             m = c.take(r"\b" + key + r"\s*(?:de|of|=|:|a|is)?\s*" + NUM)
             if m:
                 site[key] = num(m.group(1))
+        m = c.find(r"\b(?:obstruccion(?:es)?|obstaculos?|edificios? (?:de )?enfrente|obstructions?|"
+                   r"buildings? opposite)\s*(?:de|of|a|at|=|:)?\s*" + NUM + r"\s*(?:grados|degrees|deg|°)?")
+        if m:
+            c.cut(m)
+            site["obstruction"] = num(m.group(1))
         m = c.find(r"\b(?:ruido(?: exterior| de la calle| del trafico)?|ld|outdoor noise|traffic noise|noise)\s*"
                    r"(?:de|of|=|:|a|is)?\s*" + NUM + r"\s*(?:dba|db)?\b")
         if m:

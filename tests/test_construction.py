@@ -271,7 +271,8 @@ def test_report_and_schema():
     edits.set_insulation(h, 0.1)
     edits.set_windows(h, u=1.2)
     jsonschema.validate(h.to_dict(), schema)
-    assert set(schema["$defs"]["site"]["properties"]) == {"zone", "province", "altitude", "north", "n50", "q50", "ld"}
+    assert set(schema["$defs"]["site"]["properties"]) == {"zone", "province", "altitude", "north", "n50", "q50", "ld",
+                                                              "obstruction"}
     assert set(schema["$defs"]["construction"]["properties"]) == set(C.Construction.from_dict(
         h.construction.to_dict()).to_dict())
 
