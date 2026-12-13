@@ -1,6 +1,6 @@
 """The houses of the JavaScript tests (web/tests/builder.test.mjs), made by the Python model.
 
-    python3 web/tests/make_fixtures.py     # writes web/tests/fixtures/houses.json
+    python3 web/tests/make_fixtures.py     # writes web/tests/fixtures/houses.json and furniture.json
 
 For each house: its JSON (House.to_dict), its walls (House.all_walls) (the JavaScript
 derives them again and must find the same ids, ends, owners and thickness) and its roof height
@@ -15,9 +15,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
 
+from blender.interior import catalogue, layout, shapes  # noqa: E402
+from blender.interior import edits as interior_edits  # noqa: E402
 from blender.model import House, edits, roofs  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "houses.json")
+#: The furniture of web/tests/furniture.test.mjs: the catalogue, the boxes of every piece, the
+#: plans of furnished rooms and whether a moved piece fits (layout.RoomPlan.problem).
+FURNITURE = os.path.join(HERE, "fixtures", "furniture.json")
 
 
 def houses():
@@ -65,9 +70,60 @@ def build():
     return data
 
 
+def furnished():
+    out = {}
+    for name in ("cottage", "medieval_house"):
+        h = House.load(os.path.join(REPO, "examples", name + ".json"))
+        interior_edits.auto_furnish(h)
+        edits.snap(h)
+        out[name] = h
+    h = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    interior_edits.auto_furnish(h)
+    interior_edits.move_furniture(h, "coffee_table", room="salon", dx=0.2)  # salon: its own list
+    interior_edits.set_room_kind(h, "cocina", "bathroom")
+    edits.snap(h)
+    out["cottage_edited"] = h
+    return out
+
+
+def rect(r):
+    return [round(v, 5) for v in r]
+
+
+def build_furniture():
+    data = {"types": {t: [s.width, s.depth, s.height, s.front, s.around, s.wall]
+                      for t, s in catalogue.TYPES.items()},
+            "kind_types": {k: list(v) for k, v in catalogue.KIND_TYPES.items()},
+            "materials": {k: v[1] for k, v in shapes.MATERIALS.items()},
+            "boxes": {}, "houses": {}}
+    for t, s in catalogue.TYPES.items():
+        for label, size in (("", (s.width, s.depth, s.height)),
+                            ("@big", (round(s.width * 1.3, 3), round(s.depth * 0.9, 3), round(s.height * 1.1, 3)))):
+            data["boxes"][t + label] = {"size": list(size), "boxes": [[m, list(a), list(b)] for m, a, b
+                                                                      in shapes.boxes(t, *size)]}
+    for name, h in furnished().items():
+        interior = layout.furnish(h)
+        plans, probes = [], []
+        for plan in interior.plans:
+            plans.append({"room": plan.name, "level": plan.level, "interior": rect(plan.interior),
+                          "doors": [rect(r) for r, _, _ in plan.doors],
+                          "windows": [[rect(r), sill] for r, sill, _, _ in plan.windows]})
+            for p in plan.pieces:
+                for dx, dy, turn in ((0.5, 0, 0), (-1.5, 0, 0), (0, 0.7, 0), (0, -2.0, 0), (0, 0, 90), (0.3, -0.3, 180)):
+                    moved = layout.Piece(p.room, p.level, p.id, p.type, round(p.x + dx, 4), round(p.y + dy, 4),
+                                         (p.rotation + turn) % 360, p.width, p.depth, p.height, p.z, p.auto, p.parent)
+                    probes.append({"piece": moved.to_dict(), "problem": plan.problem(moved)})
+        data["houses"][name] = {"house": h.to_dict(), "interior": interior.to_dict(), "plans": plans,
+                                "probes": probes}
+    return data
+
+
 def main():
     with open(FIXTURE, "w", encoding="utf-8") as handle:
         json.dump(build(), handle, indent=1, sort_keys=True)
+        handle.write("\n")
+    with open(FURNITURE, "w", encoding="utf-8") as handle:
+        json.dump(build_furniture(), handle, indent=None, sort_keys=True, separators=(",", ":"))
         handle.write("\n")
 
 
