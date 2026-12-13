@@ -60,12 +60,29 @@ def test_create_room_builds_on_to_the_east_and_grows_the_footprint():
     assert room(h, "porch") == (0, 10, 5, 2) and h.depth == 12
 
 
+def test_a_room_west_or_south_of_the_house_moves_the_house():
+    """x or y < 0 (a room drawn in the 3D view west / south of the house): every room of every
+    floor moves east / north so that the house starts at (0, 0) again; openings stay put."""
+    before = openings(cottage())
+    h, text = run(cottage(), edits.create_room, name="porch", x=-3, y=-2, width=3, depth=4)
+    assert room(h, "porch") == (0, 0, 3, 4) and room(h, "salon") == (3, 2, 7, 6)
+    assert (h.width, h.depth) == (15, 12) and "removed" not in text
+    assert openings(h) == sorted((k, x + 3, y + 2) for k, x, y in before)
+    # moving a room past (0, 0) and dragging the west wall out do the same
+    h, _ = run(cottage(), edits.move_room, name="dormitorio", dx=-2)
+    assert room(h, "dormitorio") == (0, 6, 12, 4) and room(h, "salon")[0] == 2 and h.width == 14
+    h, _ = run(cottage(), edits.modify_wall, wall="L0_dormitorio:west", offset=-1.5)
+    assert room(h, "dormitorio") == (0, 6, 13.5, 4) and room(h, "salon") == (0, 0, 8.5, 6)
+    assert edits.shift_to_origin(h) == (0.0, 0.0)
+    with pytest.raises(ValueError, match="at most 40"):
+        run(cottage(), edits.create_room, name="far", x=-30, y=0, width=4, depth=3)
+
+
 @pytest.mark.parametrize("kwargs,message", [
     (dict(name="shed", x=1, y=1), "overlap"),
     (dict(name="salon"), "already has a room"),
     (dict(name="a:b"), "room name"),
     (dict(width=0.5), "1.5 to 40"),
-    (dict(x=-5, y=0), "0 or more"),
     (dict(x=38, y=0), "at most 40"),
     (dict(level=3), "no floor 3"),
 ])

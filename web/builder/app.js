@@ -1,0 +1,575 @@
+// The 3D view of the web page: build the house with the mouse, at the frame rate of the browser.
+//
+//   gesture ──▶ preview (model.js: a copy of the house changed as the server will change it,
+//               meshed by mesh.js every frame)
+//   release ──▶ POST api/build {commands} ──▶ web/gateway.py ──▶ MCP server POST /human
+//               {"builder"} ──▶ the executor (validated, all or nothing, one undo step)
+//           ◀── the canonical house (or why not: the view snaps back and says it)
+//               and the editor's Blender rebuilds it through the live link, as for any tool
+//   GET api/house?since=<version> every 1.5 s: what an agent, the command box or Blender changed.
+//
+// Mouse: left = build (drag the ground: a room; drag a wall: move it; drag a room's floor: move
+// the room; drag a window or a door: slide it; drag the roof: its pitch; click: select, Delete
+// removes); tools window / door / tree: click to place; right = orbit, middle = pan, wheel = zoom.
+
+import * as THREE from "three";
+import { OrbitControls } from "../vendor/three/OrbitControls.js";
+import * as M from "./model.js";
+import { boxEdges, buildHouse } from "./mesh.js";
+import { NATURE, materials, restyle, sky } from "./textures.js";
+
+const POLL_MS = 1500;
+const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
+const toModel = (v) => [v.x, -v.z, v.y];
+
+export class Builder {
+  constructor(root, { onChange = () => {}, say = () => {} } = {}) {
+    this.root = root;
+    this.onChange = onChange;
+    this.say = say;
+    this.house = null;
+    this.version = null;
+    this.env = null;
+    this.tool = "build";
+    this.level = 0;
+    this.selection = null;
+    this.drag = null;
+    this.busy = false;
+    this.dirty = true;
+    this.frames = 0;
+    this.benching = false;
+    this.lastMesh = 0;
+    this.setup();
+    this.listen();
+    this.loop();
+  }
+
+  // -- scene -------------------------------------------------------------------------------------
+
+  setup() {
+    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" }));
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;  // (PCFSoftShadowMap is gone in r187; radius softens it)
+    r.toneMapping = THREE.AgXToneMapping;
+    r.toneMappingExposure = 1.15;
+    this.root.prepend(r.domElement);
+    r.domElement.className = "gl";
+    const scene = (this.scene = new THREE.Scene());
+    scene.background = sky();
+    scene.fog = new THREE.Fog(0xe9e6d6, 60, 170);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500);
+    this.camera.position.set(-14, 13, 16);
+    const c = (this.controls = new OrbitControls(this.camera, r.domElement));
+    c.enableDamping = true;
+    c.dampingFactor = 0.12;
+    c.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+    c.maxPolarAngle = Math.PI * 0.47;
+    c.minDistance = 4;
+    c.maxDistance = 120;
+    c.addEventListener("change", () => (this.dirty = true));
+    scene.add(new THREE.HemisphereLight(0xf2f5ff, 0x8a9a6a, 1.25));
+    const sun = (this.sun = new THREE.DirectionalLight(0xfff1dc, 2.6));
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.radius = 3;
+    sun.shadow.normalBias = 0.03;
+    scene.add(sun, sun.target);
+    this.mats = materials();
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    this.trees = new THREE.Group();
+    scene.add(this.trees);
+    this.overlay = new THREE.Group();
+    scene.add(this.overlay);
+    this.raycaster = new THREE.Raycaster();
+    this.label = document.createElement("div");
+    this.label.className = "dims";
+    this.root.append(this.label);
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(this.root);
+  }
+
+  resize() {
+    const w = this.root.clientWidth || 1, h = this.root.clientHeight || 1;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.dirty = true;
+  }
+
+  loop() {
+    requestAnimationFrame(() => this.loop());
+    const moved = this.controls.update();
+    if (this.pendingPreview) {
+      this.show(this.pendingPreview.house, this.pendingPreview.env, true);
+      this.pendingPreview = null;
+    }
+    if (moved || this.dirty || this.benching) {
+      this.renderer.render(this.scene, this.camera);
+      this.frames++;
+      this.dirty = false;
+      if (this.label.dataset.at) this.placeLabel();
+    }
+  }
+
+  // The house (or a preview of it) as meshes: one mesh per material.
+  show(house, env = this.env, preview = false) {
+    const t0 = performance.now();
+    restyle(this.mats, house.house.style);
+    const built = buildHouse(house, env);
+    for (const child of [...this.group.children]) {
+      child.geometry.dispose();
+      this.group.remove(child);
+    }
+    for (const [name, p] of Object.entries(built.parts)) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(p.positions, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(p.uvs, 2));
+      const mesh = new THREE.Mesh(geo, this.mats[name]);
+      mesh.castShadow = !["ground", "pad", "path", "glass"].includes(name);
+      mesh.receiveShadow = name !== "glass";
+      this.group.add(mesh);
+    }
+    if (!preview || env !== this.shownEnv) this.plant(built.trees);
+    this.shownEnv = env;
+    this.walls = built.walls;
+    this.shown = house;
+    this.fitSun(built.box);
+    this.lastMesh = performance.now() - t0;
+    this.dirty = true;
+  }
+
+  // Trees as instances: a trunk and a crown (round or pine), where layout.py puts them.
+  plant(trees) {
+    for (const child of [...this.trees.children]) this.trees.remove(child);
+    if (!trees.length) return;
+    this.treeGeo ||= {
+      trunk: new THREE.CylinderGeometry(0.12, 0.2, 1.7, 7).translate(0, 0.85, 0),
+      round: new THREE.IcosahedronGeometry(1.35, 1).translate(0, 2.55, 0),
+      pine: new THREE.ConeGeometry(1.15, 3.0, 8).translate(0, 2.6, 0),
+    };
+    this.treeMat ||= {
+      trunk: new THREE.MeshStandardMaterial({ color: NATURE.trunk, roughness: 1 }),
+      leaves: new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }),
+    };
+    const kinds = { trunk: trees, round: trees.filter((t) => t.kind !== "tree_pine"), pine: trees.filter((t) => t.kind === "tree_pine") };
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), color = new THREE.Color();
+    for (const [kind, list] of Object.entries(kinds)) {
+      if (!list.length) continue;
+      const mesh = new THREE.InstancedMesh(this.treeGeo[kind], kind === "trunk" ? this.treeMat.trunk : this.treeMat.leaves, list.length);
+      list.forEach((t, i) => {
+        const k = t.scale * (t.kind === "tree_round_b" ? 1.12 : 1);
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rotation);
+        m.compose(toThree([t.x, t.y, 0]), q, s.set(k, k * (kind === "round" ? 0.92 : 1), k));
+        mesh.setMatrixAt(i, m);
+        if (kind !== "trunk") mesh.setColorAt(i, color.set(kind === "pine" ? NATURE.pine : NATURE.leaves[i % NATURE.leaves.length]));
+      });
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.trees.add(mesh);
+    }
+  }
+
+  fitSun(box) {
+    const [min, max] = box;
+    const c = toThree([(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, 0]);
+    const r = Math.max(max[0] - min[0], max[1] - min[1], max[2]) * 0.9 + 6;
+    this.sun.target.position.copy(c);
+    this.sun.position.copy(c).add(new THREE.Vector3(-0.55, 0.9, 0.45).normalize().multiplyScalar(r * 2.2));
+    const cam = this.sun.shadow.camera;
+    cam.left = cam.bottom = -r;
+    cam.right = cam.top = r;
+    cam.near = 0.5;
+    cam.far = r * 5;
+    cam.updateProjectionMatrix();
+    if (!this.framed) {  // the first house: look at it
+      this.framed = true;
+      this.controls.target.copy(c).add(new THREE.Vector3(0, 1.4, 0));
+      const d = Math.max(max[0] - min[0], max[1] - min[1]) * 1.25 + 9;
+      this.camera.position.copy(this.controls.target).add(new THREE.Vector3(-0.62, 0.55, 0.75).normalize().multiplyScalar(d));
+    }
+  }
+
+  // -- the house from the server ----------------------------------------------------------------
+
+  async api(path, body = null) {
+    const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    let data;
+    try { data = await r.json(); } catch (e) { data = { error: `HTTP ${r.status}` }; }
+    if (!r.ok && !data.error) data.error = `HTTP ${r.status}`;
+    return data;
+  }
+
+  take(data) {
+    if (data.history) this.onChange({ history: data.history, summary: data.summary, agent: data.agent });
+    if (!data.house) return false;
+    this.house = data.house;
+    this.version = data.version;
+    this.env = data.environment;
+    if (this.level >= this.house.floors.length) this.level = 0;
+    this.selection = this.selection && this.find(this.selection);
+    if (!this.drag) this.show(this.house, this.env);
+    this.outline();
+    return true;
+  }
+
+  async refresh() {
+    if (this.drag || this.busy) return;
+    const data = await this.api("api/house" + (this.version ? "?since=" + this.version : ""));
+    if (data.error && !data.busy) { this.say({ error: data.error, quiet: true }); return; }
+    if (!this.drag && !this.busy) this.take(data);
+  }
+
+  poll() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(async () => {
+      try { if (!document.hidden) await this.refresh(); } catch (e) { /* the next poll */ }
+      this.poll();
+    }, POLL_MS);
+  }
+
+  // Send what the gesture made; show the canonical house, or snap back and say why.
+  async commit(commands, { shift = null, what = "" } = {}) {
+    this.busy = true;
+    const t0 = performance.now();
+    let data;
+    try {
+      data = await this.api("api/build", Array.isArray(commands) ? { commands } : commands);
+    } catch (e) {
+      data = { error: "no answer from the server: " + e };
+    }
+    this.busy = false;
+    this.lastCommit = { ms: Math.round(performance.now() - t0), error: data.error || null, commands };
+    if (data.error) {
+      this.say({ error: data.error, what });
+      if (!this.take(data) && this.house) this.show(this.house, this.env);  // snap back
+      return false;
+    }
+    if (shift && (shift.dx || shift.dy)) {  // the house moved to start at (0, 0): so does the camera
+      const d = new THREE.Vector3(shift.dx, 0, -shift.dy);
+      this.camera.position.add(d);
+      this.controls.target.add(d);
+    }
+    this.take(data);
+    this.say({ changes: data.changes, what });
+    return true;
+  }
+
+  undo() { return this.commit({ undo: 1 }, { what: "↶" }); }
+  redo() { return this.commit({ redo: 1 }, { what: "↷" }); }
+  setStyle(style) { return this.commit([{ action: "modify_house", style }], { what: style }); }
+
+  // -- pointer -> model --------------------------------------------------------------------------
+
+  ray(event) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const p = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(p, this.camera);
+    const { origin, direction } = this.raycaster.ray;
+    return { o: toModel(origin), d: toModel(direction) };
+  }
+
+  pick(event) {
+    if (!this.shown) return null;
+    const { o, d } = this.ray(event);
+    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" });
+  }
+
+  // Where the ray meets the horizontal plane z.
+  onPlane(event, z) {
+    const { o, d } = this.ray(event);
+    if (Math.abs(d[2]) < 1e-9) return null;
+    const t = (z - o[2]) / d[2];
+    return t > 0 ? [o[0] + d[0] * t, o[1] + d[1] * t, z] : null;
+  }
+
+  // The screen position (CSS pixels in the page) of a model point: tests and labels.
+  toScreen(p) {
+    const v = toThree(p).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return [rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height];
+  }
+
+  listen() {
+    const el = this.renderer.domElement;
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("pointerdown", (e) => this.down(e));
+    el.addEventListener("pointermove", (e) => this.move(e));
+    el.addEventListener("pointerup", (e) => this.up(e));
+    el.addEventListener("pointerleave", () => { if (!this.drag) this.hover(null); });
+    window.addEventListener("keydown", (e) => {
+      if (e.target.closest && e.target.closest("input, textarea")) return;
+      if (!this.root.offsetParent) return;  // the Blender tab is open
+      if ((e.key === "Delete" || e.key === "Backspace") && this.selection) { e.preventDefault(); this.remove(); }
+      else if (e.key === "Escape") { this.cancel(); this.select(null); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); this.redo(); }
+    });
+  }
+
+  down(e) {
+    if (e.button !== 0 || !this.house || this.busy) return;
+    const hit = this.pick(e);
+    if (!hit) return;
+    this.renderer.domElement.setPointerCapture(e.pointerId);
+    this.drag = { hit, x: e.clientX, y: e.clientY, moved: false, result: null, tool: this.tool };
+    if (this.tool !== "build") return;
+    const z = hit.point[2];
+    if (hit.kind === "ground") this.drag.mode = "draw";
+    else if (hit.kind === "wall") this.drag.mode = "wall";
+    else if (hit.kind === "window" || hit.kind === "door") this.drag.mode = "slide";
+    else if (hit.kind === "roof") this.drag.mode = "pitch";
+    else if (hit.kind === "room") this.drag.mode = "room";
+    this.drag.z = z;
+    this.drag.start = hit.kind === "ground" ? hit.point : this.onPlane(e, z) || hit.point;
+  }
+
+  move(e) {
+    const drag = this.drag;
+    if (!drag) return this.hover(e);
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+    drag.moved = true;
+    if (drag.tool !== "build") return;
+    const p = this.onPlane(e, drag.mode === "draw" ? 0 : drag.z);
+    let result = null;
+    if (drag.mode === "draw" && p) {
+      const rect = M.snapRect(drag.start, p, this.house, this.level);
+      result = M.drawRoom(this.house, rect, this.level);
+      result.problem = M.rectProblem(rect, this.house, this.level);
+      result.rect = rect;
+      result.text = `${M.g(rect.x1 - rect.x0)} × ${M.g(rect.y1 - rect.y0)} m`;
+      result.at = [(rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2, 0.05];
+    } else if (drag.mode === "wall" && p) {
+      const w = drag.hit.wall, axis = w.orient === "H" ? 1 : 0;
+      const lines = M.edgeLines(this.house, w.level)[axis ? "ys" : "xs"].filter((v) => Math.abs(v - w.fixed) > 1e-6);
+      const [to] = M.snap(w.fixed + p[axis] - drag.start[axis], lines);
+      result = M.moveWall(this.house, w, to - w.fixed);
+      result.text = `${to - w.fixed >= 0 ? "+" : ""}${M.g(to - w.fixed)} m`;
+      result.at = axis ? [(w.lo + w.hi) / 2, to, w.base + w.height + 0.3] : [to, (w.lo + w.hi) / 2, w.base + w.height + 0.3];
+      if (Math.abs(to - w.fixed) < 1e-6) result = { idle: true };
+    } else if (drag.mode === "room" && p) {
+      const room = drag.hit.room;
+      const { xs, ys } = M.edgeLines({ ...this.house, floors: this.house.floors.map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.name !== room.name || f.level !== drag.hit.level) })) }, drag.hit.level);
+      const dx0 = p[0] - drag.start[0], dy0 = p[1] - drag.start[1];
+      // snap the nearest edge of the room to a line
+      const sx = [M.snap(room.x + dx0, xs), M.snap(room.x + room.width + dx0, xs)];
+      const sy = [M.snap(room.y + dy0, ys), M.snap(room.y + room.depth + dy0, ys)];
+      const dx = sx[1][1] !== null && sx[0][1] === null ? sx[1][0] - room.x - room.width : sx[0][0] - room.x;
+      const dy = sy[1][1] !== null && sy[0][1] === null ? sy[1][0] - room.y - room.depth : sy[0][0] - room.y;
+      result = this.moveRoom(room, drag.hit.level, dx, dy);
+    } else if (drag.mode === "slide" && p) {
+      const w = drag.hit.wall;
+      const u = (w.orient === "H" ? p[0] : p[1]) - w.lo;
+      result = M.slideOpening(this.house, w, drag.hit.opening, u);
+      if (result.same) result = { idle: true };
+    } else if (drag.mode === "pitch") {
+      const pitch = this.house.roof.pitch + (drag.y - e.clientY) * 0.15;
+      result = M.setPitch(this.house, pitch);
+      if (result.pitch === this.house.roof.pitch) result = { idle: true };
+      else { result.text = `${result.pitch}°`; result.at = this.roofTop(result.preview); }
+    }
+    drag.result = result;
+    if (!result || result.idle) {
+      this.pendingPreview = { house: this.house, env: this.env };
+      this.showLabel(null);
+      this.guide(null);
+      return;
+    }
+    if (result.preview) this.pendingPreview = { house: result.preview, env: this.env };
+    this.showLabel(result.text ? (result.problem ? `${result.text} · ${result.problem}` : result.text) : result.problem, result.at, !!result.problem);
+    this.guide(result);
+  }
+
+  moveRoom(room, level, dx, dy) {
+    dx = Math.round(dx * 1e5) / 1e5; dy = Math.round(dy * 1e5) / 1e5;
+    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return { idle: true };
+    const preview = M.clone(this.house);
+    const f = M.floorAt(preview, level), r = f.rooms.find((x) => x.name === room.name);
+    r.x = Math.round((r.x + dx) * 1e5) / 1e5; r.y = Math.round((r.y + dy) * 1e5) / 1e5;
+    const other = f.rooms.find((o) => o !== r && M.overlaps({ x0: r.x, y0: r.y, x1: r.x + r.width, y1: r.y + r.depth }, o));
+    const shift = M.shiftOf(preview);
+    return { command: { action: "move_room", name: room.name, level, dx, dy }, preview, shift,
+             problem: other ? `it would overlap room ${other.name}` : null,
+             text: `${room.name} ${dx >= 0 ? "+" : ""}${M.g(dx)}, ${dy >= 0 ? "+" : ""}${M.g(dy)} m`,
+             at: [r.x + r.width / 2, r.y + r.depth / 2, 0.3] };
+  }
+
+  roofTop(house) {
+    const r = M.roof(house);
+    return [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, r.eave + r.rise + 0.6];
+  }
+
+  async up(e) {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+    this.showLabel(null);
+    this.guide(null);
+    if (!drag.moved) return this.click(drag.hit, drag.tool);
+    const res = drag.result;
+    if (!res || res.idle) return;
+    if (res.problem) {
+      this.say({ error: res.problem, what: "", local: true });
+      this.show(this.house, this.env);
+      return;
+    }
+    await this.commit(res.commands || [res.command], { shift: res.shift, what: drag.mode });
+  }
+
+  cancel() {
+    if (!this.drag) return;
+    this.drag = null;
+    this.showLabel(null);
+    this.guide(null);
+    if (this.house) this.show(this.house, this.env);
+  }
+
+  async click(hit, tool) {
+    if (tool === "tree") {
+      if (hit.kind === "ground") await this.commit([{ action: "add_tree", count: 1 }], { what: "tree" });
+      return;
+    }
+    if (tool === "window" || tool === "door") {
+      if (hit.kind !== "wall") { this.say({ error: tool === "window" ? "click an outside wall" : "click a wall", local: true }); return; }
+      const res = M.addOpening(this.house, hit.wall, hit.u, tool);
+      if (res.problem) { this.say({ error: res.problem, local: true }); return; }
+      this.show(res.preview, this.env, true);
+      await this.commit([res.command], { what: tool });
+      return;
+    }
+    if (hit.kind === "ground" || hit.kind === "roof") return this.select(null);
+    if (hit.kind === "room") return this.select({ kind: "room", name: hit.room.name, level: hit.level });
+    if (hit.kind === "wall") return this.select({ kind: "wall", id: hit.wall.id, level: hit.wall.level });
+    return this.select({ kind: hit.kind, wall: hit.wall.id, position: hit.opening.position, level: hit.wall.level });
+  }
+
+  // Hover with the window / door tool: a ghost of the opening where a click would put it.
+  hover(e) {
+    if (!this.house || (this.tool !== "window" && this.tool !== "door")) return;
+    const hit = e && this.pick(e);
+    if (hit && hit.kind === "wall") {
+      const res = M.addOpening(this.house, hit.wall, hit.u, this.tool);
+      if (!res.problem) {
+        this.pendingPreview = { house: res.preview, env: this.env };
+        this.hovering = true;
+        this.renderer.domElement.style.cursor = "copy";
+        return;
+      }
+      this.renderer.domElement.style.cursor = "not-allowed";
+    } else this.renderer.domElement.style.cursor = "";
+    if (this.hovering) { this.hovering = false; this.pendingPreview = { house: this.house, env: this.env }; }
+  }
+
+  // -- selection ---------------------------------------------------------------------------------
+
+  find(sel) {
+    if (!sel || !this.house) return null;
+    const f = M.floorAt(this.house, sel.level);
+    if (!f) return null;
+    if (sel.kind === "room") return f.rooms.some((r) => r.name === sel.name) ? sel : null;
+    const walls = M.deriveWalls(f, M.baseZ(this.house, f.level));
+    if (sel.kind === "wall") return walls.some((w) => w.id === sel.id) ? sel : null;
+    const ops = f[sel.kind + "s"].filter((o) => o.wall === sel.wall);
+    if (!ops.length) return null;
+    const near = ops.reduce((a, b) => (Math.abs(b.position - sel.position) < Math.abs(a.position - sel.position) ? b : a));
+    return { ...sel, position: near.position };
+  }
+
+  select(sel) {
+    this.selection = sel;
+    this.outline();
+    this.root.dispatchEvent(new CustomEvent("selection", { detail: sel }));
+  }
+
+  // The box around the selection (lines), drawn over the house.
+  outline() {
+    for (const c of [...this.overlay.children]) { c.geometry.dispose(); this.overlay.remove(c); }
+    const sel = this.selection;
+    if (!sel || !this.house) return;
+    const f = M.floorAt(this.house, sel.level), z = M.baseZ(this.house, sel.level);
+    let box = null;
+    if (sel.kind === "room") {
+      const r = f.rooms.find((x) => x.name === sel.name);
+      if (r) box = [[r.x, r.y, z], [r.x + r.width, r.y + r.depth, z + f.height]];
+    } else {
+      const w = M.deriveWalls(f, z).find((x) => x.id === (sel.kind === "wall" ? sel.id : sel.wall));
+      if (w) {
+        box = M.wallBox(w);
+        if (sel.kind !== "wall") {
+          const op = f[sel.kind + "s"].find((o) => o.wall === w.id && Math.abs(o.position - sel.position) < 1e-4);
+          if (op) {
+            const [a, b] = M.span(op, w.length), h = w.thickness / 2 + 0.05;
+            box = w.orient === "H" ? [[w.lo + a, w.fixed - h, z + op.sill], [w.lo + b, w.fixed + h, z + op.sill + op.height]]
+              : [[w.fixed - h, w.lo + a, z + op.sill], [w.fixed + h, w.lo + b, z + op.sill + op.height]];
+          }
+        }
+      }
+    }
+    if (!box) return;
+    const pad = 0.03;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(boxEdges(box[0].map((v) => v - pad), box[1].map((v) => v + pad)), 3));
+    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffb347, depthTest: false, transparent: true }));
+    lines.renderOrder = 10;
+    this.overlay.add(lines);
+    this.dirty = true;
+  }
+
+  // A tint on the ground under a room being drawn or moved (green: fine, red: refused).
+  guide(result) {
+    if (this.guideMesh) { this.guideMesh.geometry.dispose(); this.scene.remove(this.guideMesh); this.guideMesh = null; }
+    if (!result || !result.rect) return;
+    const r = result.rect;
+    const geo = new THREE.PlaneGeometry(r.x1 - r.x0, r.y1 - r.y0).rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: result.problem ? 0xe0645a : 0x6fbf73, transparent: true, opacity: 0.35, depthWrite: false }));
+    mesh.position.copy(toThree([(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, 0.06]));
+    this.guideMesh = mesh;
+    this.scene.add(mesh);
+  }
+
+  showLabel(text, at = null, bad = false) {
+    if (!text) { this.label.style.display = "none"; delete this.label.dataset.at; return; }
+    this.label.textContent = text;
+    this.label.classList.toggle("bad", bad);
+    this.label.style.display = "block";
+    this.label.dataset.at = JSON.stringify(at || [0, 0, 0]);
+    this.placeLabel();
+  }
+
+  placeLabel() {
+    const [x, y] = this.toScreen(JSON.parse(this.label.dataset.at));
+    const rect = this.root.getBoundingClientRect();
+    this.label.style.transform = `translate(${x - rect.left}px, ${y - rect.top}px) translate(-50%, -130%)`;
+  }
+
+  async remove() {
+    const res = M.deleteCommand(this.house, this.selection);
+    if (!res) return;
+    if (res.problem) { this.say({ error: res.problem, local: true }); return; }
+    const sel = this.selection;
+    this.select(null);
+    await this.commit([res.command], { what: "delete " + (sel.name || sel.kind) });
+  }
+
+  setTool(tool) {
+    this.tool = tool;
+    this.cancel();
+    this.renderer.domElement.style.cursor = "";
+    if (this.hovering) { this.hovering = false; this.pendingPreview = { house: this.house, env: this.env }; }
+  }
+
+  // Frames per second while the camera turns around the house (rendering every frame).
+  async bench(ms = 5000) {
+    this.benching = true;
+    this.controls.autoRotate = true;
+    this.controls.autoRotateSpeed = 6;
+    const f0 = this.frames, t0 = performance.now();
+    await new Promise((ok) => setTimeout(ok, ms));
+    const fps = ((this.frames - f0) * 1000) / (performance.now() - t0);
+    this.benching = false;
+    this.controls.autoRotate = false;
+    return Math.round(fps * 10) / 10;
+  }
+}

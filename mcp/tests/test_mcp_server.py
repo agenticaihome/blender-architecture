@@ -766,3 +766,65 @@ def test_a_spanish_sentence_through_interpret_and_execute_commands(session):
     assert len(house.floors) == 2 and house.area == pytest.approx(120, rel=0.01)
     assert data["history"]["undo"] == 1
 
+
+
+def builder(url, **body):
+    return human(url, {"builder": body})
+
+
+def test_the_3d_view_runs_structured_commands_on_the_active_house(http):
+    """POST /human {"builder"}: what the mouse made in the 3D view of the web (web/builder/), on
+    the house of the active session, with its history; the canonical house comes back."""
+    assert human(http, {"builder": []})[0] == 400
+    assert builder(http, commands="x")[0] == 400
+    assert builder(http, since=5)[0] == 400
+    status, _, first = builder(http)
+    assert status == 200 and first["agent"] is False and first["error"] is None
+    house, version = first["house"], first["version"]
+    assert house["floors"][0]["rooms"][0]["name"] == "main" and first["walls"]
+    env = first["environment"]
+    assert len(env["trees"]) == house["house"]["tree_count"] and env["path"] and len(env["pad"]) == 4
+    # the same version: only that
+    _, _, same = builder(http, since=version)
+    assert same["same"] is True and "house" not in same and same["version"] == version
+    # a room drawn west and south of the house: the house moves so that it starts at (0, 0)
+    _, _, drawn = builder(http, commands=[{"action": "create_room", "name": "porch", "x": -3, "y": -1,
+                                           "width": 3, "depth": 4}])
+    assert drawn["error"] is None and drawn["version"] != version
+    rooms = {r["name"]: r for r in drawn["house"]["floors"][0]["rooms"]}
+    assert (rooms["porch"]["x"], rooms["porch"]["y"], rooms["main"]["x"], rooms["main"]["y"]) == (0, 0, 3, 1)
+    assert drawn["history"]["last"] == "web: create_room" and drawn["changes"]
+    # refused: why, and the house as it stays (the view snaps back to it)
+    _, _, refused = builder(http, commands=[{"action": "create_room", "name": "x1", "x": 4, "y": 2,
+                                             "width": 3, "depth": 3}])
+    assert "overlap" in refused["error"] and refused["house"] == drawn["house"]
+    assert refused["history"]["undo"] == 1
+    # a slid window is one batch: one undo step
+    _, _, slid = builder(http, commands=[
+        {"action": "remove_window", "wall": "L0_main:north", "position": 0.5},
+        {"action": "add_window", "wall": "L0_main:north", "position": 0.25, "width": 1.4, "height": 1.2, "sill": 0.9}])
+    assert slid["error"] is None and slid["history"]["undo"] == 2
+    windows = [w for w in slid["house"]["floors"][0]["windows"] if w["wall"] == "L0_main:north"]
+    assert [w["position"] for w in windows] == [0.25]
+    # undo / redo of the view: the same history as the tools and the command box
+    _, _, back = builder(http, undo=1)
+    assert back["changes"] == ["undone: web: remove_window (+1)"] and back["house"] == drawn["house"]
+    _, _, none = builder(http, redo=3)
+    assert none["history"]["redo"] == 0
+    _, _, empty = builder(http, redo=1)
+    assert empty["error"] == "there is nothing to redo"
+    # an agent's session: the view works on its house, and the agent sees the change
+    sid = initialize(http)[1]["Mcp-Session-Id"]
+    tool(http, sid, "create_house", example="cottage")
+    _, _, agent = builder(http, commands=[{"action": "add_tree", "count": 2}])
+    assert agent["agent"] is True and agent["house"]["house"]["name"] == "cottage"
+    assert tool(http, sid, "get_house")["result"]["structuredContent"]["history"]["last"] == "web: add_tree"
+
+
+def test_a_poll_of_the_3d_view_does_not_wait_for_a_render(http):
+    status, _, first = builder(http)
+    session = server.Handler.human
+    with session.lock:  # a tool (a render) holds the house
+        _, _, poll = builder(http, since=first["version"])
+        assert poll["busy"] is True
+    assert builder(http, since=first["version"])[2]["same"] is True

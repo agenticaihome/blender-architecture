@@ -263,11 +263,13 @@ MODEL_TOOLS = [
     # rooms
     _tool("create_room", "Create a room",
           "A new rectangular room. Without x and y it is built on to the east side of its floor. "
-          "The footprint of the house grows to hold it; the new room must not overlap another.",
+          "The footprint of the house grows to hold it; the new room must not overlap another. "
+          "A room west or south of the house (x or y < 0) moves the whole house east / north so "
+          "that it starts at (0, 0) again.",
           {"name": dict(ROOM, description="Name: a letter, then letters, digits, _ or - "
                                           "(default room_N)."),
-           "level": LEVEL, "x": dict(NUMBER, description="West side, metres (>= 0)."),
-           "y": dict(NUMBER, description="South side, metres (>= 0)."),
+           "level": LEVEL, "x": dict(NUMBER, description="West side, metres (< 0: the house moves east)."),
+           "y": dict(NUMBER, description="South side, metres (< 0: the house moves north)."),
            "width": dict(NUMBER, description="Along X, metres (1.5 to 40, default 4)."),
            "depth": dict(NUMBER, description="Along Y, metres (1.5 to 40, default 3)."),
            "side": {"type": "string", "enum": list(edits.SIDES),
@@ -284,7 +286,8 @@ MODEL_TOOLS = [
            "width_delta": NUMBER, "depth_delta": NUMBER,
            "push": {"type": "boolean", "default": False}}, ["name"]),
     _tool("move_room", "Move a room",
-          "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls.",
+          "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls. "
+          "West or south of (0, 0), the whole house moves so that it starts at (0, 0) again.",
           {"name": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER},
           ["name"]),
     # walls

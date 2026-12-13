@@ -3,11 +3,15 @@
     python3 -m pytest web/tests -q
 """
 
+import gzip
+import hashlib
 import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import threading
 import time
 import urllib.error
@@ -351,3 +355,80 @@ def test_the_command_box_goes_to_the_mcp_server(web, monkeypatch):
 def test_the_page_has_the_command_box(web):
     body = get(web + "/")[2]
     assert b'id="cmd"' in body and b"api/command" in body and b'id="undo"' in body and b'id="redo"' in body
+
+
+# -- the 3D view (web/builder/) ------------------------------------------------------------------
+
+def test_the_page_opens_on_the_3d_view_with_blender_one_click_away(web):
+    body = get(web + "/")[2]
+    assert b'<script type="importmap">' in body and b'"three": "./vendor/three/three.module.js"' in body
+    assert b'from "./builder/app.js"' in body and b'id="design"' in body
+    assert b'id="tab-design" class="on"' in body and b'id="tab-blender"' in body
+    for tool in (b't-build', b't-window', b't-door', b't-tree', b's-cottage', b's-medieval', b's-modern'):
+        assert b'id="' + tool + b'"' in body
+
+
+def test_the_3d_view_modules_and_three_js_are_served_gzipped(web):
+    status, headers, body = get(web + "/builder/app.js")
+    assert status == 200 and headers["Content-Type"] == "application/javascript; charset=utf-8"
+    assert b"export class Builder" in body and headers["Cache-Control"] == "no-cache"
+    status, headers, packed = get(web + "/vendor/three/three.module.js", {"Accept-Encoding": "gzip"})
+    assert status == 200 and headers["Content-Encoding"] == "gzip" and headers["Cache-Control"] == "max-age=86400"
+    raw = gzip.decompress(packed)
+    assert raw == open(os.path.join(WEB, "vendor", "three", "three.module.js"), "rb").read()
+    assert len(packed) < len(raw) / 3
+    for path in ("/builder/../gateway.py", "/builder/%2e%2e/gateway.py", "/vendor/../index.html",
+                 "/builder/nope.js", "/builder/", "/tests/builder.test.mjs", "/builder/../tests/make_fixtures.py"):
+        assert get(web + path)[0] == 404, path
+
+
+def test_three_js_is_the_pinned_release():
+    """web/vendor/three/: the files of three@0.187.0 (npm), unchanged: SHA256SUMS pins them."""
+    folder = os.path.join(WEB, "vendor", "three")
+    sums = dict(reversed(line.split()) for line in open(os.path.join(folder, "SHA256SUMS")) if line.strip())
+    assert set(sums) == {"three.module.js", "three.core.js", "OrbitControls.js", "LICENSE"}
+    for name, digest in sums.items():
+        assert hashlib.sha256(open(os.path.join(folder, name), "rb").read()).hexdigest() == digest, name
+    assert "MIT License" in open(os.path.join(folder, "LICENSE")).read()
+    assert "REVISION = '187'" in open(os.path.join(folder, "three.core.js")).read()
+
+
+def test_the_js_fixtures_are_the_python_model():
+    """web/tests/fixtures/houses.json (the walls the JavaScript must derive) is up to date."""
+    spec = importlib.util.spec_from_file_location("ba_make_fixtures", os.path.join(HERE, "make_fixtures.py"))
+    make = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make)
+    with open(make.FIXTURE) as handle:
+        assert json.load(handle) == json.loads(json.dumps(make.build())), "run python3 web/tests/make_fixtures.py"
+
+
+@pytest.mark.skipif(not shutil.which(os.environ.get("NODE", "node")), reason="no node")
+def test_the_js_unit_tests():
+    """web/tests/builder.test.mjs with node (the model, the snapping, the commands, the mesh)."""
+    out = subprocess.run([shutil.which(os.environ.get("NODE", "node")), "--test", os.path.join(HERE, "builder.test.mjs")],
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-2000:]
+
+
+def test_the_3d_view_goes_to_the_mcp_server(web, monkeypatch):
+    fake = FakeMCP()
+    monkeypatch.setenv("MCP_ADDR", fake.address)
+    monkeypatch.setenv("HUMAN_TOKEN", "t0k")
+    try:
+        assert get(web + "/api/house")[0] == 200
+        assert fake.got[-1] == ("/human", "t0k", {"builder": {}})
+        get(web + "/api/house?since=abc123")
+        assert fake.got[-1][2] == {"builder": {"since": "abc123"}}
+        batch = [{"action": "create_room", "x": 10, "y": 0, "width": 4, "depth": 3}]
+        request = urllib.request.Request(web + "/api/build", method="POST", headers={"Content-Type": "application/json"},
+                                         data=json.dumps({"commands": batch, "text": "no", "undo": 0}).encode())
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.status == 200
+        assert fake.got[-1][2] == {"builder": {"commands": batch, "undo": 0}}  # only the builder's keys
+        request = urllib.request.Request(web + "/api/build", method="POST", data=b"{}",
+                                         headers={"Content-Type": "application/json", "Origin": "http://evil.example"})
+        with pytest.raises(urllib.error.HTTPError) as info:
+            urllib.request.urlopen(request, timeout=10)
+        assert info.value.code == 403
+    finally:
+        fake.close()

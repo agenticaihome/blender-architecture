@@ -1,0 +1,1550 @@
+{
+ "box": {
+  "house": {
+   "floors": [
+    {
+     "doors": [
+      {
+       "height": 2.1,
+       "position": 0.5,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_main:south",
+       "width": 0.9
+      }
+     ],
+     "height": 2.8,
+     "level": 0,
+     "rooms": [
+      {
+       "depth": 8.0,
+       "name": "main",
+       "width": 10.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     ],
+     "wall_thickness": 0.25,
+     "windows": [
+      {
+       "height": 1.2,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_main:north",
+       "width": 1.4
+      },
+      {
+       "height": 1.2,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_main:east",
+       "width": 1.4
+      }
+     ]
+    }
+   ],
+   "house": {
+    "depth": 8.0,
+    "floors": 1,
+    "name": "house",
+    "seed": 0,
+    "stone_walls": false,
+    "style": "cottage",
+    "terrain_margin": 6.0,
+    "tree_count": 6,
+    "width": 10.0
+   },
+   "roof": {
+    "material": "ROOF",
+    "overhang": 0.5,
+    "pitch": 35.0,
+    "ridge_axis": "auto",
+    "thickness": 0.15,
+    "type": "gable"
+   },
+   "schema_version": 1,
+   "terrain": {
+    "grass": true,
+    "path": true,
+    "relief": 0.8,
+    "resolution": 64,
+    "rocks": 10,
+    "size": 50.0
+   }
+  },
+  "roof_height": 2.80083,
+  "walls": [
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_main:south",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:north",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     8.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:west",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:east",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     10.0,
+     0.0
+    ],
+    "thickness": 0.25
+   }
+  ]
+ },
+ "cottage": {
+  "house": {
+   "floors": [
+    {
+     "doors": [
+      {
+       "height": 2.1,
+       "position": 0.35,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_salon:south",
+       "width": 0.9
+      }
+     ],
+     "height": 2.7,
+     "level": 0,
+     "rooms": [
+      {
+       "depth": 6.0,
+       "name": "salon",
+       "width": 7.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      {
+       "depth": 6.0,
+       "name": "cocina",
+       "width": 5.0,
+       "x": 7.0,
+       "y": 0.0
+      },
+      {
+       "depth": 4.0,
+       "name": "dormitorio",
+       "width": 12.0,
+       "x": 0.0,
+       "y": 6.0
+      }
+     ],
+     "wall_thickness": 0.25,
+     "windows": [
+      {
+       "height": 1.3,
+       "position": 0.75,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_salon:south",
+       "width": 1.6
+      },
+      {
+       "height": 1.3,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_salon:west",
+       "width": 1.4
+      },
+      {
+       "height": 1.1,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_cocina:east",
+       "width": 1.2
+      },
+      {
+       "height": 1.2,
+       "position": 0.3,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_dormitorio:north",
+       "width": 1.4
+      },
+      {
+       "height": 1.2,
+       "position": 0.7,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_dormitorio:north",
+       "width": 1.4
+      }
+     ]
+    }
+   ],
+   "house": {
+    "depth": 10.0,
+    "floors": 1,
+    "name": "cottage",
+    "seed": 7,
+    "stone_walls": true,
+    "style": "cottage",
+    "terrain_margin": 7.0,
+    "tree_count": 8,
+    "width": 12.0
+   },
+   "roof": {
+    "material": "ROOF",
+    "overhang": 0.6,
+    "pitch": 38.0,
+    "ridge_axis": "auto",
+    "thickness": 0.15,
+    "type": "gable"
+   },
+   "schema_version": 1,
+   "terrain": {
+    "grass": true,
+    "path": true,
+    "relief": 0.8,
+    "resolution": 64,
+    "rocks": 10,
+    "size": 50.0
+   }
+  },
+  "roof_height": 3.90643,
+  "walls": [
+   {
+    "base": 0.0,
+    "end": [
+     7.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_salon:south",
+    "level": 0,
+    "rooms": [
+     "salon"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_cocina:south",
+    "level": 0,
+    "rooms": [
+     "cocina"
+    ],
+    "start": [
+     7.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     7.0,
+     6.0
+    ],
+    "exterior": false,
+    "id": "L0_dormitorio:south",
+    "level": 0,
+    "rooms": [
+     "dormitorio",
+     "salon"
+    ],
+    "start": [
+     0.0,
+     6.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     6.0
+    ],
+    "exterior": false,
+    "id": "L0_cocina:north",
+    "level": 0,
+    "rooms": [
+     "cocina",
+     "dormitorio"
+    ],
+    "start": [
+     7.0,
+     6.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     10.0
+    ],
+    "exterior": true,
+    "id": "L0_dormitorio:north",
+    "level": 0,
+    "rooms": [
+     "dormitorio"
+    ],
+    "start": [
+     0.0,
+     10.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     6.0
+    ],
+    "exterior": true,
+    "id": "L0_salon:west",
+    "level": 0,
+    "rooms": [
+     "salon"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     10.0
+    ],
+    "exterior": true,
+    "id": "L0_dormitorio:west",
+    "level": 0,
+    "rooms": [
+     "dormitorio"
+    ],
+    "start": [
+     0.0,
+     6.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     7.0,
+     6.0
+    ],
+    "exterior": false,
+    "id": "L0_cocina:west",
+    "level": 0,
+    "rooms": [
+     "cocina",
+     "salon"
+    ],
+    "start": [
+     7.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     6.0
+    ],
+    "exterior": true,
+    "id": "L0_cocina:east",
+    "level": 0,
+    "rooms": [
+     "cocina"
+    ],
+    "start": [
+     12.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     10.0
+    ],
+    "exterior": true,
+    "id": "L0_dormitorio:east",
+    "level": 0,
+    "rooms": [
+     "dormitorio"
+    ],
+    "start": [
+     12.0,
+     6.0
+    ],
+    "thickness": 0.25
+   }
+  ]
+ },
+ "medieval_house": {
+  "house": {
+   "floors": [
+    {
+     "doors": [
+      {
+       "height": 2.0,
+       "position": 0.5,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_hall:south",
+       "width": 1.0
+      }
+     ],
+     "height": 2.6,
+     "level": 0,
+     "rooms": [
+      {
+       "depth": 7.0,
+       "name": "hall",
+       "width": 5.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      {
+       "depth": 7.0,
+       "name": "kitchen",
+       "width": 4.0,
+       "x": 5.0,
+       "y": 0.0
+      }
+     ],
+     "wall_thickness": 0.35,
+     "windows": [
+      {
+       "height": 1.0,
+       "position": 0.3,
+       "sill": 1.0,
+       "type": "window",
+       "wall": "L0_hall:west",
+       "width": 1.0
+      },
+      {
+       "height": 1.0,
+       "position": 0.7,
+       "sill": 1.0,
+       "type": "window",
+       "wall": "L0_hall:west",
+       "width": 1.0
+      },
+      {
+       "height": 1.0,
+       "position": 0.5,
+       "sill": 1.0,
+       "type": "window",
+       "wall": "L0_kitchen:east",
+       "width": 0.9
+      }
+     ]
+    },
+    {
+     "doors": [],
+     "height": 2.4,
+     "level": 1,
+     "rooms": [
+      {
+       "depth": 7.0,
+       "name": "solar",
+       "width": 9.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     ],
+     "wall_thickness": 0.35,
+     "windows": [
+      {
+       "height": 1.0,
+       "position": 0.3,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L1_solar:south",
+       "width": 0.8
+      },
+      {
+       "height": 1.0,
+       "position": 0.7,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L1_solar:south",
+       "width": 0.8
+      },
+      {
+       "height": 1.0,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L1_solar:north",
+       "width": 0.8
+      }
+     ]
+    }
+   ],
+   "house": {
+    "depth": 7.0,
+    "floors": 2,
+    "name": "medieval_house",
+    "seed": 11,
+    "stone_walls": false,
+    "style": "medieval",
+    "terrain_margin": 8.0,
+    "tree_count": 10,
+    "width": 9.0
+   },
+   "roof": {
+    "material": "ROOF",
+    "overhang": 0.7,
+    "pitch": 52.0,
+    "ridge_axis": "auto",
+    "thickness": 0.2,
+    "type": "gable"
+   },
+   "schema_version": 1,
+   "terrain": {
+    "grass": true,
+    "path": true,
+    "relief": 0.8,
+    "resolution": 64,
+    "rocks": 10,
+    "size": 50.0
+   }
+  },
+  "roof_height": 4.4798,
+  "walls": [
+   {
+    "base": 0.0,
+    "end": [
+     5.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_hall:south",
+    "level": 0,
+    "rooms": [
+     "hall"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 0.0,
+    "end": [
+     9.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:south",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     5.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 0.0,
+    "end": [
+     5.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_hall:north",
+    "level": 0,
+    "rooms": [
+     "hall"
+    ],
+    "start": [
+     0.0,
+     7.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 0.0,
+    "end": [
+     9.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:north",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     5.0,
+     7.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_hall:west",
+    "level": 0,
+    "rooms": [
+     "hall"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 0.0,
+    "end": [
+     5.0,
+     7.0
+    ],
+    "exterior": false,
+    "id": "L0_hall:east",
+    "level": 0,
+    "rooms": [
+     "hall",
+     "kitchen"
+    ],
+    "start": [
+     5.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 0.0,
+    "end": [
+     9.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:east",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     9.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 2.6,
+    "end": [
+     9.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L1_solar:south",
+    "level": 1,
+    "rooms": [
+     "solar"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 2.6,
+    "end": [
+     9.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L1_solar:north",
+    "level": 1,
+    "rooms": [
+     "solar"
+    ],
+    "start": [
+     0.0,
+     7.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 2.6,
+    "end": [
+     0.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L1_solar:west",
+    "level": 1,
+    "rooms": [
+     "solar"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.35
+   },
+   {
+    "base": 2.6,
+    "end": [
+     9.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L1_solar:east",
+    "level": 1,
+    "rooms": [
+     "solar"
+    ],
+    "start": [
+     9.0,
+     0.0
+    ],
+    "thickness": 0.35
+   }
+  ]
+ },
+ "small_house": {
+  "house": {
+   "floors": [
+    {
+     "doors": [
+      {
+       "height": 2.1,
+       "position": 0.5,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_main:south",
+       "width": 0.9
+      }
+     ],
+     "height": 2.8,
+     "level": 0,
+     "rooms": [
+      {
+       "depth": 8.0,
+       "name": "main",
+       "width": 10.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     ],
+     "wall_thickness": 0.25,
+     "windows": [
+      {
+       "height": 1.2,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_main:north",
+       "width": 1.4
+      },
+      {
+       "height": 1.2,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_main:east",
+       "width": 1.4
+      }
+     ]
+    }
+   ],
+   "house": {
+    "depth": 8.0,
+    "floors": 1,
+    "name": "small_house",
+    "seed": 3,
+    "stone_walls": false,
+    "style": "cottage",
+    "terrain_margin": 6.0,
+    "tree_count": 6,
+    "width": 10.0
+   },
+   "roof": {
+    "material": "ROOF",
+    "overhang": 0.5,
+    "pitch": 35.0,
+    "ridge_axis": "auto",
+    "thickness": 0.15,
+    "type": "gable"
+   },
+   "schema_version": 1,
+   "terrain": {
+    "grass": true,
+    "path": true,
+    "relief": 0.8,
+    "resolution": 64,
+    "rocks": 10,
+    "size": 50.0
+   }
+  },
+  "roof_height": 2.80083,
+  "walls": [
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_main:south",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:north",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     8.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:west",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:east",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     10.0,
+     0.0
+    ],
+    "thickness": 0.25
+   }
+  ]
+ },
+ "split": {
+  "house": {
+   "floors": [
+    {
+     "doors": [
+      {
+       "height": 2.1,
+       "position": 0.16667,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_kitchen:south",
+       "width": 0.9
+      },
+      {
+       "height": 2.1,
+       "position": 0.5,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_kitchen:west",
+       "width": 0.9
+      }
+     ],
+     "height": 2.8,
+     "level": 0,
+     "rooms": [
+      {
+       "depth": 8.0,
+       "name": "main",
+       "width": 4.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      {
+       "depth": 8.0,
+       "name": "kitchen",
+       "width": 6.0,
+       "x": 4.0,
+       "y": 0.0
+      },
+      {
+       "depth": 4.0,
+       "name": "studio",
+       "width": 3.0,
+       "x": 10.0,
+       "y": 2.0
+      }
+     ],
+     "wall_thickness": 0.25,
+     "windows": [
+      {
+       "height": 1.2,
+       "position": 0.16667,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_kitchen:north",
+       "width": 1.4
+      }
+     ]
+    }
+   ],
+   "house": {
+    "depth": 8.0,
+    "floors": 1,
+    "name": "house",
+    "seed": 0,
+    "stone_walls": false,
+    "style": "cottage",
+    "terrain_margin": 6.0,
+    "tree_count": 6,
+    "width": 13.0
+   },
+   "roof": {
+    "material": "ROOF",
+    "overhang": 0.5,
+    "pitch": 35.0,
+    "ridge_axis": "auto",
+    "thickness": 0.15,
+    "type": "gable"
+   },
+   "schema_version": 1,
+   "terrain": {
+    "grass": true,
+    "path": true,
+    "relief": 0.8,
+    "resolution": 64,
+    "rocks": 10,
+    "size": 50.0
+   }
+  },
+  "roof_height": 2.80083,
+  "walls": [
+   {
+    "base": 0.0,
+    "end": [
+     4.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_main:south",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:south",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     4.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     13.0,
+     2.0
+    ],
+    "exterior": true,
+    "id": "L0_studio:south",
+    "level": 0,
+    "rooms": [
+     "studio"
+    ],
+    "start": [
+     10.0,
+     2.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     13.0,
+     6.0
+    ],
+    "exterior": true,
+    "id": "L0_studio:north",
+    "level": 0,
+    "rooms": [
+     "studio"
+    ],
+    "start": [
+     10.0,
+     6.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     4.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:north",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     8.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:north",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     4.0,
+     8.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_main:west",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     4.0,
+     8.0
+    ],
+    "exterior": false,
+    "id": "L0_kitchen:west",
+    "level": 0,
+    "rooms": [
+     "kitchen",
+     "main"
+    ],
+    "start": [
+     4.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     2.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:east_0",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     10.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     6.0
+    ],
+    "exterior": false,
+    "id": "L0_kitchen:east_1",
+    "level": 0,
+    "rooms": [
+     "kitchen",
+     "studio"
+    ],
+    "start": [
+     10.0,
+     2.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     10.0,
+     8.0
+    ],
+    "exterior": true,
+    "id": "L0_kitchen:east_2",
+    "level": 0,
+    "rooms": [
+     "kitchen"
+    ],
+    "start": [
+     10.0,
+     6.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     13.0,
+     6.0
+    ],
+    "exterior": true,
+    "id": "L0_studio:east",
+    "level": 0,
+    "rooms": [
+     "studio"
+    ],
+    "start": [
+     13.0,
+     2.0
+    ],
+    "thickness": 0.25
+   }
+  ]
+ },
+ "two_floors_west": {
+  "house": {
+   "floors": [
+    {
+     "doors": [
+      {
+       "height": 2.1,
+       "position": 0.5,
+       "sill": 0.0,
+       "type": "door",
+       "wall": "L0_main:south",
+       "width": 0.9
+      }
+     ],
+     "height": 2.8,
+     "level": 0,
+     "rooms": [
+      {
+       "depth": 7.0,
+       "name": "main",
+       "width": 9.0,
+       "x": 3.0,
+       "y": 0.0
+      },
+      {
+       "depth": 7.0,
+       "name": "porch",
+       "width": 3.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     ],
+     "wall_thickness": 0.25,
+     "windows": [
+      {
+       "height": 1.2,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_main:north",
+       "width": 1.4
+      },
+      {
+       "height": 1.2,
+       "position": 0.5,
+       "sill": 0.9,
+       "type": "window",
+       "wall": "L0_main:east",
+       "width": 1.4
+      }
+     ]
+    },
+    {
+     "doors": [],
+     "height": 2.8,
+     "level": 1,
+     "rooms": [
+      {
+       "depth": 7.0,
+       "name": "upper_1",
+       "width": 9.0,
+       "x": 3.0,
+       "y": 0.0
+      }
+     ],
+     "wall_thickness": 0.25,
+     "windows": []
+    }
+   ],
+   "house": {
+    "depth": 7.0,
+    "floors": 2,
+    "name": "house",
+    "seed": 0,
+    "stone_walls": false,
+    "style": "cottage",
+    "terrain_margin": 6.0,
+    "tree_count": 6,
+    "width": 12.0
+   },
+   "roof": {
+    "material": "ROOF",
+    "overhang": 0.5,
+    "pitch": 35.0,
+    "ridge_axis": "auto",
+    "thickness": 0.15,
+    "type": "gable"
+   },
+   "schema_version": 1,
+   "terrain": {
+    "grass": true,
+    "path": true,
+    "relief": 0.8,
+    "resolution": 64,
+    "rocks": 10,
+    "size": 50.0
+   }
+  },
+  "roof_height": 2.45073,
+  "walls": [
+   {
+    "base": 0.0,
+    "end": [
+     3.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_porch:south",
+    "level": 0,
+    "rooms": [
+     "porch"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L0_main:south",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     3.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     3.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_porch:north",
+    "level": 0,
+    "rooms": [
+     "porch"
+    ],
+    "start": [
+     0.0,
+     7.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_main:north",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     3.0,
+     7.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     0.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_porch:west",
+    "level": 0,
+    "rooms": [
+     "porch"
+    ],
+    "start": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     3.0,
+     7.0
+    ],
+    "exterior": false,
+    "id": "L0_main:west",
+    "level": 0,
+    "rooms": [
+     "main",
+     "porch"
+    ],
+    "start": [
+     3.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 0.0,
+    "end": [
+     12.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L0_main:east",
+    "level": 0,
+    "rooms": [
+     "main"
+    ],
+    "start": [
+     12.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 2.8,
+    "end": [
+     12.0,
+     0.0
+    ],
+    "exterior": true,
+    "id": "L1_upper_1:south",
+    "level": 1,
+    "rooms": [
+     "upper_1"
+    ],
+    "start": [
+     3.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 2.8,
+    "end": [
+     12.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L1_upper_1:north",
+    "level": 1,
+    "rooms": [
+     "upper_1"
+    ],
+    "start": [
+     3.0,
+     7.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 2.8,
+    "end": [
+     3.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L1_upper_1:west",
+    "level": 1,
+    "rooms": [
+     "upper_1"
+    ],
+    "start": [
+     3.0,
+     0.0
+    ],
+    "thickness": 0.25
+   },
+   {
+    "base": 2.8,
+    "end": [
+     12.0,
+     7.0
+    ],
+    "exterior": true,
+    "id": "L1_upper_1:east",
+    "level": 1,
+    "rooms": [
+     "upper_1"
+    ],
+    "start": [
+     12.0,
+     0.0
+    ],
+    "thickness": 0.25
+   }
+  ]
+ }
+}

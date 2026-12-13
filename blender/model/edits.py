@@ -175,13 +175,25 @@ def _note(text: str, removed: List[str]) -> str:
     return text
 
 
+def shift_to_origin(h: House) -> Tuple[float, float]:
+    """The house starts at (0, 0): when a room starts west or south of it (a room drawn or moved
+    there), every room of every floor moves east / north by the same amount, as
+    ``create_room(side="west")`` does. Doors and windows stay on their walls (the wall ids and
+    their relative positions do not change). Return the (dx, dy) it moved."""
+    x0 = min(float(r.x) for f in h.floors for r in f.rooms)
+    y0 = min(float(r.y) for f in h.floors for r in f.rooms)
+    dx, dy = (-x0 if x0 < -EPS else 0.0), (-y0 if y0 < -EPS else 0.0)
+    if dx or dy:
+        for f in h.floors:
+            for r in f.rooms:
+                r.x, r.y = float(r.x) + dx, float(r.y) + dy
+        h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
+    return dx, dy
+
+
 def _fit_footprint(h: House) -> None:
-    """Rooms start at (0, 0); the declared footprint grows to hold them all."""
-    for f in h.floors:
-        for r in f.rooms:
-            if float(r.x) < -EPS or float(r.y) < -EPS:
-                raise ValueError("room %r would start at (%s, %s): the house starts at (0, 0), "
-                                 "so x and y are 0 or more" % (r.name, g(r.x), g(r.y)))
+    """Rooms start at (0, 0) (shift_to_origin); the declared footprint grows to hold them all."""
+    shift_to_origin(h)
     x1 = max(float(r.x) + float(r.width) for f in h.floors for r in f.rooms)
     y1 = max(float(r.y) + float(r.depth) for f in h.floors for r in f.rooms)
     if x1 > MAX_SIDE + EPS or y1 > MAX_SIDE + EPS:
