@@ -1,11 +1,14 @@
-"""Home Builder 5 (dev/editor/Dockerfile puts its zip in the editor image, $HOME_BUILDER_ZIP)
-registers in our Blender 5.1 with no window, and one of its walls can be made from Python.
+"""Home Builder 5 (.service/Dockerfile puts its zip in the image of the Celaut service, so in
+every compose image too: $HOME_BUILDER_ZIP) registers in our Blender 5.1 with no window, and
+one of its walls can be made from Python.
 
-Skipped where the zip is not there (the blender service). In the editor image:
-    docker compose --profile editor run --rm editor pytest tests/test_homebuilder_in_blender.py
+Skipped where the zip is not there (outside the images):
+    docker compose run --rm blender pytest tests/test_homebuilder_in_blender.py
 """
 
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 
@@ -44,7 +47,7 @@ print("[hbtest] OK")
 
 
 @pytest.mark.skipif(not BLENDER or not os.path.exists(BLENDER) or not os.path.exists(ZIP),
-                    reason="no Blender or no Home Builder zip ($HOME_BUILDER_ZIP: the editor image)")
+                    reason="no Blender or no Home Builder zip ($HOME_BUILDER_ZIP: the images)")
 def test_home_builder_registers_and_makes_a_wall_headless(tmp_path):
     script = tmp_path / "hb.py"
     script.write_text(SCRIPT)
@@ -54,3 +57,20 @@ def test_home_builder_registers_and_makes_a_wall_headless(tmp_path):
     lines = [line for line in out.stdout.splitlines() if line.startswith("[hbtest]")]
     assert out.returncode == 0 and lines and lines[-1] == "[hbtest] OK", \
         "\n".join(lines) + out.stdout[-3000:] + out.stderr[-2000:]
+
+
+DOCKERFILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".service", "Dockerfile")
+
+
+@pytest.mark.skipif(not os.path.exists(ZIP), reason="no Home Builder zip ($HOME_BUILDER_ZIP: the images)")
+def test_the_service_image_has_the_pinned_home_builder():
+    """The zip in the image is the one pinned by .service/Dockerfile, and the editor's start
+    (service/start.sh) points at it."""
+    text = open(DOCKERFILE).read()
+    version = re.search(r"ARG HOME_BUILDER_VERSION=(\S+)", text).group(1)
+    digest = re.search(r"ARG HOME_BUILDER_SHA256=([0-9a-f]{64})", text).group(1)
+    assert ZIP == "/opt/extensions/home_builder_5-%s.zip" % version
+    with open(ZIP, "rb") as handle:
+        assert hashlib.sha256(handle.read()).hexdigest() == digest
+    start = open(os.path.join(os.path.dirname(DOCKERFILE), "..", "service", "start.sh")).read()
+    assert "HOME_BUILDER_ZIP=%s" % ZIP in start

@@ -2,7 +2,8 @@
 #   - the MCP server of the agents (mcp/server.py, Streamable HTTP, slot 8765): the house tools,
 #     headless Blender renders;
 #   - the web of the humans (web/gateway.py, slot 8080): the GUI Blender of the editor on a virtual
-#     display (Xvnc + noVNC, OpenGL on the CPU), which rebuilds every house the tools make.
+#     display (Xvnc + noVNC, OpenGL on the CPU) with our add-on and Home Builder 5, which rebuilds
+#     every house the tools make, and a command box (the rule parser of the MCP server).
 # The Dockerfile only builds the file system: CMD/ENTRYPOINT/EXPOSE/ENV are ignored by nodo; the start
 # is service.json -> init.entry_path (/opt/blender-architecture/start.sh) and the port is service.json -> api.
 # The COPY origins of the project start with "./": the packer rewrites them to service/... (docs/PACKING.md).
@@ -41,6 +42,20 @@ RUN f="blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
     && rm -rf "/opt/blender/${BLENDER_SERIES}/scripts/addons_core/cycles/lib" \
     && rm -rf /opt/blender/${BLENDER_SERIES}/python/lib/python3*/test
 
+# --- Home Builder 5 for the editor (Andrew Peel, GPL-3.0-or-later, https://extensions.blender.org/add-ons/home-builder-5/):
+# rooms, parametric cabinets, doors and windows, 2D layouts; service/editor/startup.py enables it in the GUI
+# Blender ($HOME_BUILDER_ZIP; EDITOR_HOME_BUILDER=0 leaves it off). 5.2.4 asks for Blender >= 5.1.0; the linux-x64
+# build carries its Pillow wheel. The URL is the one of the extensions API (download/sha256:...): it redirects to
+# the media server; the hash pins the file.
+ARG HOME_BUILDER_VERSION=5.2.4
+ARG HOME_BUILDER_SHA256=298d8ddcd943e5149897db770e4f13afdf75e6a3b26a513f6a71ff56fe07879a
+RUN mkdir -p /opt/extensions \
+    && curl -fsSL --retry 5 -A "Mozilla/5.0 (blender-architecture build)" \
+         -o "/opt/extensions/home_builder_5-${HOME_BUILDER_VERSION}.zip" \
+         "https://extensions.blender.org/download/sha256:${HOME_BUILDER_SHA256}/add-on-home-builder-5-v${HOME_BUILDER_VERSION}-linux-x64.zip" \
+    && echo "${HOME_BUILDER_SHA256}  /opt/extensions/home_builder_5-${HOME_BUILDER_VERSION}.zip" | sha256sum -c - \
+    && chmod -R a+rX /opt/extensions
+
 # --- The image ---
 FROM python:3.11-slim-bookworm@sha256:94a8fee35252d06ab75856f15f12c7bae67b10e8a6da93c7fded82b2610926cd
 ARG DEBIAN_SNAPSHOT
@@ -64,6 +79,9 @@ RUN sed -i \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin ba
 COPY --from=blender /opt/blender /opt/blender
 RUN ln -s /opt/blender/blender /usr/local/bin/blender
+COPY --from=blender /opt/extensions /opt/extensions
+# (for docker and the development image; nodo does not apply ENV: start.sh sets it in the microVM)
+ENV HOME_BUILDER_ZIP=/opt/extensions/home_builder_5-5.2.4.zip
 
 # The repository: the parametric model, the generator, the headless builder, the examples, the
 # MCP server, the web and the editor. Only the Python standard library: no pip package.
@@ -92,4 +110,9 @@ RUN blender --background --factory-startup --python /opt/blender-architecture/bu
     && rm -rf /tmp/smoke.png /tmp/smoke.log \
     && REPO_DIR=/opt/blender-architecture python3 /opt/blender-architecture/mcp/server.py --help > /dev/null \
     && python3 -c "import importlib.util as u; s = u.spec_from_file_location('web', '/opt/blender-architecture/web/gateway.py'); s.loader.exec_module(u.module_from_spec(s))" \
-    && command -v Xvnc websockify xdotool > /dev/null && test -f /usr/share/novnc/vnc.html
+    && command -v Xvnc websockify xdotool > /dev/null && test -f /usr/share/novnc/vnc.html \
+    && HOME=/tmp/hb-smoke blender --background --factory-startup --python-expr "import bpy, sys; \
+bpy.ops.extensions.package_install_files(filepath='$HOME_BUILDER_ZIP', repo='user_default', enable_on_install=True); \
+sys.exit(0 if any(n.endswith('.home_builder_5') for n in bpy.context.preferences.addons.keys()) else 1)" \
+         > /tmp/hb-smoke.log 2>&1 || { tail -30 /tmp/hb-smoke.log; exit 1; }; \
+    rm -rf /tmp/hb-smoke /tmp/hb-smoke.log
