@@ -30,7 +30,8 @@ from typing import Dict, List, Optional, Tuple
 from .house import EPS, Door, Floor, House, Roof, Room, Terrain, Window
 from . import construction
 # the changes of the construction and the site are tools too (blender/model/construction.py)
-from .construction import set_assembly, set_insulation, set_site, set_structure, set_windows  # noqa: F401
+from .construction import (set_assembly, set_insulation, set_site, set_structure,  # noqa: F401
+                           set_vapour_barrier, set_windows)
 
 #: Limits of the edits (the chat uses the same ones).
 MAX_SIDE = 40.0

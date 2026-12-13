@@ -1244,7 +1244,7 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 | Exportación a EnergyPlus | ✅ `house.idf` (una zona, construcciones de las capas, ventanas, Anejo D, cargas ideales) + EPW del clima de referencia del CTE; perfil opcional `energyplus` de compose que lo simula y compara con el método mensual |
 | Acústica (CTE DB-HR) | ✅ R_A de cada elemento (ley de masa del DB-HR + doble hoja por UNE-EN ISO 12354-1), D2m,nT,Atr de fachada y cubierta de cada habitación frente a la tabla 2.1 (ruido exterior Ld del emplazamiento), tabiquería ≥ 33 dBA, tiempo de reverberación por habitación (Sabine) |
 | Luz natural | ✅ factor de luz diurna medio de cada habitación (fórmula de BRE 209 / BS 8206-2: área de vidrio, transmisión luminosa, ángulo de cielo con las obstrucciones del emplazamiento, reflectancias) frente a 2 / 1,5 / 1 % (cocina / estancia / dormitorio) |
-| Condensaciones | ⏳ |
+| Condensaciones | ✅ superficiales (f_Rsi frente a f_Rsi,min del DA DB-HE/2) e intersticiales (Glaser en enero y balance mensual de UNE-EN ISO 13788: dónde, cuánta agua, si se seca); orden `set_vapour_barrier` |
 
 **Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, un LLM detrás del
 analizador (es opcional y está por decidir). El MCP (§17) es una capa fina sobre el código del
@@ -1434,6 +1434,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 |---|---|
 | `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
 | `energy_study` | estudio energético: demanda mensual de calefacción y refrigeración, pérdidas por elemento y comprobaciones del DB-HE con ✔/✘. Ver [Energía](#energía-cte-db-he-método-mensual) |
+| `condensation_study` | condensaciones superficiales e intersticiales de muros, cubierta y solera, mes a mes. Ver [Condensaciones](#condensaciones) |
 | `daylight_study` | luz natural: factor de luz diurna medio de cada habitación con su mínimo y la iluminancia con cielo cubierto. Ver [Luz natural](#luz-natural) |
 | `acoustic_study` | estudio acústico: R_A de cada elemento, fachada y cubierta de cada habitación (D2m,nT,Atr con su límite del DB-HR), tabiquería y tiempo de reverberación. Ver [Acústica](#acústica-cte-db-hr) |
 | `export_energyplus` | `house.idf` (y el EPW de su zona si están los ficheros climáticos del CTE); `run: true` lo simula si EnergyPlus está instalado y compara con `energy_study`. Ver [EnergyPlus](#exportación-a-energyplus) |
@@ -1448,7 +1449,7 @@ Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405)
 | `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
 | `animate_house` | vídeo de la construcción (§16), `draft` / `normal` / `high`, `speed` y `evening` (la tarde, por defecto sí): rutas de `house.mp4` y `house.json`, fotogramas y fps |
 | `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
-| `set_assembly`, `set_insulation`, `set_structure`, `set_windows`, `set_site` | la construcción y el emplazamiento (órdenes como las demás: validadas, todo o nada, deshacer): ver [Construcción](#construcción-y-emplazamiento) |
+| `set_assembly`, `set_insulation`, `set_structure`, `set_vapour_barrier`, `set_windows`, `set_site` | la construcción y el emplazamiento (órdenes como las demás: validadas, todo o nada, deshacer): ver [Construcción](#construcción-y-emplazamiento) |
 
 **Las herramientas de §18 (Milestone 4).** Habitaciones, paredes, huecos, tejado y entorno.
 Cada una es una operación de `blender/model/edits.py` (Python puro): la misma función que
@@ -2103,6 +2104,43 @@ con doble bajo emisivo): T = 0,653, A_w = 2,52 m², A = 260,8 m², R = 0,597 →
 
 ```bash
 docker compose run --rm blender pytest tests/test_daylight.py
+```
+
+### Condensaciones
+
+`blender/physics/condensation.py`, `condensation_study` (MCP) y *¿tiene riesgo de
+condensaciones?* / *condensation risk* (chat: dos tablas y, si hace falta, la frase que lo
+arregla). Según el **DA DB-HE/2** del CTE: dentro 20 °C y 55 % (vivienda, higrometría 3);
+fuera la media mensual de temperatura y humedad del clima de referencia de la zona.
+
+* **Superficiales**: `f_Rsi = 1 − 0,25·U` (ec. 9) de fachadas, cubierta y solera frente al
+  `f_Rsi,min` de la tabla 1 (0,42 / 0,50 / 0,52 / 0,56 / 0,61 / 0,64 en α / A / B / C / D / E).
+  Los puentes térmicos necesitan un cálculo 2D (UNE-EN ISO 10211): no están.
+* **Intersticiales** (método de Glaser, 4.2, y balance mensual de **UNE-EN ISO 13788**): la
+  temperatura cae con la resistencia de cada capa (ec. 14-16) y la presión de vapor con su
+  espesor de aire equivalente `Sd = e·μ` (ec. 17-18); donde la recta superaría la presión de
+  saturación, el agua condensa en esa interfaz, el perfil pasa a ser la línea más baja bajo las
+  presiones de saturación y la tasa es `g = δ0·(pendiente que entra − la que sale)`, δ0 =
+  2·10⁻¹⁰ kg/(m·s·Pa). Mes a mes el agua se acumula y se seca (una interfaz mojada se queda a
+  saturación); dos años desde octubre, se informa el segundo. No se comprueban las soleras (el
+  DA lo dice). **Criterio**: sin agua, o con agua que se seca en el año y no junto a un aislante
+  (el DA no la admite en los aislantes).
+* **Barrera de vapor**: `set_vapour_barrier` (*pon barrera de vapor en la cubierta*) mete una
+  lámina de polietileno de 1 mm por dentro del aislante. Las cubiertas por defecto (lana mineral
+  bajo un tablero) y el trasdosado del `cottage` condensan sin ella: el estudio lo dice y la
+  frase lo arregla. *usa los materiales del estilo modern* aplica las capas de un estilo.
+
+**Limitaciones**: régimen estacionario mes a mes, sin capilaridad ni humedad inicial de obra,
+sin puentes térmicos, sin lluvia ni radiación; propiedades genéricas (μ de cada material).
+
+Comprobado a mano (`tests/test_condensation.py`): 15 cm de hormigón + 8 cm de lana mineral +
+PYL en E1 (2,9 °C en enero): la interfaz hormigón | lana está a **3,753 °C**, p_sat **798,8 Pa**,
+muy por debajo de la recta de vapor: condensa allí `δ0·((p_i − 798,8)/0,14 − (798,8 − p_e)/12)`
+cada segundo (más de 1 kg/m² en el invierno); con barrera de vapor, < 5 g/m². Un SATE no
+condensa en ninguna zona.
+
+```bash
+docker compose run --rm blender pytest tests/test_condensation.py
 ```
 
 ---

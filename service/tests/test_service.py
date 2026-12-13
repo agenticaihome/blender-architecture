@@ -540,3 +540,15 @@ def test_daylight_study_in_the_chat(architect):
     assert "<td>dormitorio</td>" in turn.text and "no es una simulación" in turn.text.lower()
     turn = say(architect, "daylight study")
     assert "Natural light (average daylight factor" in turn.text
+
+
+def test_condensation_study_in_the_chat(architect):
+    say(architect, "ejemplo cottage")
+    say(architect, "usa los materiales del estilo modern")
+    turn = say(architect, "¿tiene riesgo de condensaciones?")
+    assert "Riesgo de condensaciones (CTE DA DB-HE/2) — zona climática D3" in turn.text
+    assert "pon barrera de vapor en la cubierta" in turn.text
+    turn = say(architect, "pon barrera de vapor en la cubierta y mira las condensaciones")
+    assert "barrera de vapor por dentro de" in turn.text and "pon barrera de vapor" not in turn.text.split("</h4>")[1]
+    turn = say(architect, "condensation risk")
+    assert "Condensation risk" in turn.text

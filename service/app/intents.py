@@ -86,6 +86,7 @@ STUDIES = [
     ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
                      r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
                      r"la construccion de la casa|informe de construccion)\b"),
+    ("condensation", r"\b(condensacion\w*|humedad\w*|moho|glaser|condensation\w*|mou?ld|damp\w*)\b"),
     ("daylight", r"\b(luz natural|luz diurna|factor de luz\w*|iluminacion natural|luminosidad|cuanta luz|"
                  r"daylight\w*|natural light|how much light|how bright)\b"),
     ("acoustic", r"\b(acustic\w*|estudio acustico|ruido|ruidos|reverberacion|eco|db-?hr|aislamiento acustico|"
@@ -454,6 +455,18 @@ class RuleParser(Parser):
             n = c.take(r"\b(?:con|with|y|and|mas|plus)\s+(?P<m>" + INSULATION + r")\b")
             if n:
                 add("set_insulation", element=element, material=MATERIAL_OF[n.group("m")])
+        # the construction of a style: "usa los materiales del estilo modern"
+        m = c.take(r"\b(?:materiales|capas|materials|layers|construction)\s+(?:del estilo|de estilo|de la casa|of the|of|"
+                   r"of a|like a|como (?:una casa|la casa)?)\s*(?:style\s+)?(cottage|medieval|modern|moderno|moderna|"
+                   r"rustico|rustica|de campo)\b(?:\s+(?:style|house))?")
+        if m:
+            add("set_assembly", preset=STYLES[m.group(1)])
+        # a vapour barrier: "pon barrera de vapor en la cubierta", "no vapour barrier"
+        m = c.take(r"\b(?:(sin|quita(?:le)? la|elimina la|no|remove the|without)\s+)?(?:una\s+|a\s+|la\s+|the\s+)?"
+                   r"(?:barrera (?:contra el |de |anti)?vapor|vapou?r barrier)\b")
+        if m:
+            off = bool(m.group(1)) or verb == "remove"
+            add("set_vapour_barrier", **dict({"element": self.element(c)}, **({"on": False} if off else {})))
         # windows: glazing and frame
         win = {}
         for key, words in materials.GLAZING_WORDS.items():

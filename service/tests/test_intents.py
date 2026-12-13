@@ -241,3 +241,11 @@ def test_daylight_question_and_obstruction():
     u = understand("obstrucción de 25 grados y luz natural", 1)
     assert u.study == "daylight" and u.commands == [{"action": "set_site", "obstruction": 25.0}]
     assert understand("how much natural light?", 0).study == "daylight"
+
+
+def test_condensation_question_and_vapour_barrier():
+    u = understand("pon barrera de vapor en la cubierta y mira las condensaciones", 1)
+    assert u.study == "condensation" and u.commands == [{"action": "set_vapour_barrier", "element": "roof"}]
+    assert understand("quita la barrera de vapor", 1).commands == [
+        {"action": "set_vapour_barrier", "element": "exterior_wall", "on": False}]
+    assert understand("is there a risk of mould?", 0).study == "condensation"

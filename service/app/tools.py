@@ -98,6 +98,22 @@ TOOLS = [
          "checks": {"type": "array", "items": {"type": "object"}}},
          "required": ["summary", "zone", "heating_kwh_m2", "cooling_kwh_m2", "monthly", "checks"]},
      "annotations": {"readOnlyHint": True}},
+    {"name": "condensation_study", "title": "Condensation study (CTE DA DB-HE/2)",
+     "description": "The condensation risk of the envelope in the climate zone of the house: "
+                    "surface condensation (f_Rsi = 1 - 0.25 U against f_Rsi,min of DA DB-HE/2 "
+                    "table 1) of the walls, roof and ground floor, and interstitial condensation "
+                    "by the Glaser method (temperatures by thermal resistance, vapour pressures "
+                    "by Sd = e mu of each layer) in January and month by month (UNE-EN ISO 13788 "
+                    "balance: where water gathers, how much, and whether it dries out). Inside "
+                    "20 C and 55 %. Not a certified tool; no thermal bridges.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "zone": {"type": "string"},
+         "surface": {"type": "array", "items": {"type": "object"}},
+         "interstitial": {"type": "object"},
+         "checks": {"type": "array", "items": {"type": "object"}}},
+         "required": ["summary", "zone", "surface", "interstitial", "checks"]},
+     "annotations": {"readOnlyHint": True}},
     {"name": "daylight_study", "title": "Daylight study",
      "description": "The natural light of every room: its average daylight factor under an "
                     "overcast sky (BRE 209 / BS 8206-2 formula: glazed area, light transmittance "
@@ -361,6 +377,11 @@ MODEL_TOOLS = [
           "of the render on (stone_walls), another material turns them off.",
           {"element": ELEMENT, "material": {"type": "string", "enum": STRUCTURES},
            "thickness": dict(NUMBER, description="Metres.")}, ["material"]),
+    _tool("set_vapour_barrier", "Set a vapour barrier",
+          "A vapour barrier (1 mm polyethylene sheet) on the warm side of an element (default the "
+          "exterior walls), just inside its insulation: what stops interstitial condensation "
+          "(condensation_study). on false takes it away.",
+          {"element": ELEMENT, "on": {"type": "boolean", "default": True}}),
     _tool("set_windows", "Set the windows",
           "The glazing and the frame of all the windows (or measured u and g of the product), "
           "and the U of the doors.",

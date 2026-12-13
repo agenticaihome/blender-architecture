@@ -83,16 +83,18 @@ def test_initialize_and_list_tools(session):
         == server.PROTOCOLS[0]
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
-    assert names == ["get_house", "get_construction", "energy_study", "daylight_study", "acoustic_study",
+    assert names == ["get_house", "get_construction", "energy_study", "condensation_study", "daylight_study",
+                     "acoustic_study",
                      "create_house", "delete_house", "modify_house", "set_house_json",
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
                      "add_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
-                     "set_structure", "set_windows", "set_site", "render_house", "animate_house",
+                     "set_structure", "set_vapour_barrier", "set_windows", "set_site", "render_house",
+                     "animate_house",
                      "export_energyplus", "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[13:-4]:  # the tools of README 18 can render after the change
+    for name in names[14:-4]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -228,7 +230,7 @@ def test_structured_content_matches_the_output_schema(session):
              ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1}),
              ("get_construction", {"materials": True}), ("set_insulation", {"thickness": 0.1}),
              ("set_site", {"province": "Burgos"}), ("energy_study", {}), ("export_energyplus", {}),
-             ("acoustic_study", {}), ("daylight_study", {})]
+             ("acoustic_study", {}), ("daylight_study", {}), ("condensation_study", {})]
     for tool, arguments in calls:
         result = call(session, tool, **arguments)
         assert not result["isError"], (tool, result["content"][0]["text"])
@@ -471,3 +473,14 @@ def test_daylight_study(session):
     assert shaded["theta"] == 60
     for a, b in zip(open_site["rooms"], shaded["rooms"]):
         assert b["df"] == pytest.approx(a["df"] * 60 / 90, abs=0.011)
+
+
+def test_condensation_study_and_vapour_barrier(session):
+    call(session, "create_house", example="cottage")
+    call(session, "set_assembly", preset="modern")
+    before = call(session, "condensation_study")["structuredContent"]
+    assert before["zone"] == "D3" and not before["interstitial"]["roof"]["pass"]
+    result = call(session, "set_vapour_barrier", element="roof")
+    assert not result["isError"], result["content"][0]["text"]
+    after = call(session, "condensation_study")["structuredContent"]
+    assert after["interstitial"]["roof"]["pass"] and after["interstitial"]["roof"]["max_g_m2"] == 0
