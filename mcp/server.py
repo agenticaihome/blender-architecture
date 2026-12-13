@@ -62,6 +62,8 @@ TOOLS, TOOL = tools.TOOLS, tools.TOOL
 #: Seconds without a request after which an MCP session over HTTP is released (0: never), so a
 #: client that died without DELETE /mcp does not keep the instance.
 SESSION_TIMEOUT = float(os.environ.get("MCP_SESSION_TIMEOUT") or 600)
+#: Seconds a change waits for a house another session sent to reach the editor (from_editor).
+SETTLE = 5.0
 #: The wishes of a sentence that the command box of the web leaves to the agents' tools.
 AGENT_ONLY = ("animate", "study", "export", "json")
 
@@ -112,12 +114,18 @@ class HouseSession:
         if self.editor is not None:
             self.editor.push(value.to_dict())
 
-    def from_editor(self):
+    def from_editor(self, settle=0.0):
         """Adopt the house of the live editor when it is not the one we sent (the house it opened
         with, or the user changed it in Blender: the add-on panel, Load JSON): one undo step,
-        before a tool reads or changes the house. Return True if the house changed."""
+        before a tool reads or changes the house. Return True if the house changed.
+
+        ``settle``: first wait (seconds) for a house another session just sent to reach the
+        editor; without it, a change right after an agent's tool would not see that tool's house
+        (the editor still shows the one before) and would undo it."""
         if self.editor is None:
             return False
+        if settle:
+            self.editor.settle(settle)
         theirs = self.editor.pull(mine=self._house.to_dict())
         if theirs is None:
             return False
@@ -158,7 +166,7 @@ class HouseSession:
         check_arguments(tool, arguments)
         with self.lock:
             try:
-                self.from_editor()  # the house of the live editor, if it changed
+                self.from_editor(settle=SETTLE)  # the house of the live editor, if it changed
                 data = getattr(self, "tool_" + name)(**arguments)
             except commands.CommandError as error:
                 raise ToolError(error.text()) from error
@@ -178,7 +186,7 @@ class HouseSession:
         refused or not understood sentence: the answer says why ("error", "question")."""
         with self.lock:
             if text or undo or redo:  # (nothing: only the state, for the undo/redo buttons)
-                self.from_editor()
+                self.from_editor(settle=SETTLE)
             out = {"text": text or "", "commands": [], "changes": [], "question": None,
                    "error": None, "notes": []}
             lang = intents.language(text or "")
@@ -241,7 +249,7 @@ class HouseSession:
         try:
             out = {"changes": [], "error": None}
             try:
-                self.from_editor()
+                self.from_editor(settle=SETTLE if (batch or undo or redo) else 0)
                 if batch:
                     out["changes"] = self.execute(batch, who="web: ")
                 for steps, move, word in ((undo, self.undo_steps, "undo"), (redo, self.redo_steps, "redo")):

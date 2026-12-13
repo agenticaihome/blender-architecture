@@ -115,7 +115,8 @@ export function look(house) {
 }
 
 // The whole house: {parts: {material: {positions, normals, uvs}}, trees: [...], box: [[min], [max]]}.
-// ``env`` is the "environment" of the server (path, trees, pad); ``options.ground`` false = no ground.
+// ``env`` is the "environment" of the server (path, trees, pad); ``options.ground`` false = no
+// ground, ``options.roof`` false = no roof (the rooms seen from above).
 export function buildHouse(house, env = null, options = {}) {
   const P = new Parts();
   const L = look(house);
@@ -155,7 +156,7 @@ export function buildHouse(house, env = null, options = {}) {
     P.wallBox(mat, w, u, w.length + h, -h, h, z0, z1);
     plinth(u === -h ? -h - 0.03 : u, w.length + h + 0.03);
   }
-  if (house.floors.length) roofOf(P, L, house);
+  if (house.floors.length && options.roof !== false) roofOf(P, L, house);  // off: see inside
   if (options.ground !== false) ground(P, house, env);
   const rf = house.floors.length ? roof(house) : null;
   const top = rf ? rf.eave + rf.rise + rf.thickness : totalHeight(house);

@@ -31,6 +31,7 @@ export class Builder {
     this.version = null;
     this.env = null;
     this.tool = "build";
+    this.roofShown = true;
     this.level = 0;
     this.selection = null;
     this.drag = null;
@@ -39,6 +40,8 @@ export class Builder {
     this.frames = 0;
     this.benching = false;
     this.lastMesh = 0;
+    this.scale = 1;  // of the pixel ratio (adapt)
+    this.adaptive = !/[?&]adaptive=0/.test(location.search);
     this.setup();
     this.listen();
     this.loop();
@@ -93,6 +96,7 @@ export class Builder {
 
   resize() {
     const w = this.root.clientWidth || 1, h = this.root.clientHeight || 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.scale);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -100,7 +104,7 @@ export class Builder {
   }
 
   loop() {
-    requestAnimationFrame(() => this.loop());
+    requestAnimationFrame((now) => this.loop(now));
     const moved = this.controls.update();
     if (this.pendingPreview) {
       this.show(this.pendingPreview.house, this.pendingPreview.env, true);
@@ -109,8 +113,23 @@ export class Builder {
     if (moved || this.dirty || this.benching) {
       this.renderer.render(this.scene, this.camera);
       this.frames++;
+      this.adapt(performance.now());
       this.dirty = false;
       if (this.label.dataset.at) this.placeLabel();
+    }
+  }
+
+  // Adaptive resolution: while frames come one after the other (orbit, drag), if they take more
+  // than 40 ms (a machine without a GPU: WebGL on the CPU), draw fewer pixels, down to half.
+  adapt(now) {
+    const dt = now - (this.lastFrame || now);
+    this.lastFrame = now;
+    if (!this.adaptive || dt <= 0 || dt > 250) { this.slow = 0; return; }
+    this.slow = dt > 40 ? (this.slow || 0) + 1 : 0;
+    if (this.slow >= 12 && this.scale > 0.5) {
+      this.scale = Math.max(0.5, Math.round((this.scale - 0.15) * 100) / 100);
+      this.slow = 0;
+      this.resize();
     }
   }
 
@@ -118,7 +137,7 @@ export class Builder {
   show(house, env = this.env, preview = false) {
     const t0 = performance.now();
     restyle(this.mats, house.house.style);
-    const built = buildHouse(house, env);
+    const built = buildHouse(house, env, { roof: this.roofShown });
     for (const child of [...this.group.children]) {
       child.geometry.dispose();
       this.group.remove(child);
@@ -274,7 +293,7 @@ export class Builder {
   pick(event) {
     if (!this.shown) return null;
     const { o, d } = this.ray(event);
-    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" });
+    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" && this.roofShown });
   }
 
   // Where the ray meets the horizontal plane z.
@@ -553,6 +572,19 @@ export class Builder {
     await this.commit([res.command], { what: "delete " + (sel.name || sel.kind) });
   }
 
+  // The roof on or off: off, the rooms, their floors and inner walls are in reach of the mouse.
+  toggleRoof(on = !this.roofShown) {
+    this.roofShown = on;
+    if (this.house) this.show(this.house, this.env);
+    return on;
+  }
+
+  // What is under a point of the page (tests): {kind, ...} or null.
+  pickAt(x, y) {
+    const hit = this.pick({ clientX: x, clientY: y });
+    return hit && { kind: hit.kind, wall: hit.wall && hit.wall.id, room: hit.room && hit.room.name, point: hit.point };
+  }
+
   setTool(tool) {
     this.tool = tool;
     this.cancel();
@@ -560,8 +592,12 @@ export class Builder {
     if (this.hovering) { this.hovering = false; this.pendingPreview = { house: this.house, env: this.env }; }
   }
 
-  // Frames per second while the camera turns around the house (rendering every frame).
-  async bench(ms = 5000) {
+  // Frames per second while the camera turns around the house (rendering every frame), at full
+  // resolution (adaptive false) or letting adapt() lower it: {fps, scale}.
+  async bench(ms = 5000, adaptive = false) {
+    const was = this.adaptive;
+    this.adaptive = adaptive;
+    if (!adaptive && this.scale !== 1) { this.scale = 1; this.resize(); }
     this.benching = true;
     this.controls.autoRotate = true;
     this.controls.autoRotateSpeed = 6;
@@ -570,6 +606,7 @@ export class Builder {
     const fps = ((this.frames - f0) * 1000) / (performance.now() - t0);
     this.benching = false;
     this.controls.autoRotate = false;
-    return Math.round(fps * 10) / 10;
+    this.adaptive = was;
+    return { fps: Math.round(fps * 10) / 10, scale: this.scale };
   }
 }

@@ -828,3 +828,49 @@ def test_a_poll_of_the_3d_view_does_not_wait_for_a_render(http):
         _, _, poll = builder(http, since=first["version"])
         assert poll["busy"] is True
     assert builder(http, since=first["version"])[2]["same"] is True
+
+
+def test_a_change_right_after_another_sessions_change_starts_from_it(tmp_path):
+    """The web's 3D view undoes just after an agent's tool, while that tool's house is still on
+    its way to a slow editor: the view's session first waits for it (Pusher.settle), adopts it,
+    and its undo takes back that adoption, not its own change before."""
+    from blender import live
+
+    class SlowEditor:
+        house = None
+
+        def __init__(self):
+            self.listener = live.Listener(self.answer, "127.0.0.1", 0, timeout=5).start()
+            self.stop = threading.Event()
+            threading.Thread(target=self.pump, daemon=True).start()
+
+        def answer(self, request):
+            if request["cmd"] == "set_house":
+                time.sleep(0.8)  # Blender rebuilding the house
+                self.house = request["house"]
+                return {"ok": True}
+            return {"ok": True, "house": self.house}
+
+        def pump(self):
+            while not self.stop.is_set():
+                self.listener.pump()
+                time.sleep(0.01)
+
+    editor = SlowEditor()
+    pusher = live.Pusher("127.0.0.1:%d" % editor.listener.address[1])
+    renderer = FakeRenderer(str(tmp_path))
+    make = lambda: server.HouseSession(renderer, os.path.join(REPO, "examples"), pusher)  # noqa: E731
+    try:
+        web = make()
+        web.builder([{"action": "add_tree", "count": 1}])  # the human's change
+        assert pusher.wait(10)
+        trees = web.house.tree_count
+        agent = make()
+        call(agent, "add_tree", count=3)  # on its way to the editor for 0.8 s
+        out = web.builder(undo=1)
+        assert out["changes"] == ["undone: set_house_json"] and out["house"]["house"]["tree_count"] == trees
+        assert web.history.state()["last"] == "web: add_tree"  # its own change is still there
+    finally:
+        editor.stop.set()
+        editor.listener.stop()
+        pusher.close()

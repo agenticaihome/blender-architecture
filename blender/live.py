@@ -205,6 +205,20 @@ class Pusher:
                 self.lock.wait(left)
             return True
 
+    def settle(self, timeout: float = 5.0) -> bool:
+        """Wait (up to ``timeout`` s) until a house on its way to a connected editor is there, so
+        that a :meth:`pull` right after another session's change reads that change, not the house
+        before it (the web's 3D view undoing just after an agent's tool). No wait when the editor
+        is not reachable. False on timeout."""
+        end = time.monotonic() + timeout
+        with self.lock:
+            while self.connected and not self.closed and self.wanted != self.sent:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return False
+                self.lock.wait(left)
+            return True
+
     def pull(self, timeout: float = 1.0, mine: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """The house the editor has now, if it is there and differs from what we sent.
 
@@ -265,6 +279,7 @@ class Pusher:
                     if self.connected or self.last_error is None:
                         log.info("editor %s not reachable (%s): will retry", self.address, exc)
                     self.connected, self.last_error = False, str(exc)
+                    self.lock.notify_all()  # settle() stops waiting for an editor that is gone
                     self.lock.wait(pause)
                 pause = min(self.retry_max, pause * 2)
                 continue

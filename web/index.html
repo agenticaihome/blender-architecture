@@ -101,7 +101,7 @@
 <div id="main">
   <div id="view">
     <div id="design">
-      <div class="tip" id="tip"><b>Arrastra</b> en el suelo: una habitación · una <b>pared</b>: moverla · el <b>suelo</b> de una habitación: moverla · el <b>tejado</b>: su pendiente · <b>clic</b>: elegir, Supr borra · botón derecho: girar · rueda: zoom</div>
+      <div class="tip" id="tip"><b>Arrastra</b> en el suelo: una habitación · una <b>pared</b>: moverla · el <b>suelo</b> de una habitación: moverla · el <b>tejado</b>: su pendiente (⌂ lo oculta) · <b>clic</b>: elegir, Supr borra · botón derecho: girar · rueda: zoom</div>
       <div class="tools" id="tools">
         <button id="t-build" class="on" data-tool="build" title="arrastrar: dibujar y mover"><span>✥</span>Construir</button>
         <button id="t-window" data-tool="window" title="clic en una pared exterior"><span>▦</span>Ventana</button>
@@ -111,6 +111,8 @@
         <button class="style" id="s-cottage" data-style="cottage">Cottage</button>
         <button class="style" id="s-medieval" data-style="medieval">Medieval</button>
         <button class="style" id="s-modern" data-style="modern">Moderna</button>
+        <i class="sep"></i>
+        <button id="b-roof" class="on" title="mostrar u ocultar el tejado (sin tejado se llega a las habitaciones)"><span>⌂</span>Tejado</button>
         <i class="sep"></i>
         <button id="b-undo" title="deshacer (Ctrl+Z)"><span>↶</span></button>
         <button id="b-redo" title="rehacer (Ctrl+Shift+Z)"><span>↷</span></button>
@@ -260,6 +262,7 @@ for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () 
   for (const o of document.querySelectorAll(".tools [data-tool]")) o.classList.toggle("on", o === b);
 };
 for (const b of document.querySelectorAll(".tools .style")) b.onclick = () => builder.setStyle(b.dataset.style);
+document.getElementById("b-roof").onclick = (e) => e.currentTarget.classList.toggle("on", builder.toggleRoof());
 document.getElementById("b-undo").onclick = () => builder.undo();
 document.getElementById("b-redo").onclick = () => builder.redo();
 const selBox = document.getElementById("sel");
