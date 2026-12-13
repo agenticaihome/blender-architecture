@@ -20,7 +20,7 @@ import os
 import re
 
 from blender.model import House, construction, edits
-from blender.physics import climate, materials
+from blender.physics import climate, energy, materials
 from blender.model.edits import (EXAMPLES, MAX_FLOORS, OPS, STYLES, add_window,  # noqa: F401
                                  check_side, load_example, new_house, remove_window, set_area,
                                  set_floor_count, set_floor_height, set_floors, set_name,
@@ -38,9 +38,11 @@ SPANISH = re.compile(r"\b(casa|planta|plantas|ancho|ancha|fondo|tejado|ventana|v
                      r"construccion|construyela|puerta|puertas|terreno|camino|hierba|rocas|alero|relieve|grosor|"
                      r"pared|paredes|salon|cocina|dormitorio|porche|bano|mueve|divide|entre|norte|sur|oeste|"
                      r"grande|grandes|inclinado|cual|el|la|los|las|del|al|aislamiento|fachadas?|ladrillo|hormigon|vidrio|"
-                     r"zona|orientada|materiales|envolvente|tabiques|cubierta|madera)\b")
+                     r"zona|orientada|materiales|envolvente|tabiques|cubierta|madera|estudio|energetico|energia|"
+                     r"calefaccion|refrigeracion|demanda|ejemplo|cuanta|cuanto)\b")
 ENGLISH = re.compile(r"\b(the|house|floors?|render|width|depth|please|add|with|and|make|wider|bigger|"
-                     r"kitchen|room|rooms|door|window|windows|redo|move|remove|steeper|it)\b")
+                     r"kitchen|room|rooms|door|window|windows|redo|move|remove|steeper|it|energy|study|"
+                     r"heating|cooling|insulation|walls|made|glazing|frames|zone|facing)\b")
 LABELS_ES = [(r"\bfloor height\b", "altura de planta"), (r"\bfloor\(s\)", "planta(s)"),
              (r"\bno trees\b", "sin árboles"), (r"\btrees\b", "árboles"), (r"\bstyle\b", "estilo"),
              (r"\bpitch\b", "pendiente"), (r"\bstone walls on\b", "muros de piedra"),
@@ -132,6 +134,25 @@ T = {
                   " (la del estilo, por defecto: di de qué está hecha para cambiarla)"),
     "c_head": (("Element", "Layers (outside → inside)", "cm", "U W/m2K"),
                ("Elemento", "Capas (exterior → interior)", "cm", "U W/m2K")),
+    "e_title": ("Energy study (CTE DB-HE, monthly method) — climate zone %s",
+                "Estudio energético (CTE DB-HE, método mensual) — zona climática %s"),
+    "e_total": ("Heating %s kWh/m2·year (%s kWh) · cooling %s kWh/m2·year (%s kWh) · %s m2 useful, V/A %s",
+                "Calefacción %s kWh/m²·año (%s kWh) · refrigeración %s kWh/m²·año (%s kWh) · %s m² útiles, V/A %s"),
+    "e_chart": ("Month  heating ▇ / cooling ░ (kWh)", "Mes    calefacción ▇ / refrigeración ░ (kWh)"),
+    "e_h": ("Heat transfer: envelope %s W/K (%s) + ventilation and infiltration %s W/K (n50 %s/h, %s)",
+            "Transmisión: envolvente %s W/K (%s) + ventilación e infiltración %s W/K (n50 %s/h, %s)"),
+    "e_parts": ({"wall": "walls", "roof": "roof", "ground": "floor", "window": "windows", "door": "doors",
+                 "bridges": "thermal bridges"},
+                {"wall": "muros", "roof": "cubierta", "ground": "suelo", "window": "ventanas", "door": "puertas",
+                 "bridges": "puentes térmicos"}),
+    "e_head": (("CTE check", "Value", "Limit", ""), ("Comprobación CTE", "Valor", "Límite", "")),
+    "e_na": (" (does not apply: 120 m2 or less)", " (no se aplica: 120 m² o menos)"),
+    "e_note": ("An estimate (UNE-EN ISO 13790 with the CTE reference climate and the conditions of DB-HE "
+               "Anejo D), not a certified DB-HE check. Say where the house is (\"in Burgos\", \"zone C2\") "
+               "and what it is made of to refine it.",
+               "Es una estimación (UNE-EN ISO 13790 con el clima de referencia del CTE y las condiciones del "
+               "Anejo D del DB-HE), no una verificación certificada del DB-HE. Di dónde está la casa (\"en "
+               "Burgos\", \"zona C2\") y de qué está hecha para afinarla."),
     "c_window": ("Windows", "Ventanas"), "c_door": ("Doors", "Puertas"),
     "c_site": ("Site: climate zone %s%s, north at %s°. These U values follow CTE DA DB-HE/1 and are "
                "estimates, not a certified CTE compliance check.",
@@ -273,6 +294,47 @@ class Architect:
         title = self.t("c_title", "" if r["explicit"] else self.t("c_default"))
         return "```html\n<div><h4>%s</h4><table><tr>%s</tr>%s</table><p>%s</p></div>\n```" % (
             e(title), head, body, e(self.t("c_site", site["zone_label"], where, "%g" % site["north"])))
+
+    def study_energy(self):
+        """The energy study (blender/physics/energy.py): totals, a monthly chart, the CTE checks."""
+        r = energy.study(self.house)
+        e = html.escape
+        lang = self.lang
+        def n(v, digits=1):
+            text = ("%%.%df" % digits % v).rstrip("0").rstrip(".") if "." in "%%.%df" % digits % v \
+                else "%%.%df" % digits % v
+            return text.replace(".", ",") if lang else text
+
+        def fixed(v, digits):
+            text = "%%.%df" % digits % v
+            return text.replace(".", ",") if lang else text
+        top = max([1.0] + [max(m["heating_kwh"], m["cooling_kwh"]) for m in r["monthly"]])
+        lines = [self.t("e_chart")]
+        for i, m in enumerate(r["monthly"]):
+            bar = "▇" * int(round(20 * m["heating_kwh"] / top)) + "░" * int(round(20 * m["cooling_kwh"] / top))
+            value = m["heating_kwh"] or m["cooling_kwh"]
+            lines.append("%-6s %s %s" % (energy.MONTHS[i][lang], bar or "·", n(value) if value else ""))
+        parts = T["e_parts"][lang]
+        breakdown = ", ".join("%s %s" % (parts[k], n(v)) for k, v in sorted(
+            r["h_breakdown"].items(), key=lambda kv: -kv[1]))
+        air = r["airtightness"]
+        rows = []
+        for c in r["checks"]:
+            mark = "✔" if c["pass"] else "✘"
+            label = c["check"] + (self.t("e_na") if c.get("applies") is False else "")
+            if c.get("applies") is False:
+                mark = "–"
+            rows.append("<tr><td>%s</td><td>%s %s</td><td>%s</td><td>%s</td></tr>" % (
+                e(label), e(fixed(c["value"], 3 if c["unit"] == "W/m2K" else 2)), e(c["unit"]),
+                e(fixed(c["limit"], 2)), mark))
+        head = "".join("<th>%s</th>" % e(h) for h in T["e_head"][lang])
+        return "```html\n<div><h4>%s</h4><p>%s</p><pre>%s</pre><p>%s</p><table><tr>%s</tr>%s</table><p>%s</p></div>\n```" % (
+            e(self.t("e_title", r["zone_label"])),
+            e(self.t("e_total", n(r["heating_kwh_m2"]), n(r["heating_kwh"]), n(r["cooling_kwh_m2"]),
+                     n(r["cooling_kwh"]), n(r["floor_area"]), n(r["compactness"]))),
+            e("\n".join(lines)),
+            e(self.t("e_h", n(r["h_tr"]), breakdown, n(r["h_ve"]), n(air["n50"]), air["source"])),
+            head, "".join(rows), e(self.t("e_note")))
 
     def keyboard(self):
         h = self.house

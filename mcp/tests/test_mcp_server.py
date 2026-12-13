@@ -83,7 +83,7 @@ def test_initialize_and_list_tools(session):
         == server.PROTOCOLS[0]
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
-    assert names == ["get_house", "get_construction", "create_house", "delete_house", "modify_house", "set_house_json",
+    assert names == ["get_house", "get_construction", "energy_study", "create_house", "delete_house", "modify_house", "set_house_json",
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
@@ -91,7 +91,7 @@ def test_initialize_and_list_tools(session):
                      "set_structure", "set_windows", "set_site", "render_house", "animate_house",
                      "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[10:-3]:  # the tools of README 18 can render after the change
+    for name in names[11:-3]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -226,7 +226,7 @@ def test_structured_content_matches_the_output_schema(session):
              ("execute_commands", {"commands": [{"action": "add_door"}]}),
              ("undo", {}), ("redo", {}), ("resize_room", {"name": "dormitorio", "depth_delta": 1}),
              ("get_construction", {"materials": True}), ("set_insulation", {"thickness": 0.1}),
-             ("set_site", {"province": "Burgos"})]
+             ("set_site", {"province": "Burgos"}), ("energy_study", {})]
     for tool, arguments in calls:
         result = call(session, tool, **arguments)
         assert not result["isError"], (tool, result["content"][0]["text"])
@@ -418,3 +418,17 @@ def test_construction_tools(session):
     assert said["structuredContent"]["commands"] == [
         {"action": "set_insulation", "element": "roof", "thickness": 0.1, "material": "mineral_wool"},
         {"action": "set_windows", "glazing": "triple_low_e"}]
+
+
+def test_energy_study(session):
+    call(session, "create_house", example="cottage")
+    madrid = call(session, "energy_study")["structuredContent"]
+    assert madrid["zone"] == "D3" and len(madrid["monthly"]) == 12
+    assert madrid["heating_kwh_m2"] > 0 and {c["check"] for c in madrid["checks"]} >= {"K", "q_sol;jul", "n50"}
+    call(session, "set_site", province="Burgos")
+    burgos = call(session, "energy_study")["structuredContent"]
+    assert burgos["zone"] == "E1" and burgos["heating_kwh_m2"] > madrid["heating_kwh_m2"]
+    call(session, "set_insulation", thickness=0.16)
+    better = call(session, "energy_study")["structuredContent"]
+    assert better["heating_kwh_m2"] < burgos["heating_kwh_m2"]
+    assert better["h_breakdown"]["wall"] < burgos["h_breakdown"]["wall"]

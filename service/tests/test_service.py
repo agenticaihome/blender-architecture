@@ -502,3 +502,14 @@ def test_construction_from_the_chat_and_its_table(architect):
     assert architect.house.site is None
     turn = say(architect, "what is it made of?")
     assert "<h4>Construction of the house (defaults of the style" in turn.text
+
+
+def test_energy_study_in_the_chat(architect):
+    say(architect, "ejemplo cottage")
+    turn = say(architect, "la casa está en Burgos, ¿cuánta energía gasta?")
+    assert "Hecho: emplazamiento: Burgos" in turn.text
+    assert "Estudio energético (CTE DB-HE, método mensual) — zona climática E1" in turn.text
+    assert "Calefacción" in turn.text and "<pre>Mes" in turn.text and "Comprobación CTE" in turn.text
+    assert "no una verificación certificada" in turn.text
+    turn = say(architect, "energy study")
+    assert "Energy study" in turn.text and "<td>K</td>" in turn.text

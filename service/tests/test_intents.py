@@ -215,3 +215,11 @@ def test_construction_question_is_a_study():
     for text, lang in (("¿de qué está hecha?", 1), ("what is it made of?", 0), ("valores U", 1)):
         u = understand(text, lang)
         assert u.study == "construction" and u.commands == []
+
+
+def test_energy_question_is_a_study():
+    for text, lang in (("estudio energético", 1), ("¿cuánta energía gasta?", 1), ("heating demand", 0)):
+        u = understand(text, lang)
+        assert u.study == "energy" and u.commands == []
+    u = understand("la casa está en Burgos y haz el estudio energético", 1)
+    assert u.study == "energy" and u.commands == [{"action": "set_site", "province": "Burgos"}]
