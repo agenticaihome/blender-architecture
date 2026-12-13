@@ -1483,6 +1483,11 @@ cottage) y se manda al soltar:
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
 | 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
+| ▤ Interior | la vista en corte: sin tejado, las paredes cortadas a 1,15 m, una planta (⇅ cambia de planta); se llega a los muebles | — |
+| 🛋 Amueblar | los muebles automáticos de toda la casa (o de la habitación elegida) y las puertas interiores que falten | `auto_furnish` |
+| arrastrar un mueble (vista Interior) | lo mueve: rejilla de 5 cm, la espalda se pega a la pared cercana y se gira hacia ella, rojo donde no cabe; a otra habitación también | `move_furniture` (otra habitación: `remove_furniture` + `add_furniture`) |
+| R / clic + Supr | gira 90° el mueble (al arrastrarlo o elegido) / lo borra | `move_furniture rotation` / `remove_furniture` |
+| clic en el suelo de una habitación (vista Interior) | su paleta: qué es (salón, cocina…), *+ mueble* de su tipo, *Amueblar* esa habitación, lo que no cabe | `set_room_kind` / `add_furniture` / `auto_furnish` |
 | botón derecho / central / rueda | girar / desplazar / zoom | — |
 
 ```text
@@ -2115,6 +2120,70 @@ docker compose run --rm blender pytest service/tests/test_intents.py service/tes
 ```
 
 ---
+
+## Interiores (habitaciones y muebles)
+
+![el cottage amueblado en la vista Interior: paredes cortadas, sin tejado](docs/preview_interior.png)
+
+`blender/interior/` es una capa propia (Python puro salvo las mallas), dentro del mismo modelo:
+
+* **Tipo de habitación** (`rooms[].kind`): `living`, `kitchen`, `dining`, `bedroom`,
+  `bathroom`, `hall`, `garage`, `office`, `storage`, `porch` u `other` (sin muebles). Sin
+  `kind`, sale del nombre en español o inglés (`cocina_2`, `dormitorio`, `baño`, `despacho`,
+  `garaje`, `recibidor`, `trastero`, `main` = salón…: `catalogue.kind_of`).
+* **Muebles**: `house.furnished` enciende la capa. Una habitación **sin** lista `furniture`
+  tiene la distribución automática de su tipo (derivada como las paredes: sigue a la
+  habitación si cambia de tamaño o se mueve una puerta); **con** lista (`[]` = vacía) tiene los
+  muebles puestos o movidos a mano: `{id, type, x, y, rotation, width?, depth?, height?,
+  parent?}`, (x, y) el centro en coordenadas de la habitación, giros de 90°. El primer cambio a
+  mano de una habitación guarda sus muebles automáticos como su lista; `auto_furnish` la
+  devuelve a automática.
+* **Reglas** (`blender/interior/layout.py`, deterministas, sin azar): nada fuera de la
+  habitación ni encima de otro mueble; cada mueble deja libre su espacio delante (sentarse,
+  abrir, pasar) o alrededor (mesa, isla, coche); el **barrido de las puertas** (un cuadrado del
+  ancho de la puerta, a los dos lados de una puerta interior) siempre libre; **delante de una
+  ventana** nada más alto que su alféizar (una cama, un sofá, una encimera o un escritorio sí;
+  un armario o una nevera no). Por tipo:
+  dormitorio: cama de matrimonio contra la pared opuesta a la puerta, centrada, mesitas a los
+  lados, armario en una esquina de otra pared, escritorio bajo la ventana si hay sitio (una
+  habitación estrecha: cama individual); cocina: fregadero bajo la ventana, fuegos a ~1 m,
+  nevera en una esquina, encimeras en todo lo que queda de esa pared y un tramo en L, isla si
+  es grande (≥ 3,4 m de lado), si no una mesa; salón: sofá de cara a la ventana con mesa baja,
+  sillón y mueble de la tele enfrente, estantería, comedor si pasa de 30 m²; comedor: mesa con
+  sillas y aparador; baño: bañera (o ducha si es pequeño), inodoro, lavabo; recibidor,
+  despacho, garaje (coche + banco de trabajo), trastero (estantes), porche. Lo que no cabe se
+  dice (`missing`) y se intenta antes una versión más pequeña.
+* **Puertas interiores**: `auto_furnish` pone primero una puerta a cada habitación a la que no
+  se llega (desde las que tienen puerta a la calle; en una planta alta, desde la mayor, donde
+  llegaría la escalera), en la pared más larga que comparte con una a la que sí se llega
+  (`doors: false` no las pone). Los ejemplos no tenían ninguna.
+
+Herramientas (MCP y órdenes estructuradas): `set_room_kind`, `auto_furnish` (`room` o toda la
+casa), `clear_furniture`, `add_furniture` (sin `x`/`y`: donde mejor cabe; sin `room`: en la
+primera habitación de un tipo que lo tiene), `move_furniture` (`x`/`y` o `dx`/`dy`,
+`rotation`), `remove_furniture` (`item`: su id o su tipo). Las salidas traen `interior`: cada
+mueble donde está (centro en la casa, giro, tamaño) y lo que no cupo. Frases:
+
+| frase | órdenes |
+| --- | --- |
+| amuebla la casa · furnish the house | `auto_furnish` |
+| amuebla el salón | `auto_furnish room=salon` |
+| pon una isla en la cocina | `add_furniture type=island room=cocina` |
+| añade una cama al dormitorio · add a bed to the bedroom | `add_furniture type=bed room=dormitorio` |
+| pon dos sillones en el salón | 2 × `add_furniture type=armchair` |
+| quita el sofá · remove the sofa | `remove_furniture item=sofa` |
+| mueve la cama 50 cm al oeste · gira la cama | `move_furniture dx=-0.5` · `rotation` +90 |
+| el despacho es un dormitorio · the kitchen is a dining room | `set_room_kind kind=bedroom` |
+| vacía el salón · quita todos los muebles | `clear_furniture` |
+| render del interior | `render_house interior=true` |
+
+En Blender (`blender/interior/furniture.py`) cada mueble es una malla de pocas caras hecha de
+las mismas cajas que dibuja la web (`blender/interior/shapes.py` ↔ `web/builder/furniture.js`,
+iguales por el test de `web/tests/fixtures/furniture.json`), con materiales de la paleta
+(`FURNITURE` es el sombreador de madera de los suelos en roble claro, tela, lino, cerámica,
+metal, encimera…), `aig_type: furniture`; aparece con el suelo en la animación y va en el glTF.
+`render_house interior: true` (`build_house.py --interior`) hace un **corte**: sin tejado ni
+plantas altas en el render, cámara a 62°.
 
 ## Construcción y emplazamiento
 
