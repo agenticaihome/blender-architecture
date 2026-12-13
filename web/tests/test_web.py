@@ -116,3 +116,39 @@ def test_page_shows_a_video_file_as_a_video():
     with open(os.path.join(WEB, "index.html"), encoding="utf-8") as handle:
         page = handle.read()
     assert 'createElement("video")' in page and "video\\/" in page
+
+
+def test_editor_page_puts_blender_beside_the_chat(web, monkeypatch):
+    monkeypatch.setenv("EDITOR_PORT", "6099")
+    status, mime, body = get(web + "/editor")
+    assert status == 200 and mime.startswith("text/html")
+    assert b'"6099"' in body and b"vnc.html?autoconnect=1" in body and b'src="/?embed=1"' in body
+    assert not re.search(rb"<script[^>]*\bsrc=", body)  # no script from anywhere
+
+
+def test_editor_status_comes_from_the_live_link(web, monkeypatch):
+    import json
+    import time
+
+    from blender import live
+
+    monkeypatch.delenv("EDITOR_ADDR", raising=False)
+    assert json.loads(get(web + "/api/editor")[2]) == {"ok": False, "error": "EDITOR_ADDR is not set"}
+    listener = live.Listener(lambda d: {"ok": True, "blender": "5.1.2", "summary": "a house"},
+                             "127.0.0.1", 0, timeout=5).start()
+    stop = threading.Event()
+
+    def pump():
+        while not stop.is_set():
+            listener.pump()
+            time.sleep(0.01)
+
+    threading.Thread(target=pump, daemon=True).start()
+    try:
+        monkeypatch.setenv("EDITOR_ADDR", "127.0.0.1:%d" % listener.address[1])
+        assert json.loads(get(web + "/api/editor")[2])["summary"] == "a house"
+    finally:
+        stop.set()
+        listener.stop()
+    reply = json.loads(get(web + "/api/editor")[2])
+    assert reply["ok"] is False and reply["error"]

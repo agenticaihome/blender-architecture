@@ -5,6 +5,8 @@ from __future__ import annotations
 import bpy
 from bpy.types import Panel
 
+from .. import live
+
 
 class AIG_PT_base:
     bl_space_type = "VIEW_3D"
@@ -81,6 +83,10 @@ class AIG_PT_io(AIG_PT_base, Panel):
         row.operator("aig.load_json", icon="IMPORT")
         row.operator("aig.save_json", icon="EXPORT")
         layout.label(text="Rooms beyond the panel come from JSON", icon="INFO")
+        address = live.running()
+        layout.operator("aig.live_link", icon="LINKED" if address else "UNLINKED",
+                        text="Live link on %s:%d" % address if address else "Start live link",
+                        depress=bool(address))
 
 
 _CLASSES = (AIG_PT_house, AIG_PT_style, AIG_PT_io)

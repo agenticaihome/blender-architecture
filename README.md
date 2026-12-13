@@ -1360,8 +1360,10 @@ docker-compose.yml
  ├── web        la misma imagen: pasarela HTTP del chat y visor en :8080 (web/)
  ├── mcp        la misma imagen: servidor MCP (mcp/server.py) en http://localhost:8765/mcp
  ├── mcp-stdio  (perfil stdio) el mismo servidor por stdio: docker compose run --rm -T mcp-stdio
- └── addon      (perfil addon) construye el addon, lo instala en Blender sin pantalla y usa sus
-                operadores: docker compose run --rm addon
+ ├── addon      (perfil addon) construye el addon, lo instala en Blender sin pantalla y usa sus
+ │              operadores: docker compose run --rm addon
+ └── editor     (perfil editor) la ventana entera de Blender en el navegador, con el chat al lado:
+                docker compose --profile editor up → http://localhost:8080/editor
 ```
 
 * **blender**: Blender 5.1.2 sin pantalla y el servidor de chat (`service/app`), con
@@ -1416,6 +1418,59 @@ docker compose run --rm blender blender --background --python build_house.py -- 
 docker compose run --rm -p 50052:50051 celaut     # la imagen Celaut tal cual, como en un nodo
 CHAT_ADDR=localhost:9000 python3 web/gateway.py   # el visor contra un servicio en un nodo (nodo tunnel)
 ```
+
+### Editor: Blender en el navegador, con el chat al lado
+
+```bash
+docker compose --profile editor up      # la primera vez construye también la imagen del editor
+# abre http://localhost:8080/editor      (Blender + chat)
+#   o  http://localhost:6080/vnc.html?autoconnect=1&resize=remote   (solo Blender)
+```
+
+![editor](docs/preview_editor.png)
+
+El servicio `editor` (`dev/editor/`) es la **misma imagen** de Blender 5.1.2 (la de desarrollo,
+construida sobre la del servicio Celaut) con la interfaz completa de Blender en una pantalla
+virtual, sin GPU:
+
+```text
+navegador ── noVNC (websockify, :6080) ── Xvnc :1 (TigerVNC) ── Blender GUI (OpenGL en la CPU: Mesa llvmpipe)
+                                                                  ├── addon AI GLADE (zip construido desde blender/)
+                                                                  ├── Home Builder 5 (extensión, sha256 fijado)
+                                                                  └── enlace en vivo :9876 (blender/live.py)
+chat (blender:50051) ─┐
+mcp  (:8765)        ──┴── live.Pusher ──── {"cmd": "set_house", "house": {...}} ────┘
+```
+
+* Al arrancar instala el addon desde su zip (como un usuario), activa Home Builder 5, abre
+  `EDITOR_HOUSE` (por defecto `examples/cottage.json`, o un `.blend` con `EDITOR_BLEND`) y
+  la encuadra en sombreado sólido con los colores de los materiales.
+* **El chat y el MCP cambian la casa abierta**: cada casa nueva del chat o de una herramienta
+  MCP (también deshacer / rehacer) se manda al Blender del editor, que la reconstruye en la
+  misma escena (~0,4 s el cottage). Antes de cambiar la casa, el chat y el MCP toman la del
+  editor si no es la suya (la que abrió, o la que el usuario cambió en Blender con el panel
+  AI GLADE o *Load JSON*), como un paso más de deshacer. Sin el perfil `editor` no pasa nada:
+  el chat funciona igual.
+* El enlace (`blender/live.py`) es TCP con una línea JSON por petición (`ping`, `get_house`,
+  `set_house`); solo viajan casas, nunca código. Blender solo se toca desde su hilo principal:
+  los hilos del socket encolan y un `bpy.app.timers` las ejecuta cada 0,1 s. En un Blender
+  de escritorio con el addon: panel *Model I/O* → **Start live link**.
+* noVNC no tiene contraseña: compose lo publica solo en `127.0.0.1`. El enlace :9876 no se
+  publica (solo lo ven `blender` y `mcp` en la red de compose).
+* Medido en el Alienware (12 hilos, sin GPU, cottage con jardín, 1600×900):
+  tecla → píxeles en el navegador **~83 ms** (mediana); orbitar **~10 imágenes/s**; Blender
+  dibuja la vista 3D en **108 ms** (sólido, escena entera; 85 ms solo la casa), así que el
+  límite es llvmpipe, no el VNC. Una frase del chat → casa reconstruida en Blender: **~1,4 s**.
+  `docker compose --profile editor exec editor sh dev/editor/bench.sh` lo mide en otra máquina.
+* GPU: no se usa. En WSL el driver `d3d12` de Mesa con `/dev/dxg` dejó Blender colgado al
+  arrancar; con Linux nativo y NVIDIA Container Toolkit se puede probar `gpus: all` en el
+  servicio (EGL de NVIDIA). Ver la sección del PR.
+
+#### Home Builder 5
+
+[Home Builder 5](https://extensions.blender.org/add-ons/home-builder-5/) (Andrew Peel,
+GPL-3.0-or-later) viene activado en el editor: menú *Home Builder* y pestaña del panel lateral.
+Qué hace con nuestra casa y cómo integrarlo: [docs/HOME_BUILDER.md](docs/HOME_BUILDER.md).
 
 ### Servidor MCP
 

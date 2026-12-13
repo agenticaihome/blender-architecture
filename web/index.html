@@ -47,6 +47,9 @@
   footer button { padding:10px 18px; font:inherit; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
   footer .hint { max-width:980px; margin:4px auto 0; color:var(--muted); font-size:12px; }
   .error { color:var(--bad); }
+  /* inside /editor, beside Blender: a narrow column */
+  .embed main { padding:10px 8px 190px; } .embed model-viewer { height:240px; }
+  .embed .kb label span.name { min-width:120px; } .embed header .right { display:none; }
 </style>
 </head>
 <body>
@@ -64,6 +67,7 @@
   <div class="hint">Renders, .blend, JSON y .glb también en <a href="/out/" target="_blank">./out</a> del repositorio. <span id="err" class="error"></span></div>
 </footer>
 <script>
+if (new URLSearchParams(location.search).has("embed")) document.body.classList.add("embed");
 "use strict";
 const messages = new Map();   // message_id -> message (JSON of chat.proto)
 const progress = {};          // message_id -> {progress, description}

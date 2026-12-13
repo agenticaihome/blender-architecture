@@ -34,6 +34,7 @@ for path in (os.path.join(REPO, "service"), REPO):
 
 from app import architect as arch  # noqa: E402
 from app import commands, tools  # noqa: E402
+from blender import live  # noqa: E402
 from blender.model import construction, edits  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
@@ -65,8 +66,9 @@ class HouseSession:
     Every tool that changes the house is a structured command (README section 20) run by the
     executor of the chat (app/commands.py): checked, validated, all or nothing, one undo step."""
 
-    def __init__(self, renderer, examples=None):
-        self.architect = arch.Architect(renderer, examples_dir=examples)
+    def __init__(self, renderer, examples=None, editor=None):
+        # editor: the live.Pusher of the live Blender editor, shared by every session
+        self.architect = arch.Architect(renderer, examples_dir=examples, editor=editor)
         self.renderer = renderer
         self.lock = threading.Lock()
 
@@ -77,6 +79,7 @@ class HouseSession:
         check_arguments(tool, arguments)
         with self.lock:
             try:
+                self.architect.from_editor()  # the house of the live editor, if it changed
                 data = getattr(self, "tool_" + name)(**arguments)
             except commands.CommandError as error:
                 raise ToolError(error.text()) from error
@@ -367,9 +370,11 @@ def main(argv=None):
                         work=os.environ.get("WORK_DIR") or os.path.join(REPO, "out", "mcp"))
     os.makedirs(renderer.work, exist_ok=True)
     examples = os.path.join(REPO, "examples")
+    # $EDITOR_ADDR (docker-compose.yml): the live Blender editor follows the house of the tools
+    editor = live.Pusher.from_env()
 
     def make_house():
-        return HouseSession(renderer, examples)
+        return HouseSession(renderer, examples, editor)
 
     if not args.http:
         log.info("MCP on stdio; renders in %s", renderer.work)

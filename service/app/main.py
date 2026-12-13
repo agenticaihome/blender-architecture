@@ -13,6 +13,8 @@ import threading
 
 sys.path.insert(0, os.environ.get("REPO_DIR", "/opt/blender-architecture"))
 
+from blender import live  # noqa: E402
+
 from .architect import Architect  # noqa: E402
 from .chat import Chat  # noqa: E402
 from .render import Renderer  # noqa: E402
@@ -24,7 +26,8 @@ def main():
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     renderer = Renderer()
     os.makedirs(renderer.work, exist_ok=True)
-    architect = Architect(renderer)
+    # $EDITOR_ADDR (docker-compose.yml): the live Blender editor that follows the house
+    architect = Architect(renderer, editor=live.Pusher.from_env())
     chat = Chat(architect)
     chat.set_title(architect.title())
     server, port = make_server(chat, port=int(os.environ.get("PORT", "50051")))
