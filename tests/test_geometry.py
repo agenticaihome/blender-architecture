@@ -726,7 +726,7 @@ def test_fantasy_style_palette_and_shape():
     house.style = "fantasy"
     house.stone_walls = False
     generator.generate_house(house, environment=False)
-    names = {m.name for obj in bpy.data.objects for m in getattr(obj.data, "materials", [])}
+    names = {m.name for m in bpy.data.materials}  # the tiles' material is on the GN modifier
     for key in ("AIG_PLASTER_fantasy", "AIG_ROOF_fantasy", "AIG_WOOD_fantasy", "AIG_FRAME_fantasy"):
         assert key in names, (key, sorted(names))
     leaf = objects_of_type("door_leaf")[0]
@@ -740,8 +740,8 @@ def test_fantasy_style_palette_and_shape():
     reset_scene()
     house.style = "modern"
     generator.generate_house(house, environment=False)
-    names = {m.name for obj in bpy.data.objects for m in getattr(obj.data, "materials", [])}
-    assert "AIG_PLASTER" in names and not any(n.endswith("_fantasy") for n in names)
+    names = {m.name for obj in bpy.data.objects for m in getattr(obj.data, "materials", []) if m}
+    assert "AIG_PLASTER" in names and not any(n.endswith("_fantasy") for n in names), sorted(names)
 
 
 def test_placed_trees_stand_where_the_model_says():
@@ -780,12 +780,13 @@ def test_polygon_room_walls_floor_and_corner_posts():
     generator.generate_house(house, environment=False)
     walls = {o["aig_wall_id"]: o for o in objects_of_type("wall")}
     e0 = walls["L0_mirador:e0"]
-    assert approx(e0["aig_length"], 2.5)
+    approx(e0["aig_length"], 2.5)
     assert abs(e0.matrix_world.to_euler().z - math.atan2(1.5, 2.0)) < 1e-4
     floor = next(o for o in objects_of_type("floor") if o["aig_room"] == "mirador")
-    assert approx(floor["aig_area"], 9.0)
+    approx(floor["aig_area"], 9.0)
     lo, hi = world_bounds(floor)
-    assert approx(lo.x, 12.0, 1e-3) and approx(hi.x, 14.0, 1e-3)
+    approx(lo.x, 12.0, 1e-3)
+    approx(hi.x, 14.0, 1e-3)
     assert len(objects_of_type("wall_corner")) >= 3
     assert len([o for o in objects_of_type("window_glass") if o.get("aig_wall_id") == "L0_mirador:e0"]) == 1
 

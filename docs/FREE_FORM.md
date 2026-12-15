@@ -10,6 +10,8 @@ casa, así que una planta en L tiene un tejado en L; tipos `gable` (dos aguas po
 siempre en un rectángulo), `hip` (a cuatro aguas / limatesas) y `flat`. Blender, la vista web y
 los estudios físicos usan el mismo cálculo (Python puro). Las paredes curvas quedan fuera.
 
+![an L-shaped cottage with an angled bay: a gable roof per wing, hips over the bay, trees placed by hand](preview_free_form.png)
+
 ## 1. Rooms: a closed polygon
 
 ```json
@@ -78,7 +80,7 @@ Wall ids: axis-aligned edges keep the compass side (`L0_salon:south`, `…_0/_1`
 | `create_room` | + `points` (instead of x/y/width/depth) |
 | `create_wall` | + `start`, `end`: split a room along any straight line (both ends on its edges); `x` / `y` as today |
 | `delete_wall` | merges the two rooms of a shared wall: rectangles as today, any polygons by union |
-| `modify_wall` | `offset` moves the edges on that line along the wall's normal (any angle); the neighbouring edges keep their lines |
+| `modify_wall` | `offset` moves the room corners on that line along the wall's normal (any angle; + = the right of start → end for an angled wall); a rectangle stays a rectangle |
 | `move_room` | translates the polygon |
 | `resize_room` | on a polygon room scales it to the new box (from its south-west corner) |
 | `create_roof` / `modify_roof` | `type: gable | hip | flat` |

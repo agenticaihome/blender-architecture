@@ -1768,6 +1768,8 @@ una pared ahí (una habitación que crece o se parte no mueve sus ventanas), si 
 posición relativa de su pared (si la pared se movió); una ventana que queda dentro de la casa,
 o un hueco cuya pared desaparece, se quita y el cambio lo dice.
 
+![una planta en L con un mirador en ángulo, su tejado por alas y árboles puestos a mano](docs/preview_free_form.png)
+
 **Paredes en cualquier ángulo y tejados sobre cualquier planta** (PR #22, `docs/FREE_FORM.md`):
 una habitación puede ser un polígono (`points`), sus lados en ángulo son paredes
 `L0_<habitación>:e<i>` con sus huecos como las demás; `modify_wall` mueve una pared en ángulo a

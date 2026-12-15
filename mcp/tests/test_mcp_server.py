@@ -874,3 +874,32 @@ def test_a_change_right_after_another_sessions_change_starts_from_it(tmp_path):
         editor.stop.set()
         editor.listener.stop()
         pusher.close()
+
+
+def test_any_plan_through_the_view_and_the_tools(http, session):
+    """PR #22 round 2: a polygon room, an angled wall, trees at a place, roof types; the view gets
+    the roof faces of any plan (environment.roof)."""
+    _, _, first = builder(http)
+    assert first["environment"]["roof"]["legacy"] is True  # a rectangle: the gable roof of always
+    _, _, bay = builder(http, commands=[{"action": "create_room", "name": "bay",
+                                         "points": [[10, 1], [12, 2], [12, 6], [10, 7]]}])
+    assert bay["error"] is None, bay["error"]
+    room = next(r for r in bay["house"]["floors"][0]["rooms"] if r["name"] == "bay")
+    assert room["points"] == [[10, 1], [12, 2], [12, 6], [10, 7]]
+    assert any(w["id"] == "L0_bay:e0" for w in bay["walls"])
+    roof = bay["environment"]["roof"]
+    assert roof["legacy"] is False and roof["type"] == "gable" and len(roof["faces"]) >= 6
+    _, _, hip = builder(http, commands=[{"action": "modify_roof", "type": "hip"},
+                                        {"action": "add_tree", "x": -4, "y": -4}])
+    assert hip["error"] is None and hip["environment"]["roof"]["type"] == "hip"
+    assert not any(f["kind"] == "gable" for f in hip["environment"]["roof"]["faces"])
+    assert any(abs(t["x"] + 4) < 1e-6 and abs(t["y"] + 4) < 1e-6 for t in hip["environment"]["trees"])
+    _, _, cut = builder(http, commands=[{"action": "create_wall", "room": "main", "start": [0, 1], "end": [10, 6]}])
+    assert cut["error"] is None and len(cut["house"]["floors"][0]["rooms"]) == 3
+    # the same through the MCP tools of an agent (stdio session)
+    out = call(session, "create_room", name="bay", points=[[10, 1], [12, 2], [12, 6], [10, 7]])
+    assert not out.get("isError"), out
+    out = call(session, "modify_roof", type="flat")
+    assert not out.get("isError") and out["structuredContent"]["house"]["roof"]["type"] == "flat"
+    out = call(session, "add_tree", x=-4.5, y=13)
+    assert not out.get("isError") and out["structuredContent"]["house"]["terrain"]["trees"][-1] == {"x": -4.5, "y": 13.0}

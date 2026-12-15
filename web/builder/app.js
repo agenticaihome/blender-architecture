@@ -372,7 +372,7 @@ export class Builder {
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true;
     if (drag.tool !== "build" && drag.tool !== "cut") return;
-    const p = this.onPlane(e, drag.mode === "draw" ? this.floorZ() : drag.z);
+    const p = this.onPlane(e, drag.mode === "draw" || drag.mode === "cut" ? this.floorZ() : drag.z);
     let result = null;
     if (drag.mode === "cut" && p) {
       const end = M.snapCorner(drag.start, p, this.house, this.level, e.shiftKey);
