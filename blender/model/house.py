@@ -679,7 +679,9 @@ class Floor:
 
 @dataclass
 class Roof:
-    """Gable roof (README section 12, V1). Hip / flat / tower are Milestone 2+."""
+    """The roof (README section 12): ``gable`` (default: the classic gable roof on a rectangle, a
+    gable per wing on any other plan), ``hip`` or ``flat``, over any plan: its faces come from
+    the straight skeleton of the house outline (blender/model/roofs.py, docs/FREE_FORM.md)."""
 
     type: str = "gable"
     pitch: float = 35.0
@@ -690,13 +692,13 @@ class Roof:
     ridge_axis: str = "auto"
     material: str = "ROOF"
 
-    SUPPORTED = ("gable",)
+    SUPPORTED = ("gable", "hip", "flat")
 
     def validate(self) -> None:
         if self.type not in self.SUPPORTED:
             raise ValidationError(
-                f"roof type '{self.type}' is not supported yet "
-                f"(Milestone 1 supports: {', '.join(self.SUPPORTED)})"
+                f"roof type '{self.type}' is not supported "
+                f"(the roofs are: {', '.join(self.SUPPORTED)})"
             )
         if not (0.0 < float(self.pitch) < 90.0):
             raise ValidationError(
@@ -999,8 +1001,15 @@ class House:
         return (min(xs0), min(ys0), max(xs1), max(ys1))
 
     def roof_height(self) -> float:
-        x0, y0, x1, y1 = self.footprint()
-        return self.roof.height_for(x1 - x0, y1 - y0)
+        """Height of the roof over the top of the walls (its highest ridge)."""
+        from . import roofs  # the roof of any plan (straight skeleton)
+
+        poly = roofs.outline(self)
+        if roofs.is_legacy(self, poly):
+            x0, y0, x1, y1 = self.footprint()
+            return self.roof.height_for(x1 - x0, y1 - y0)
+        geo = roofs.geometry(self, overhang=0.0)
+        return max(0.0, geo.top - float(self.roof.thickness) - geo.eave)
 
     # -- validation ---------------------------------------------------------
     def validate(self) -> None:

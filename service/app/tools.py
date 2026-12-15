@@ -243,6 +243,12 @@ def _tool(name, title, description, properties, required=()):
             "outputSchema": HOUSE_OUT}
 
 
+POINT = {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2, "description": "[x, y], metres."}
+POINTS = {"type": "array", "items": POINT, "minItems": 3, "maxItems": 40,
+          "description": "Corners [[x, y], ...] of a room of any shape (straight walls, any angle; "
+                         "instead of x, y, width, depth). A rectangle is stored as one."}
+ROOF_TYPE = {"type": "string", "enum": ["gable", "hip", "flat"],
+             "description": "gable: two slopes per wing, gables at the ends; hip: every eave slopes; flat."}
 ELEMENT = {"type": "string", "enum": list(construction.ELEMENTS),
            "description": "exterior_wall (default), interior_wall, roof, ground_floor or "
                           "intermediate_floor."}
@@ -265,7 +271,8 @@ MODEL_TOOLS = [
           "undo brings it back.", {}),
     # rooms
     _tool("create_room", "Create a room",
-          "A new rectangular room. Without x and y it is built on to the east side of its floor. "
+          "A new rectangular room, or with points a room of any shape with straight walls at any "
+          "angle (its corners [[x, y], ...]). Without x and y it is built on to the east side of its floor. "
           "The footprint of the house grows to hold it; the new room must not overlap another. "
           "A room west or south of the house (x or y < 0) moves the whole house east / north so "
           "that it starts at (0, 0) again.",
@@ -277,7 +284,8 @@ MODEL_TOOLS = [
            "depth": dict(NUMBER, description="Along Y, metres (1.5 to 40, default 3)."),
            "side": {"type": "string", "enum": list(edits.SIDES),
                     "description": "Without x and y: the side of the floor it is built on to "
-                                   "(default east). south / west move the house to make room."}}),
+                                   "(default east). south / west move the house to make room."},
+           "points": POINTS}),
     _tool("delete_room", "Delete a room",
           "Remove a room (not the last one of its floor), with the doors and windows of the walls "
           "that go with it.", {"name": ROOM, "level": LEVEL}, ["name"]),
@@ -295,9 +303,10 @@ MODEL_TOOLS = [
           ["name"]),
     # walls
     _tool("create_wall", "Create a wall",
-          "A wall across a room, at x (it runs south-north) or at y (west-east): the room is split "
-          "in two and the part east / north of the wall is a new room.",
-          {"room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER,
+          "A wall across a room, at x (it runs south-north) or at y (west-east), or along the "
+          "straight line through start and end (any angle): the room is split in two and the part "
+          "east / north of the wall (with start/end: on the right of start -> end) is a new room.",
+          {"room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "start": POINT, "end": POINT,
            "name": dict(ROOM, description="Name of the new room (default <room>_2).")}, ["room"]),
     _tool("modify_wall", "Modify a wall",
           "offset: move the wall that many metres (+ = east for a south-north wall, north for a "
@@ -337,11 +346,12 @@ MODEL_TOOLS = [
           {"wall": WALL, "room": ROOM, "level": LEVEL, "position": POSITION}),
     # roof
     _tool("create_roof", "Create the roof",
-          "A new roof over the whole house, with the default values for what is not given. Only "
-          "gable roofs exist yet (README section 12).",
-          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
-    _tool("modify_roof", "Modify the roof", "Change some values of the roof.",
-          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
+          "A new roof over the whole house, with the default values for what is not given: gable "
+          "(a gable per wing; the classic one on a rectangle), hip or flat, over any plan "
+          "(the straight skeleton of the outline, docs/FREE_FORM.md).",
+          dict({"type": ROOF_TYPE}, **ROOF)),
+    _tool("modify_roof", "Modify the roof", "Change some values of the roof (its type too).",
+          dict({"type": ROOF_TYPE}, **ROOF)),
     # environment
     _tool("create_terrain", "Create the terrain",
           "A new terrain (README section 14), with the default values for what is not given: "

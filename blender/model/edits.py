@@ -821,9 +821,10 @@ def _roof_text(roof: Roof) -> str:
 
 def create_roof(h: House, type: str = "gable", pitch: float = 35.0, overhang: float = 0.5,
                 thickness: float = 0.15, ridge_axis: str = "auto") -> str:
-    """A new roof over the whole house (only gable roofs exist yet: README section 12)."""
+    """A new roof over the whole house: gable (a gable per wing; the classic one on a rectangle),
+    hip or flat, over any plan (blender/model/roofs.py)."""
     if type not in Roof.SUPPORTED:
-        raise ValueError("only %s roofs exist yet, not %s" % (", ".join(Roof.SUPPORTED), type))
+        raise ValueError("the roofs are %s, not %s" % (", ".join(Roof.SUPPORTED), type))
     values = _roof_values(pitch, overhang, thickness, ridge_axis)
     h.roof = Roof(type=type, material=h.roof.material, **values)
     return _roof_text(h.roof)
@@ -832,7 +833,7 @@ def create_roof(h: House, type: str = "gable", pitch: float = 35.0, overhang: fl
 def modify_roof(h: House, type: Optional[str] = None, pitch=None, overhang=None, thickness=None,
                 ridge_axis=None) -> Optional[str]:
     if type is not None and type not in Roof.SUPPORTED:
-        raise ValueError("only %s roofs exist yet, not %s" % (", ".join(Roof.SUPPORTED), type))
+        raise ValueError("the roofs are %s, not %s" % (", ".join(Roof.SUPPORTED), type))
     values = _roof_values(pitch, overhang, thickness, ridge_axis)
     if type is not None:
         values["type"] = type

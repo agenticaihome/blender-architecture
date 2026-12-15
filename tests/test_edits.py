@@ -209,7 +209,8 @@ def test_roof():
     h, text = run(h, edits.modify_roof, overhang=0.9, ridge_axis="y")
     assert text == "gable roof, pitch 45, overhang 0.9 m, ridge y"
     assert run(h, edits.modify_roof, pitch=45)[1] is None
-    for kwargs, message in ((dict(type="hip"), "only gable"), (dict(pitch=80), "10 to 60"),
+    assert run(h, edits.modify_roof, type="hip")[0].roof.type == "hip"  # any roof (FREE_FORM.md)
+    for kwargs, message in ((dict(type="tower"), "the roofs are"), (dict(pitch=80), "10 to 60"),
                             (dict(overhang=3), "0 to 2")):
         with pytest.raises(ValueError, match=message):
             run(h, edits.create_roof, **kwargs)

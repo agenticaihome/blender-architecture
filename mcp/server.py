@@ -46,7 +46,8 @@ for path in (os.path.join(REPO, "service"), REPO):
 
 from app import commands, intents, tools  # noqa: E402
 from blender import live  # noqa: E402
-from blender.environment import layout  # noqa: E402  (pure Python: where the path and trees are)
+from blender.environment import layout  # noqa: E402
+from blender.model import roofs  # noqa: E402  (pure Python: the roof of any plan)  (pure Python: where the path and trees are)
 from blender.model import House, construction, edits  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
@@ -288,7 +289,10 @@ class HouseSession:
             "trees": [{k: round(float(t[k]), 3) if k != "kind" else t[k]
                        for k in ("kind", "x", "y", "scale", "rotation")} for t in ground.trees()],
             "path": [[round(x, 3), round(y, 3)] for x, y in ground.path],
-            "pad": [round(v, 3) for v in ground.pad], "garden": round(ground.garden, 3)})
+            "pad": [round(v, 3) for v in ground.pad], "garden": round(ground.garden, 3),
+            # the roof of any plan (straight skeleton, blender/model/roofs.py): the view draws
+            # these faces instead of computing a roof itself
+            "roof": roofs.geometry(self.house).to_dict()})
         return data
 
     def state(self, changes=None):

@@ -133,6 +133,18 @@ def _overlap(a, b) -> float:
     return geom2d.overlap_area(a.points, b.points)  # polygon rooms
 
 
+def _area(pts) -> float:
+    from ..model import geom2d
+
+    return geom2d.area(pts)
+
+
+def geom_centroid(pts):
+    from ..model import geom2d
+
+    return geom2d.centroid(pts)
+
+
 def azimuth(floor, wall) -> float:
     """Model azimuth (degrees clockwise from +y) of the outside of an exterior wall: its normal,
     any angle (0 north, 90 east...; the compass sides give SIDE_AZIMUTH)."""
@@ -241,6 +253,29 @@ def envelope(h) -> Envelope:
                                         "HZ", tilt=0.0, level=above.level))
     # the pitched roof over the top floor and its two gable ends
     top = floors[-1]
+    from ..model import roofs  # any plan and roof type (docs/FREE_FORM.md)
+
+    if not roofs.is_legacy(h):
+        geo = roofs.geometry(h, overhang=0.0)  # cut at the wall line
+        flat = h.roof.type == "flat"
+        slope_area = sum(f.area for f in geo.slopes)
+        env.surfaces.append(Surface("roof", "roof", slope_area, u_roof, "HZ",
+                                    tilt=0.0 if flat else float(h.roof.pitch), level=top.level))
+        for face in geo.gables:
+            nx, ny, _ = face.normal
+            env.surfaces.append(Surface("gable", "exterior_wall", face.area, u_wall,
+                                        orientation(math.degrees(math.atan2(nx, ny)) % 360.0 + north),
+                                        level=top.level))
+        for face in geo.slopes:  # the attic: the volume under each roof plane
+            pts = [(x, y) for x, y, _ in face.points]
+            cx, cy = geom_centroid(pts)
+            nx, ny, nz = face.normal
+            px, py, pz = face.points[0]
+            z = pz - (nx * (cx - px) + ny * (cy - py)) / nz if abs(nz) > 1e-9 else pz
+            env.volume += abs(_area(pts)) * max(0.0, z - geo.eave)
+        env.bedrooms = sum(1 for f in floors for r in f.rooms
+                           if re.match(r"(?i)(bedroom|dormitorio|habitacion|habitación|cuarto)", r.name))
+        return env
     x0, y0, x1, y1 = h.footprint()
     width, depth = x1 - x0, y1 - y0
     pitch = math.radians(float(h.roof.pitch))

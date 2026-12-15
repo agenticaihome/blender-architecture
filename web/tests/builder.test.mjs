@@ -29,8 +29,15 @@ test("the walls are derived from the rooms as in Python (ids, ends, owners, thic
   }
 });
 
-test("the roof is the Python roof (ridge height over the footprint)", () => {
-  for (const [name, fx] of Object.entries(fixtures)) assert.ok(close(M.roof(fx.house).rise, fx.roof_height), name);
+test("the roof is the Python roof (ridge height over the footprint; any plan: the server's faces)", () => {
+  for (const [name, fx] of Object.entries(fixtures)) {
+    if (fx.roof.legacy) assert.ok(close(M.roof(fx.house).rise, fx.roof_height), name);
+    else {
+      const out = buildHouse(fx.house, { roof: fx.roof });
+      const top = Math.max(...out.roof.faces.flatMap((f) => f.points.map((p) => p[2])));
+      assert.ok(close(top - fx.roof.eave, fx.roof_height, 1e-3), name);
+    }
+  }
 });
 
 test("snap: to a room edge within reach, else to the grid", () => {
@@ -133,9 +140,10 @@ test("pick: the ray finds the roof, a wall, a window, a floor, the ground", () =
 
 test("the mesh: every material of the house, finite triangles, holes for the openings", () => {
   for (const [name, fx] of Object.entries(fixtures)) {
-    const env = { trees: [{ kind: "tree_round", x: -5, y: -5, scale: 1, rotation: 0 }], path: [[5, -1.2], [5, -12]], pad: [-1.2, -1.2, 11.2, 9.2], garden: 12 };
+    const env = { trees: [{ kind: "tree_round", x: -5, y: -5, scale: 1, rotation: 0 }], path: [[5, -1.2], [5, -12]], pad: [-1.2, -1.2, 11.2, 9.2], garden: 12, roof: fx.roof };
     const out = buildHouse(fx.house, env);
-    for (const need of ["floor", "roof", "ridge", "glass", "frame", "ground", "pad", "path", "pathstone", look(fx.house).wall]) assert.ok(out.parts[need], `${name} ${need}`);
+    const windows = fx.house.floors.some((f) => f.windows.length);
+    for (const need of ["floor", "roof", "ridge", "ground", "pad", "path", "pathstone", look(fx.house).wall, ...(windows ? ["glass", "frame"] : [])]) assert.ok(out.parts[need], `${name} ${need}`);
     for (const [mat, p] of Object.entries(out.parts)) {
       assert.equal(p.positions.length % 9, 0, `${name} ${mat}`);
       assert.equal(p.positions.length, p.normals.length);
@@ -175,4 +183,44 @@ test("boxEdges: 12 edges in three.js axes", () => {
   const e = boxEdges([0, 0, 0], [1, 2, 3]);
   assert.equal(e.length, 12 * 2 * 3);
   assert.deepEqual(e.slice(0, 6), [0, 0, -0, 1, 0, -0]);
+});
+
+test("polygon rooms (docs/FREE_FORM.md): angled walls picked in their own frame, polygon floors, outward", () => {
+  const fx = fixtures.polygons;
+  const f = M.floorAt(fx.house, 0);
+  const bay = M.deriveWalls(f).find((w) => w.id === "L0_mirador:e0");  // (12, 0) -> (14, 1.5)
+  assert.ok(close(bay.length, 2.5));
+  const [nx, ny] = M.outward(bay, f);
+  assert.ok(close(nx, 0.6) && close(ny, -0.8), `${nx} ${ny}`);
+  // a ray from outside the bay towards the middle of its angled wall hits that wall
+  const mid = M.wallPoint(bay, 0.6);
+  const hit = M.pick(fx.house, [mid[0] + nx * 10, mid[1] + ny * 10, 1.0], [-nx, -ny, 0], null, { roofOn: false });
+  assert.equal(hit.wall.id, "L0_mirador:e0");
+  assert.ok(close(hit.u, 0.6, 0.2));
+  // from above, the point of a polygon room is that room (not its box)
+  const rincon = f.rooms.find((r) => r.name === "rincon");
+  const inRincon = [6, 0.5];  // under the cut from (0, 1) to (7, 5): rincon is on its right
+  assert.ok(M.inside(rincon.points, ...inRincon));
+  const down = M.pick(fx.house, [inRincon[0], inRincon[1], 30], [0, 0, -1], null, { roofOn: false });
+  assert.equal(down.kind, "room");
+  assert.equal(down.room.name, "rincon");
+  // the mesh has the polygon floors (triangles inside the room)
+  const out = buildHouse(fx.house, null, { roof: false, ground: false });
+  assert.ok(out.parts.floor.positions.length > 0);
+});
+
+test("any roof: faces from the server, picked, previewed at another pitch", () => {
+  const fx = fixtures.hip_ell;
+  assert.equal(fx.roof.type, "hip");
+  assert.ok(!fx.roof.legacy && fx.roof.faces.every((f) => f.kind === "slope"));
+  const t = M.rayFaces(fx.roof.faces, [5, 4, 50], [0, 0, -1]);
+  assert.ok(t !== null && 50 - t > fx.roof.eave);
+  const hit = M.pick(fx.house, [5, 4, 50], [0, 0, -1], null, { roofFaces: fx.roof });
+  assert.equal(hit.kind, "roof");
+  const steeper = buildHouse(fx.house, { roof: fx.roof }, { pitch: fx.house.roof.pitch + 10 });
+  const flat = buildHouse(fx.house, { roof: fx.roof });
+  assert.ok(steeper.box[1][2] > flat.box[1][2] + 0.3);
+  // L-shaped gable: the polygons fixture has gable faces (vertical) -> gable walls in the mesh
+  const gable = fixtures.polygons.roof;
+  if (!gable.legacy) assert.ok(gable.faces.some((f) => f.kind === "gable"));
 });

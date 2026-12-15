@@ -108,8 +108,8 @@ def test_house_without_floors_rejected():
 
 def test_unsupported_roof_type_rejected():
     house = House.simple(width=10, depth=8)
-    house.roof = Roof(type="hip")
-    with pytest.raises(ValidationError, match="not supported yet"):
+    house.roof = Roof(type="tower")  # gable, hip and flat exist (docs/FREE_FORM.md)
+    with pytest.raises(ValidationError, match="not supported"):
         house.validate()
 
 

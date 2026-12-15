@@ -103,7 +103,12 @@ def generate_house(
         tag(slabs, timeline.floor_target(storey.level), storey.level)
         created["floors"].extend(slabs)
 
-        for w in storey.walls(base_z=base_z):
+        storey_walls = storey.walls(base_z=base_z)
+        for post in wall_mod.corner_posts(storey, storey_walls, base_z=base_z, coll=walls_coll,
+                                          material=wall_material, style=style):
+            tag([post], timeline.wall_target(post["aig_wall_id"]), storey.level)
+            created["walls"].append(post)
+        for w in storey_walls:
             openings = storey.openings_for(w.id)
             created["walls"].append(
                 wall_mod.build_wall(

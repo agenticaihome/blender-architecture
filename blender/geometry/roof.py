@@ -39,6 +39,11 @@ def build_roof(
     coll = coll or common.get_subcollection("Roof")
     style = getattr(house, "style", None)
     roof = house.roof
+    from ..model import roofs as roofs_mod  # pure Python: the roof of any plan
+
+    geo = roofs_mod.geometry(house)
+    if not geo.legacy:  # hip, flat, or a gable roof over a plan that is not one rectangle
+        return _build_faces(house, geo, coll, tiles, style)
     x0, y0, x1, y1 = house.footprint()
     width = x1 - x0
     depth = y1 - y0
@@ -235,3 +240,113 @@ def _timber_frame(bm, face_x, side, half_span, eave_z, ridge_z) -> None:
         beam(y, eave_z + BEAM_W, y, height_at(y) - inset * 1.3)
         beam(sign * (queen - BEAM_W * 0.4), eave_z + BEAM_W * 1.1,
              sign * BEAM_W * 0.6, eave_z + rise * 0.55, BEAM_W * 0.8)
+
+
+# ---------------------------------------------------------------------------
+# any plan: the faces of blender/model/roofs.py (docs/FREE_FORM.md)
+# ---------------------------------------------------------------------------
+
+
+def _build_faces(house, geo, coll, tiles: bool, style) -> List["bpy.types.Object"]:
+    """One slab per roof plane (the deck, tiles on it), a gable wall per gable face, a cap on
+    every ridge, hip and valley; a flat roof is one slab. Same object kinds as the gable roof
+    (``roof_slab`` / ``roof_gable`` / ``roof_ridge``), so the animation finds them."""
+    roof = house.roof
+    thickness = float(roof.thickness)
+    objects: List["bpy.types.Object"] = []
+    top_floor = max(house.floors, key=lambda f: f.level)
+    gable_t = float(top_floor.wall_thickness)
+    for k, face in enumerate(geo.faces):
+        pts = [Vector(p) for p in face.points]
+        if face.kind == "gable":
+            nx, ny, _ = face.normal
+            half = Vector((nx, ny, 0.0)) * (gable_t / 2.0)
+            bm = bmesh.new()
+            outer = [bm.verts.new(p + half) for p in pts]
+            inner = [bm.verts.new(p - half) for p in pts]
+            bm.faces.new(outer)
+            bm.faces.new(list(reversed(inner)))
+            for i in range(len(pts)):
+                j = (i + 1) % len(pts)
+                bm.faces.new((outer[i], inner[i], inner[j], outer[j]))
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            obj = common.new_mesh_object("AIG_roof_gable_%d" % k, bm, coll)
+            palette.assign(obj, "PLASTER", style)
+            common.shade_flat(obj)
+            obj["aig_type"] = "roof_gable"
+            objects.append(obj)
+            continue
+        bm = bmesh.new()
+        verts = [bm.verts.new(p) for p in pts]
+        bface = bm.faces.new(verts)
+        bm.normal_update()
+        normal = bface.normal.copy()
+        if normal.z < 0:
+            bmesh.ops.reverse_faces(bm, faces=[bface])
+            bm.normal_update()
+            normal = bface.normal.copy()
+        result = bmesh.ops.extrude_face_region(bm, geom=[bface])
+        moved = [v for v in result["geom"] if isinstance(v, bmesh.types.BMVert)]
+        bmesh.ops.translate(bm, vec=normal * thickness, verts=moved)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        obj = common.new_mesh_object("AIG_roof_slab_%d" % k, bm, coll)
+        palette.assign(obj, "WOOD" if face.kind == "slope" else "MORTAR", style)
+        common.shade_flat(obj)
+        obj["aig_type"] = "roof_slab"
+        obj["aig_slab_side"] = k
+        if tiles and face.kind == "slope":
+            _tile_face(obj, pts, normal, thickness, roof.material, style, k)
+        objects.append(obj)
+    if tiles:
+        for k, (a, b) in enumerate(geo.ridges):
+            cap = _cap(Vector(a), Vector(b), thickness, roof, style, coll, k)
+            if cap is not None:
+                objects.append(cap)
+    ridge_z = max([p[2] for f in geo.faces for p in f.points] or [geo.eave])
+    for obj in objects:
+        obj["aig_ridge_z"] = ridge_z
+        obj["aig_eave_z"] = geo.eave
+    return objects
+
+
+def _tile_face(slab, pts, normal, thickness, material, style, k) -> None:
+    """Tiles on one roof plane: rows along its eave (the first edge of the face), from the eave up;
+    the rows cover the box of the face and the tiles off the slab are dropped (Clip)."""
+    up = normal.normalized()
+    along = (pts[1] - pts[0]).normalized()
+    down = up.cross(along).normalized()
+    if down.z > 0:
+        down = -down
+    if along.cross(down).dot(up) < 0:  # keep (along, down, up) right-handed
+        along = -along
+    us = [(p - pts[0]).dot(along) for p in pts]
+    vs = [(p - pts[0]).dot(down) for p in pts]
+    origin = pts[0] + along * min(us) + down * min(vs) + up * thickness
+    frame = Matrix((along, down, up)).transposed()
+    roof_mat.add_tiles(
+        slab, palette.get_or_create(material, style), origin=origin, along=along, down=down,
+        up=up, rotation=frame.to_euler(), width=max(us) - min(us), slope=max(vs) - min(vs),
+        seed=11 + 12 * k, clip=True,
+    )
+
+
+def _cap(a, b, thickness, roof, style, coll, k):
+    """A rounded cap along a ridge, hip or valley (from a to b, on top of the slabs)."""
+    length = (b - a).length
+    if length < 0.05:
+        return None
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=12, radius1=RIDGE_R,
+                          radius2=RIDGE_R, depth=length + 0.04)
+    direction = (b - a).normalized()
+    turn = Vector((0.0, 0.0, 1.0)).rotation_difference(direction).to_matrix()
+    bmesh.ops.rotate(bm, cent=Vector(), matrix=turn, verts=bm.verts)
+    angle = math.radians(float(roof.pitch))
+    lift = thickness / max(0.2, math.cos(angle)) - 0.01
+    bmesh.ops.translate(bm, vec=(a + b) / 2.0 + Vector((0.0, 0.0, lift)), verts=bm.verts)
+    obj = common.new_mesh_object("AIG_roof_ridge_%d" % k, bm, coll)
+    palette.assign(obj, "ROOF_RIDGE", style)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    obj["aig_type"] = "roof_ridge"
+    return obj

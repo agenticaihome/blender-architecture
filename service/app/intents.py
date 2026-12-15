@@ -361,9 +361,9 @@ class RuleParser(Parser):
             if re.search(pattern, low):
                 u.study = study
                 break
-        if re.search(r"\b(flat|plano|hip|cuatro aguas|tower|torre)\b", low):
-            u.notes.append(("Only a gable roof exists for now (hip and flat roofs come later).",
-                            "De momento solo hay tejado a dos aguas (a cuatro aguas y plano llegan después)."))
+        if re.search(r"\b(tower|torre)\b", low):
+            u.notes.append(("Towers do not exist yet (roofs: gable, hip, flat).",
+                            "Las torres no existen todavía (tejados: a dos aguas, a cuatro aguas, plano)."))
 
     # -- the clauses --------------------------------------------------------------------------
 
@@ -755,6 +755,15 @@ class RuleParser(Parser):
         overhang = value_after(c, r"overhang|eaves|alero|aleros|voladizo")
         if overhang is not None:
             slots["overhang"] = overhang
+        # the type of roof: "tejado a cuatro aguas", "flat roof", "tejado a dos aguas"
+        m = c.take(r"\b(?:(?:un |el |a |the )?(?:tejado|cubierta|roof)\s+)?(a cuatro aguas|cuatro aguas|hip(?:ped)?|"
+                   r"plan[oa]|flat|a dos aguas|dos aguas|gable)(?:\s+(?:roof|tejado))?\b")
+        if m and (re.search(r"tejado|cubierta|roof|aguas|hip|gable", m.group(0))):
+            kind = m.group(1)
+            slots["type"] = ("hip" if re.search(r"cuatro|hip", kind) else
+                             "flat" if re.search(r"plan|flat", kind) else "gable")
+            if slots["type"] == h.roof.type and len(slots) == 1:
+                slots = {}
         if slots:
             add("modify_roof", **slots)
         c.take(r"\b(?:tejado a dos aguas|a dos aguas|gable roof|gable)\b")

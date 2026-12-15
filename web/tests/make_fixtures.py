@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
 
-from blender.model import House, edits  # noqa: E402
+from blender.model import House, edits, roofs  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "houses.json")
 
@@ -36,6 +36,19 @@ def houses():
     edits.create_room(two, name="porch", side="west", width=3, depth=7)
     edits.snap(two)
     out["two_floors_west"] = two
+    # polygon rooms and angled walls (docs/FREE_FORM.md)
+    bay = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    edits.create_room(bay, name="mirador", points=[[12, 0], [14, 1.5], [14, 4.5], [12, 6]])
+    edits.add_window(bay, wall="L0_mirador:e0", position=0.5, size="small")
+    edits.create_wall(bay, "salon", start=[0, 1], end=[7, 5], name="rincon")
+    edits.snap(bay)
+    out["polygons"] = bay
+    ell = House.simple(width=10, depth=8)
+    edits.create_room(ell, name="wing", points=[[10, 0], [14, 0], [14, 10], [10, 10]])
+    edits.create_room(ell, name="tri", points=[[0, 8], [10, 8], [5, 11]])
+    edits.modify_roof(ell, type="hip")
+    edits.snap(ell)
+    out["hip_ell"] = ell
     return out
 
 
@@ -47,7 +60,8 @@ def build():
                   "end": [round(v, 5) for v in w.end], "rooms": list(w.rooms), "exterior": w.exterior,
                   "thickness": round(w.thickness, 5), "base": round(w.base_z, 5)}
                  for w in house.all_walls()]
-        data[name] = {"house": house.to_dict(), "walls": walls, "roof_height": round(house.roof_height(), 5)}
+        data[name] = {"house": house.to_dict(), "walls": walls, "roof_height": round(house.roof_height(), 5),
+                      "roof": roofs.geometry(house).to_dict()}
     return data
 
 

@@ -72,19 +72,48 @@ class Parts {
     const bottom = q.map(([u, v]) => corner(u, v, z0)), top = q.map(([u, v]) => corner(u, v, z1));
     this.solid(mat, [bottom, top, ...q.map((_, i) => [bottom[i], bottom[(i + 1) % 4], top[(i + 1) % 4], top[i]])]);
   }
+  // A vertical prism over a (counter-clockwise, maybe concave) polygon: ear-clipped caps.
+  prism(mat, pts, z0, z1) {
+    for (const [a, b, c] of earClip(pts)) {
+      this.poly(mat, [[...a, z1], [...b, z1], [...c, z1]]);
+      this.poly(mat, [[...c, z0], [...b, z0], [...a, z0]]);
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      this.poly(mat, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]]);
+    }
+  }
+  // A planar polygon of any shape (model coordinates): ear-clipped, facing where its winding says.
+  face(mat, pts3, uvf = null) {
+    const n = newell(pts3);
+    const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+    const [i, j] = az >= ax && az >= ay ? [0, 1] : ax >= ay ? [1, 2] : [0, 2];
+    for (const tri of earClip(pts3.map((p, k) => [p[i], p[j], k]))) {
+      let t3 = tri.map((q) => pts3[q[2]]);
+      const m = newell(t3);
+      if (m[0] * n[0] + m[1] * n[1] + m[2] * n[2] < 0) t3 = t3.reverse();
+      this.poly(mat, t3, null, uvf);
+    }
+  }
   // Two quads (bottom and top) of the same 4 corners order -> a slab with 6 faces.
   slab(mat, bottom, top, uvf = null) {
     this.solid(mat, [bottom, top, ...bottom.map((_, i) => [bottom[i], bottom[(i + 1) % 4], top[(i + 1) % 4], top[i]])], uvf);
   }
   // A box in the frame of a wall: u along the wall, v across it (outward +), z up.
+  // Any angle (polygon rooms): u from the wall's start along it, v along w.nrm.
   wallBox(mat, w, u0, u1, v0, v1, z0, z1) {
-    if (w.orient === "H") {
-      const s = w.dir;  // +1: v grows to +y (north)
-      this.box(mat, [w.lo + u0, w.fixed + Math.min(v0 * s, v1 * s), z0], [w.lo + u1, w.fixed + Math.max(v0 * s, v1 * s), z1]);
-    } else {
-      const s = w.dir;
-      this.box(mat, [w.fixed + Math.min(v0 * s, v1 * s), w.lo + u0, z0], [w.fixed + Math.max(v0 * s, v1 * s), w.lo + u1, z1]);
+    if (u1 - u0 < 1e-6 || Math.abs(v1 - v0) < 1e-6 || z1 - z0 < 1e-6) return;
+    const [ux, uy] = w.u, [nx, ny] = w.nrm;
+    if ((ux === 0 || uy === 0) && (nx === 0 || ny === 0)) {  // axis-aligned: a plain box
+      const xs = [w.start[0] + ux * u0 + nx * v0, w.start[0] + ux * u1 + nx * v1];
+      const ys = [w.start[1] + uy * u0 + ny * v0, w.start[1] + uy * u1 + ny * v1];
+      this.box(mat, [Math.min(...xs), Math.min(...ys), z0], [Math.max(...xs), Math.max(...ys), z1]);
+      return;
     }
+    const c = (u, v, z) => [w.start[0] + ux * u + nx * v, w.start[1] + uy * u + ny * v, z];
+    const b = [c(u0, v0, z0), c(u1, v0, z0), c(u1, v1, z0), c(u0, v1, z0)];
+    const t = [c(u0, v0, z1), c(u1, v0, z1), c(u1, v1, z1), c(u0, v1, z1)];
+    this.solid(mat, [b, t, ...b.map((_, i) => [b[i], b[(i + 1) % 4], t[(i + 1) % 4], t[i]])]);
   }
   arrays() {
     const out = {};
@@ -93,6 +122,45 @@ class Parts {
     }
     return out;
   }
+}
+
+function newell(pts) {
+  const n = [0, 0, 0];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+    n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+    n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  const l = Math.hypot(...n) || 1;
+  return n.map((v) => v / l);
+}
+
+function area2(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; s += a[0] * b[1] - b[0] * a[1]; }
+  return s / 2;
+}
+
+// Ear clipping of a simple counter-clockwise polygon [[x, y]...] -> triangles (the same points).
+export function earClip(poly) {
+  const pts = area2(poly) < 0 ? [...poly].reverse() : [...poly];
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const inTri = (p, a, b, c) => cross(a, b, p) > 1e-12 && cross(b, c, p) > 1e-12 && cross(c, a, p) > 1e-12;
+  const idx = pts.map((_, i) => i), out = [];
+  let guard = 0;
+  while (idx.length > 3 && guard++ < 5000) {
+    let cut = false;
+    for (let k = 0; k < idx.length; k++) {
+      const a = pts[idx[(k + idx.length - 1) % idx.length]], b = pts[idx[k]], c = pts[idx[(k + 1) % idx.length]];
+      if (cross(a, b, c) <= 1e-12) continue;
+      if (idx.some((j) => ![a, b, c].includes(pts[j]) && inTri(pts[j], a, b, c))) continue;
+      out.push([a, b, c]); idx.splice(k, 1); cut = true; break;
+    }
+    if (!cut) { out.push([pts[idx[idx.length - 1]], pts[idx[0]], pts[idx[1]]]); idx.splice(0, 1); }
+  }
+  if (idx.length === 3) out.push(idx.map((i) => pts[i]));
+  return out;
 }
 
 function centroid(pts) {
@@ -127,16 +195,20 @@ export function buildHouse(house, env = null, options = {}) {
   const ghost = (level) => only !== null && level < only;
   const walls = allWalls(house).filter((w) => !above(w.level));
   for (const w of walls) {
-    const n = w.exterior ? outward(w) : [0, 0];
-    w.dir = w.orient === "H" ? (n[1] || 1) : (n[0] || 1);
+    const f = house.floors.find((fl) => fl.level === w.level);
+    w.u = [(w.end[0] - w.start[0]) / w.length, (w.end[1] - w.start[1]) / w.length];
+    // v grows outwards (an interior wall: north for H, east for V, its left when angled)
+    w.nrm = w.exterior ? outward(w, f) : w.orient === "H" ? [0, 1] : w.orient === "V" ? [1, 0] : [-w.u[1], w.u[0]];
   }
   // floors: one slab per room, the ground floor a little over the ground
   for (const f of floors(house)) {
     if (above(f.level)) continue;
     const z = baseZ(house, f.level);
     for (const r of f.rooms) {
+      const mat = ghost(f.level) ? "ghost" : "floor";
+      if (r.points) { P.prism(mat, r.points, z - (f.level ? 0.2 : 0.25), z + 0.02); continue; }  // a polygon room
       const [x0, y0, x1, y1] = bounds(r);
-      P.box(ghost(f.level) ? "ghost" : "floor", [x0, y0, z - (f.level ? 0.2 : 0.25)], [x1, y1, z + 0.02]);
+      P.box(mat, [x0, y0, z - (f.level ? 0.2 : 0.25)], [x1, y1, z + 0.02]);
     }
   }
   // walls, with the holes of their openings
@@ -163,11 +235,17 @@ export function buildHouse(house, env = null, options = {}) {
     P.wallBox(mat, w, u, w.length + h, -h, h, z0, z1);
     plinth(u === -h ? -h - 0.03 : u, w.length + h + 0.03);
   }
-  if (house.floors.length && options.roof !== false && only === null) roofOf(P, L, house);  // off: see inside
+  // the roof: the faces the server sends (blender/model/roofs.py: any plan, gable / hip / flat),
+  // or the gable roof of always over a rectangle
+  const faces = env && env.roof && !env.roof.legacy ? scaledRoof(env.roof, house, options.pitch) : null;
+  if (house.floors.length && options.roof !== false && only === null) {  // off: see inside
+    if (faces) roofFaces(P, L, house, faces); else roofOf(P, L, house);
+  }
   if (options.ground !== false) ground(P, house, env);
   const rf = house.floors.length ? roof(house) : null;
-  const top = rf ? rf.eave + rf.rise + rf.thickness : totalHeight(house);
-  return { parts: P.arrays(), trees: (env && env.trees) || [], walls,
+  let top = rf ? rf.eave + rf.rise + rf.thickness : totalHeight(house);
+  if (faces) top = Math.max(...faces.faces.flatMap((f) => f.points.map((p) => p[2]))) + house.roof.thickness;
+  return { parts: P.arrays(), trees: (env && env.trees) || [], walls, roof: faces,
            box: rf ? [[rf.x0, rf.y0, 0], [rf.x1, rf.y1, top]] : [[0, 0, 0], [house.house.width, house.house.depth, top]] };
 }
 
@@ -235,6 +313,56 @@ function roofOf(P, L, house) {
     const tri = (d) => [X(a + d, c0 - t, r.eave), X(a + d, c1 + t, r.eave), X(a + d, cm, zr + 0.02)];
     const p = tri(-t), q = tri(t);
     P.solid(L.gable, [p, q, [p[0], p[1], q[1], q[0]], [p[1], p[2], q[2], q[1]], [p[2], p[0], q[0], q[2]]]);
+  }
+}
+
+// The roof faces of the server, with the pitch of ``house`` (a pitch drag previews by scaling
+// the heights over the wall top: z = eave + t * tan(pitch)).
+export function scaledRoof(geo, house, pitch = null) {
+  const from = house.roof.pitch, to = pitch ?? house.roof.pitch;
+  const k = geo.type === "flat" ? 1 : Math.tan((to * Math.PI) / 180) / Math.tan(((geo.pitch ?? from) * Math.PI) / 180);
+  const z = (p) => [p[0], p[1], geo.eave + (p[2] - geo.eave) * k];
+  return { ...geo, faces: geo.faces.map((f) => ({ ...f, points: f.points.map(z) })), ridges: (geo.ridges || []).map(([a, b]) => [z(a), z(b)]) };
+}
+
+// Any roof from its faces: a deck slab per plane with the rows of tiles along its eave (the first
+// edge of the face), a gable wall per gable face, a cap on every ridge, hip and valley.
+function roofFaces(P, L, house, geo) {
+  const th = house.roof.thickness;
+  const t = Math.max(...house.floors.map((f) => f.wall_thickness)) / 2;
+  for (const f of geo.faces) {
+    const pts = f.points;
+    const n = newell(pts);
+    if (f.kind === "gable") {
+      const off = (s) => pts.map(([x, y, z]) => [x + n[0] * t * s, y + n[1] * t * s, z]);
+      const a = off(1), b = off(-1);
+      P.solid(L.gable, [a, b, ...a.map((_, i) => [a[i], a[(i + 1) % a.length], b[(i + 1) % a.length], b[i]])]);
+      continue;
+    }
+    const up = n[2] < 0 ? n.map((v) => -v) : n;
+    const top = pts.map(([x, y, z]) => [x + up[0] * th, y + up[1] * th, z + up[2] * th]);
+    const mat = f.kind === "flat" ? "plinth" : "roof";
+    const p0 = pts[0], e = [pts[1][0] - p0[0], pts[1][1] - p0[1], pts[1][2] - p0[2]];
+    const el = Math.hypot(...e) || 1, along = e.map((v) => v / el);
+    const down = [up[1] * along[2] - up[2] * along[1], up[2] * along[0] - up[0] * along[2], up[0] * along[1] - up[1] * along[0]];
+    const uv = (q) => { const d = [q[0] - p0[0], q[1] - p0[1], q[2] - p0[2]]; return [d[0] * along[0] + d[1] * along[1] + d[2] * along[2], Math.abs(d[0] * down[0] + d[1] * down[1] + d[2] * down[2])]; };
+    const ccwUp = newell(top)[2] >= 0;
+    P.face(mat, ccwUp ? top : [...top].reverse(), uv);
+    P.face(mat === "roof" ? "timber" : mat, ccwUp ? [...pts].reverse() : pts);
+    for (let i = 0; i < pts.length; i++) {
+      const j = (i + 1) % pts.length;
+      P.poly(mat === "roof" ? "timber" : mat, [pts[i], pts[j], top[j], top[i]], centroid(pts.concat(top)));
+    }
+  }
+  const pitch = (house.roof.pitch * Math.PI) / 180;
+  const lift = th / Math.max(0.2, Math.cos(pitch));
+  for (const [a, b] of geo.ridges || []) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz);
+    if (len < 0.05) continue;
+    const hl = Math.hypot(dx, dy) || 1, sx = -dy / hl * 0.16, sy = dx / hl * 0.16;
+    const sec = (p) => [[p[0] - sx, p[1] - sy, p[2] + lift - 0.05], [p[0], p[1], p[2] + lift + 0.09], [p[0] + sx, p[1] + sy, p[2] + lift - 0.05]];
+    const A = sec(a), B = sec(b);
+    P.solid("ridge", [A, B, [A[0], A[1], B[1], B[0]], [A[1], A[2], B[2], B[1]], [A[2], A[0], B[0], B[2]]]);
   }
 }
 

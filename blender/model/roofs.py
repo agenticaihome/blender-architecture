@@ -363,9 +363,11 @@ class RoofGeometry:
     ridges: List[Tuple[P3, P3]] = field(default_factory=list)  # ridges, hips, valleys
     legacy: bool = False  # the gable roof of a rectangle: built by the old code
     top: float = 0.0  # highest z
+    pitch: float = 0.0
 
     def to_dict(self) -> Dict:
         return {"type": self.type, "legacy": self.legacy, "eave": round(self.eave, 4),
+                "pitch": round(self.pitch, 4),
                 "top": round(self.top, 4),
                 "outline": [[round(x, 4), round(y, 4)] for x, y in self.outline],
                 "faces": [f.to_dict() for f in self.faces],
@@ -405,7 +407,7 @@ def geometry(house, overhang: Optional[float] = None) -> RoofGeometry:
     eave = float(house.total_height)
     ov = float(roof.overhang) if overhang is None else float(overhang)
     tan = math.tan(math.radians(float(roof.pitch)))
-    geo = RoofGeometry(type=roof.type, outline=poly, eave=eave)
+    geo = RoofGeometry(type=roof.type, outline=poly, eave=eave, pitch=float(roof.pitch))
     if roof.type == "flat":
         sk = skeleton(poly)
         pts = [(x - vx * ov, y - vy * ov, eave) for (x, y), (vx, vy) in zip(sk.polygon, sk.speed)]

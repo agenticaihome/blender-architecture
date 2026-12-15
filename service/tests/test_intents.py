@@ -166,7 +166,10 @@ def test_other_wishes_and_whole_messages():
     u = understand('{"action": "add_door", "room": "cocina"}', EN)
     assert u.commands == [{"action": "add_door", "room": "cocina"}]
     u = understand("flat roof please", EN)
-    assert "gable" in u.notes[0][0]
+    assert u.commands == [{"action": "modify_roof", "type": "flat"}]
+    assert understand("tejado a cuatro aguas", ES).commands == [{"action": "modify_roof", "type": "hip"}]
+    assert understand("pon un tejado plano", ES).commands == [{"action": "modify_roof", "type": "flat"}]
+    assert understand("haz un tejado con torre", ES).notes
 
 
 def test_understanding_to_dict_is_json():

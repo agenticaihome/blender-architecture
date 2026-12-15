@@ -71,41 +71,112 @@ function thicknessOf(floor, owners) {
   return floor.wall_thickness;
 }
 
-// Floor.walls of blender/model/house.py: the edges of the rooms, grouped by line, split at every
-// end point of the line, identical pieces merged into one wall with two owners; the same ids.
+// The corners of a room, counter-clockwise: its ``points`` (a polygon room, docs/FREE_FORM.md) or
+// the 4 corners of its rectangle from the south-west one (Room.points).
+export function corners(room) {
+  if (room.points) return room.points.map(([x, y]) => [x, y]);
+  const [x0, y0, x1, y1] = bounds(room);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
+// Room.segments: [side, start, end] per edge; a rectangle's compass sides, a polygon's edges in
+// order (an axis-aligned one by the compass side it is, an angled one "e<i>").
+export function segments(room) {
+  if (!room.points) {
+    const [x0, y0, x1, y1] = bounds(room);
+    return [["south", [x0, y0], [x1, y0]], ["north", [x0, y1], [x1, y1]],
+            ["west", [x0, y0], [x0, y1]], ["east", [x1, y0], [x1, y1]]];
+  }
+  const p = room.points;
+  return p.map((a, i) => {
+    const b = p[(i + 1) % p.length], dx = b[0] - a[0], dy = b[1] - a[1];
+    const side = Math.abs(dy) <= 1e-9 ? (dx > 0 ? "south" : "north") : Math.abs(dx) <= 1e-9 ? (dy > 0 ? "east" : "west") : `e${i}`;
+    return [side, a, b];
+  });
+}
+
+const PI6 = Math.round(Math.PI * 1e6) / 1e6;
+// house._line_key: the line of an edge and the edge's interval on it.
+function lineKey(p, q) {
+  const [px, py] = p, [qx, qy] = q;
+  if (Math.hypot(qx - px, qy - py) <= EPS) return null;
+  if (Math.abs(qy - py) <= 1e-9) return { key: ["H", r5(py)], a: Math.min(px, qx), b: Math.max(px, qx) };
+  if (Math.abs(qx - px) <= 1e-9) return { key: ["V", r5(px)], a: Math.min(py, qy), b: Math.max(py, qy) };
+  let theta = ((Math.atan2(qy - py, qx - px) % Math.PI) + Math.PI) % Math.PI;
+  theta = (Math.round(theta * 1e6) / 1e6) % PI6;
+  const dx = Math.cos(theta), dy = Math.sin(theta);
+  return { key: ["A", theta, r5(-dy * px + dx * py)], a: 0, b: 0 };
+}
+
+// house._edge_frame: origin (foot of the normal from (0, 0)) and direction (angle in [0, pi)).
+function edgeFrame(p, q) {
+  let dx = q[0] - p[0], dy = q[1] - p[1];
+  const len = Math.hypot(dx, dy);
+  dx /= len; dy /= len;
+  if (dy < 0 || (Math.abs(dy) <= 1e-12 && dx < 0)) { dx = -dx; dy = -dy; }
+  const along = p[0] * dx + p[1] * dy;
+  return { o: [p[0] - along * dx, p[1] - along * dy], d: [dx, dy] };
+}
+
+// Floor.walls of blender/model/house.py: the edges of the rooms, grouped by line (any angle),
+// split at every end point of the line, identical pieces merged into one wall with two owners;
+// the same ids (web/tests/fixtures/houses.json, made by Python, keeps both the same).
 export function deriveWalls(floor, base = 0) {
   const groups = new Map();
   for (const room of floor.rooms) {
-    const [x0, y0, x1, y1] = bounds(room);
-    for (const [side, orient, fixed, a, b] of [["south", "H", y0, x0, x1], ["north", "H", y1, x0, x1],
-                                              ["west", "V", x0, y0, y1], ["east", "V", x1, y0, y1]]) {
-      const key = orient + "|" + r5(fixed);
-      if (!groups.has(key)) groups.set(key, { orient, fixed: r5(fixed), segments: [] });
-      groups.get(key).segments.push([room.name, side, r5(a), r5(b)]);
+    for (const [side, p, q] of segments(room)) {
+      const lk = lineKey(p, q);
+      if (!lk) continue;
+      const k = lk.key.join("|");
+      if (!groups.has(k)) groups.set(k, { key: lk.key, segments: [], frame: null, corners: [] });
+      const g = groups.get(k);
+      let a = lk.a, b = lk.b;
+      if (lk.key[0] === "A") {
+        g.frame ||= edgeFrame(p, q);
+        const { o, d } = g.frame;
+        const u = [(p[0] - o[0]) * d[0] + (p[1] - o[1]) * d[1], (q[0] - o[0]) * d[0] + (q[1] - o[1]) * d[1]];
+        a = Math.min(...u); b = Math.max(...u);
+        g.corners.push(p, q);
+      }
+      g.segments.push([room.name, side, r5(a), r5(b)]);
     }
   }
   const atomic = new Map();
-  for (const { orient, fixed, segments } of groups.values()) {
-    const breaks = [...new Set(segments.flatMap(([, , a, b]) => [a, b]))].sort((p, q) => p - q);
-    for (const [name, side, a, b] of segments) {
+  for (const g of groups.values()) {
+    const breaks = [...new Set(g.segments.flatMap(([, , a, b]) => [a, b]))].sort((p, q) => p - q);
+    for (const [name, side, a, b] of g.segments) {
       const inner = breaks.filter((v) => a - EPS <= v && v <= b + EPS);
       for (let i = 0; i + 1 < inner.length; i++) {
         const lo = inner[i], hi = inner[i + 1];
         if (hi - lo <= EPS) continue;
-        const key = [orient, fixed, lo, hi].join("|");
-        if (!atomic.has(key)) atomic.set(key, { key: [orient, fixed, lo, hi], owners: [] });
-        atomic.get(key).owners.push([name, side]);
+        const key = [...g.key, lo, hi];
+        const k = key.join("|");
+        if (!atomic.has(k)) atomic.set(k, { key, owners: [], group: g });
+        atomic.get(k).owners.push([name, side]);
       }
     }
   }
+  const near = (pts, p) => {
+    let best = null, bd = Infinity;
+    for (const c of pts) { const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bd) { bd = d; best = c; } }
+    return best && bd <= 1e-4 ? [best[0], best[1]] : p;
+  };
   const walls = [];
-  for (const { key: [orient, fixed, lo, hi], owners } of [...atomic.values()].sort((p, q) => cmpTuple(p.key, q.key))) {
+  for (const { key, owners, group } of [...atomic.values()].sort((p, q) => cmpTuple(p.key, q.key))) {
     owners.sort(cmpTuple);
     const [room, side] = owners[0];
+    const orient = key[0], lo = key[key.length - 2], hi = key[key.length - 1];
+    let start, end, o, d;
+    if (orient === "H") { start = [lo, key[1]]; end = [hi, key[1]]; o = [0, key[1]]; d = [1, 0]; }
+    else if (orient === "V") { start = [key[1], lo]; end = [key[1], hi]; o = [key[1], 0]; d = [0, 1]; }
+    else {
+      ({ o, d } = group.frame);
+      start = near(group.corners, [o[0] + d[0] * lo, o[1] + d[1] * lo]);
+      end = near(group.corners, [o[0] + d[0] * hi, o[1] + d[1] * hi]);
+    }
     walls.push({
-      id: room + ":" + side, orient, fixed, lo, hi,
-      start: orient === "H" ? [lo, fixed] : [fixed, lo],
-      end: orient === "H" ? [hi, fixed] : [fixed, hi],
+      id: room + ":" + side, orient, fixed: orient === "A" ? key[2] : key[1], lo, hi, o, d,
+      start, end,
       height: floor.height, thickness: thicknessOf(floor, owners.length),
       level: floor.level, base, rooms: owners.map(([n]) => n),
       sides: owners.map(([, s]) => s), exterior: owners.length < 2,
@@ -122,19 +193,49 @@ export function deriveWalls(floor, base = 0) {
     } else {
       w.id = `L${floor.level}_${w.id}`;
     }
-    w.length = w.hi - w.lo;
+    w.length = Math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1]);
+    w.lo = w.orient === "A" ? 0 : w.lo;  // for an angled wall u is measured from its start
+    if (w.orient === "A") { w.hi = w.length; w.d = [(w.end[0] - w.start[0]) / w.length, (w.end[1] - w.start[1]) / w.length]; }
   }
   return walls;
+}
+
+// Point-in-polygon (even-odd), and the room of a floor under (x, y).
+export function inside(pts, x, y) {
+  let inn = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < xj + ((y - yj) * (xi - xj)) / (yi - yj)) inn = !inn;
+  }
+  return inn;
 }
 
 export function allWalls(house) {
   return floors(house).flatMap((f) => deriveWalls(f, baseZ(house, f.level)));
 }
 
-// The outward direction of an exterior wall (away from its room), as [nx, ny].
-export function outward(wall) {
+// The outward direction of an exterior wall (away from its room), as [nx, ny] (Floor.outward:
+// any room shape). ``floor`` is needed for angled walls and polygon rooms.
+export function outward(wall, floor = null) {
   const side = wall.sides[0];
-  return { south: [0, -1], north: [0, 1], west: [-1, 0], east: [1, 0] }[side];
+  const compass = { south: [0, -1], north: [0, 1], west: [-1, 0], east: [1, 0] }[side];
+  const room = floor && floor.rooms.find((r) => r.name === wall.rooms[0]);
+  if (compass && (!room || !room.points)) return compass;
+  const ux = (wall.end[0] - wall.start[0]) / wall.length, uy = (wall.end[1] - wall.start[1]) / wall.length;
+  const cx = (wall.start[0] + wall.end[0]) / 2, cy = (wall.start[1] + wall.end[1]) / 2;
+  const probe = Math.min(0.01, wall.thickness / 4 || 0.01);
+  if (!room) return compass || [uy, -ux];
+  return inside(corners(room), cx - uy * probe, cy + ux * probe) ? [uy, -ux] : [-uy, ux];
+}
+
+// A point of a wall at u metres from its start.
+export function wallPoint(w, u) {
+  return [w.start[0] + (w.end[0] - w.start[0]) * (u / w.length), w.start[1] + (w.end[1] - w.start[1]) * (u / w.length)];
+}
+
+// u (metres from the start) of the point of a wall's line nearest to p.
+export function wallU(w, p) {
+  return ((p[0] - w.start[0]) * (w.end[0] - w.start[0]) + (p[1] - w.start[1]) * (w.end[1] - w.start[1])) / w.length;
 }
 
 export function openings(floor) {
@@ -410,28 +511,41 @@ export function rayBox(o, d, min, max) {
   return Math.max(t0, 0);
 }
 
-// The box of a wall (its ends overlap the walls it meets by half a thickness).
+// The box of a wall (its ends overlap the walls it meets by half a thickness), axis-aligned
+// (for an angled wall: the box around it).
 export function wallBox(w) {
   const h = w.thickness / 2;
-  if (w.orient === "H") return [[w.lo - h, w.fixed - h, w.base], [w.hi + h, w.fixed + h, w.base + w.height]];
-  return [[w.fixed - h, w.lo - h, w.base], [w.fixed + h, w.hi + h, w.base + w.height]];
+  const ux = (w.end[0] - w.start[0]) / w.length, uy = (w.end[1] - w.start[1]) / w.length;
+  const pts = [];
+  for (const u of [-h, w.length + h]) for (const v of [-h, h]) pts.push([w.start[0] + ux * u - uy * v, w.start[1] + uy * u + ux * v]);
+  return [[Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), w.base],
+          [Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1])), w.base + w.height]];
+}
+
+// A ray (o, d) in the frame of a wall: u along it from its start, v to its left, z.
+function wallRay(w, o, d) {
+  const ux = (w.end[0] - w.start[0]) / w.length, uy = (w.end[1] - w.start[1]) / w.length;
+  const lo = [(o[0] - w.start[0]) * ux + (o[1] - w.start[1]) * uy, -(o[0] - w.start[0]) * uy + (o[1] - w.start[1]) * ux, o[2]];
+  const ld = [d[0] * ux + d[1] * uy, -d[0] * uy + d[1] * ux, d[2]];
+  return [lo, ld];
 }
 
 // What the ray hits first: {kind: "wall" | "door" | "window" | "roof" | "room" | "ground", t, point, ...}.
 // ``level`` (the floor selector): only that floor's walls and rooms, no roof, and "ground" is its
 // floor plane (z = the base of the floor): where a new room of that floor is drawn.
-export function pick(house, o, d, walls = null, { roofOn = true, level = null } = {}) {
+export function pick(house, o, d, walls = null, { roofOn = true, level = null, roofFaces = null } = {}) {
   walls = (walls || allWalls(house)).filter((w) => level === null || w.level === level);
   if (level !== null) roofOn = false;
   let best = null;
   const take = (hit) => { if (hit && (best === null || hit.t < best.t)) best = hit; };
   const at = (t) => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
   for (const w of walls) {
-    const [min, max] = wallBox(w);
-    const t = rayBox(o, d, min, max);
+    const h = w.thickness / 2;
+    const [lo, ld] = wallRay(w, o, d);
+    const t = rayBox(lo, ld, [-h, -h, w.base], [w.length + h, h, w.base + w.height]);
     if (t === null) continue;
     const p = at(t);
-    const u = Math.min(w.length, Math.max(0, (w.orient === "H" ? p[0] : p[1]) - w.lo));
+    const u = Math.min(w.length, Math.max(0, lo[0] + ld[0] * t));
     const f = floorAt(house, w.level);
     const z = p[2] - w.base;
     const op = openings(f).find((op) => op.wall === w.id && (() => { const [a, b] = span(op, w.length); return u >= a - 0.05 && u <= b + 0.05 && z >= op.sill - 0.05 && z <= op.sill + op.height + 0.05; })());
@@ -444,18 +558,47 @@ export function pick(house, o, d, walls = null, { roofOn = true, level = null } 
     for (const r of f.rooms) {
       const [x0, y0, x1, y1] = bounds(r);
       const t = rayBox(o, d, [x0, y0, z - 0.2], [x1, y1, z + 0.03]);
-      if (t !== null) take({ kind: "room", t, point: at(t), room: r, level: f.level });
+      if (t === null) continue;
+      if (r.points) {  // a polygon room: where the ray meets its floor must be inside it
+        if (Math.abs(d[2]) < 1e-9) continue;
+        const tf = (z + 0.02 - o[2]) / d[2];
+        const q = at(tf);
+        if (tf > 0 && inside(r.points, q[0], q[1])) take({ kind: "room", t: tf, point: q, room: r, level: f.level });
+        continue;
+      }
+      take({ kind: "room", t, point: at(t), room: r, level: f.level });
     }
   }
   if (roofOn && house.floors.length) {
-    const rf = roof(house);
-    const t = rayRoof(rf, o, d);
+    const t = roofFaces && !roofFaces.legacy ? rayFaces(roofFaces.faces, o, d) : rayRoof(roof(house), o, d);
     if (t !== null) take({ kind: "roof", t, point: at(t) });
   }
   if (Math.abs(d[2]) > 1e-9) {
     const z0 = level === null ? 0 : baseZ(house, level);
     const t = (z0 - o[2]) / d[2];
     if (t > 0) take({ kind: "ground", t: t + 1e-3, point: at(t), level: level ?? 0 });  // under a floor, the floor wins
+  }
+  return best;
+}
+
+// Ray against the faces of any roof (the server's, blender/model/roofs.py): the nearest t or null.
+export function rayFaces(faces, o, d) {
+  let best = null;
+  for (const f of faces) {
+    const p = f.points;
+    const n = [0, 0, 0];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    const den = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+    if (Math.abs(den) < 1e-12) continue;
+    const t = (n[0] * (p[0][0] - o[0]) + n[1] * (p[0][1] - o[1]) + n[2] * (p[0][2] - o[2])) / den;
+    if (t <= 0 || (best !== null && t >= best)) continue;
+    const q = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+    const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+    const [i, j] = az >= ax && az >= ay ? [0, 1] : ax >= ay ? [1, 2] : [0, 2];
+    if (inside(p.map((v) => [v[i], v[j]]), q[i], q[j])) best = t;
   }
   return best;
 }
