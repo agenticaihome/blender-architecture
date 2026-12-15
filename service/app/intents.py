@@ -31,6 +31,8 @@ from blender.physics import climate, materials
 from . import commands as cmds
 
 NUM = r"(\d+(?:[.,]\d+)?)"
+#: A signed number (coordinates).
+SNUM = r"(-?\d+(?:[.,]\d+)?)"
 WORDS = {
     "one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
     "seven": 7, "eight": 8, "nine": 9, "ten": 10, "another": 1,
@@ -276,7 +278,10 @@ def split(text, low):
     # "la pared entre el salón y la cocina": 'y' inside "entre ... y ..." does not split
     out = []
     for c in clauses:
-        if out and re.search(r"\b(entre|between)\b(?!.*\b(y|and)\b)", out[-1].low) \
+        # "un árbol en 16, -3": the comma of a point (x, y) does not split either
+        point = out and re.search(r"\b(?:trees?|arbol(?:es)?)\s+(?:at|en|a)\s*\(?\s*-?\d+(?:[.,]\d+)?\s*$",
+                                  out[-1].low) and re.match(r"\s*-?\d", c.low)
+        if point or out and re.search(r"\b(entre|between)\b(?!.*\b(y|and)\b)", out[-1].low) \
                 and not re.search(r"\b(entre|between)\b\s*$", out[-1].low):
             prev = out.pop()
             joined = text[prev.start:c.start + len(c.low)]
@@ -772,6 +777,18 @@ class RuleParser(Parser):
         m = c.take(COUNT + r"\s+(?:rocks?|rocas?|piedras)\b")
         if m:
             add("rocks", rocks=count(m.group(1)))
+        # a tree at a place: "pon un árbol en (12, -3)", "add a tree at 4.5 20"
+        m = c.take(r"\b(?:an? |un |el |the )?(?:trees?|arbol)\s+(?:at|en|a)\s*\(?\s*" + SNUM
+                   + r"(?:\s*;\s*|,\s+|\s+)" + SNUM + r"\s*\)?")
+        if m:
+            if verb == "remove":
+                add("remove_tree", x=num(m.group(1)), y=num(m.group(2)))
+            else:
+                add("add_trees", count=1, x=num(m.group(1)), y=num(m.group(2)))
+        elif verb == "remove" and c.find(r"\b(trees?|arboles?|arbol)\b"):
+            m = c.take(r"(?:\b" + COUNT + r"\s+)?(?:trees?|arboles?|arbol)\b")
+            if m:
+                add("remove_tree", count=count(m.group(1)) if m.group(1) else 1)
         if verb == "add" or c.find(r"\b(plant|planta|one more|otro|mas|more)\b.{0,12}\b(trees?|arboles?)\b"):
             m = c.take(r"(?:\b" + COUNT + r"\s+)?(?:more |mas )?(?:trees?|arboles?)\b")
             if m:
@@ -943,7 +960,8 @@ class RuleParser(Parser):
         if n == "modify_roof":
             return [dict({"action": "modify_roof"}, **s)]
         if n == "terrain":
-            return [dict({"action": "create_terrain"}, **dict(h.terrain.to_dict(), **s))]
+            now = {k: v for k, v in h.terrain.to_dict().items() if k != "trees"}  # trees stay
+            return [dict({"action": "create_terrain"}, **dict(now, **s))]
         if n == "path":
             return [{"action": "add_path", "path": s["path"]}]
         if n == "grass":
@@ -951,7 +969,9 @@ class RuleParser(Parser):
         if n == "rocks":
             return [{"action": "add_vegetation", "rocks": s["rocks"]}]
         if n == "add_trees":
-            return [{"action": "add_tree", "count": s["count"]}]
+            return [dict({"action": "add_tree"}, **s)]
+        if n == "remove_tree":
+            return [dict({"action": "remove_tree"}, **s)]
         return []
 
     def add_rooms(self, s, h, u):

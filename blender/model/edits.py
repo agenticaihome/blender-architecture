@@ -27,7 +27,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from .house import EPS, Door, Floor, House, Roof, Room, Terrain, Window
+from .house import EPS, Door, Floor, House, Roof, Room, Terrain, Tree, Window
 from . import construction
 # the changes of the construction and the site are tools too (blender/model/construction.py)
 from .construction import (set_assembly, set_insulation, set_site, set_structure,  # noqa: F401
@@ -187,8 +187,15 @@ def shift_to_origin(h: House) -> Tuple[float, float]:
         for f in h.floors:
             for r in f.rooms:
                 r.x, r.y = float(r.x) + dx, float(r.y) + dy
+        _shift_trees(h, dx, dy)
         h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
     return dx, dy
+
+
+def _shift_trees(h: House, dx: float, dy: float) -> None:
+    """Trees placed by hand stay where they are on the ground when the house coordinates move."""
+    for tree in h.terrain.trees or []:
+        tree.x, tree.y = float(tree.x) + dx, float(tree.y) + dy
 
 
 def _fit_footprint(h: House) -> None:
@@ -253,6 +260,7 @@ def create_room(h: House, name: Optional[str] = None, level: int = 0, x: Optiona
             for other in h.floors:
                 for r in other.rooms:
                     r.x, r.y = float(r.x) + dx, float(r.y) + dy
+            _shift_trees(h, dx, dy)
             h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
     room = Room(name=name, x=float(x or 0.0), y=float(y or 0.0), width=width, depth=depth)
     _clear_of(f, room)
@@ -697,7 +705,8 @@ def create_terrain(h: House, size: float = 50.0, resolution: int = 64, relief: f
                    garden: Optional[float] = None) -> str:
     """A new terrain (README section 14); ``garden`` is the margin of trees and grass."""
     terrain = Terrain(size=float(size), resolution=int(resolution), relief=float(relief),
-                      path=bool(path), grass=bool(grass), rocks=int(rocks))
+                      path=bool(path), grass=bool(grass), rocks=int(rocks),
+                      trees=h.terrain.trees)  # trees placed by hand stay
     terrain.validate()
     if garden is not None:
         if not 0 <= float(garden) <= 30:
@@ -709,15 +718,118 @@ def create_terrain(h: House, size: float = 50.0, resolution: int = 64, relief: f
         int(rocks))
 
 
-def add_tree(h: House, count: int = 1) -> str:
-    """More trees in the garden (where they stand comes from the seed)."""
+def _layout(h: House):
+    from ..environment import layout  # pure Python; imported late (it reads the model)
+    return layout.Layout(h)
+
+
+def _materialise_trees(h: House) -> List[Tree]:
+    """The automatic trees become trees placed by hand, where they stand now (so that adding,
+    moving or removing one tree does not move the others)."""
+    if h.terrain.trees is None:
+        h.terrain.trees = [Tree(x=round(t["x"], 3), y=round(t["y"], 3), kind=t["kind"],
+                                scale=round(t["scale"], 3)) for t in _layout(h).trees()]
+    return h.terrain.trees
+
+
+def _tree_place(h: House, x: float, y: float) -> Tuple[float, float]:
+    x, y = float(x), float(y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError("a tree needs a finite x and y")
+    lay = _layout(h)
+    if lay.inside_house(x, y, margin=0.5):
+        raise ValueError("a tree cannot stand on the house (%s, %s)" % (g(x), g(y)))
+    if max(abs(x - lay.centre[0]), abs(y - lay.centre[1])) > lay.half:
+        raise ValueError("(%s, %s) is outside the terrain (%s m around the house)"
+                         % (g(x), g(y), g(2 * lay.half)))
+    return round(x, 3), round(y, 3)
+
+
+def add_tree(h: House, count: int = 1, x: Optional[float] = None, y: Optional[float] = None,
+             kind: Optional[str] = None) -> str:
+    """More trees in the garden. With ``x`` and ``y`` (house coordinates, metres) one tree exactly
+    there: the trees become a list of placed trees (``terrain.trees``; the automatic ones stay
+    where they were). Without them, where the garden puts them (the seed)."""
     count = int(count)
     if count < 1:
         raise ValueError("add 1 or more trees")
     if int(h.tree_count) + count > MAX_TREES:
         raise ValueError("the garden has %d trees; at most %d" % (int(h.tree_count), MAX_TREES))
+    if (x is None) != (y is None):
+        raise ValueError("give both x and y (or neither)")
+    if kind is not None and kind not in Tree.KINDS:
+        raise ValueError("a tree is %s, not %r" % (", ".join(Tree.KINDS), kind))
+    if x is not None:
+        if count != 1:
+            raise ValueError("one tree at a time at a place (x, y)")
+        x, y = _tree_place(h, x, y)
+        _materialise_trees(h).append(Tree(x=x, y=y, kind=kind))
+        h.tree_count = len(h.terrain.trees)
+        return "a tree at (%s, %s); %d trees" % (g(x), g(y), h.tree_count)
+    if h.terrain.trees is not None:  # placed trees: the new ones where the garden has room
+        taken = [(float(t.x), float(t.y)) for t in h.terrain.trees]
+        for t in _layout(h).auto_trees(count, taken):
+            h.terrain.trees.append(Tree(x=round(t["x"], 3), y=round(t["y"], 3), kind=kind or t["kind"],
+                                        scale=round(t["scale"], 3)))
+        h.tree_count = len(h.terrain.trees)
+        return "%d trees" % h.tree_count
     h.tree_count = int(h.tree_count) + count
     return "%d trees" % h.tree_count
+
+
+def _nearest_tree(h: House, x: float, y: float, reach: float) -> int:
+    trees = _materialise_trees(h)
+    if not trees:
+        raise ValueError("there are no trees")
+    best = min(range(len(trees)), key=lambda i: math.hypot(trees[i].x - x, trees[i].y - y))
+    d = math.hypot(trees[best].x - float(x), trees[best].y - float(y))
+    if d > reach:
+        raise ValueError("no tree within %s m of (%s, %s) (the nearest is %s m away)"
+                         % (g(reach), g(x), g(y), g(d)))
+    return best
+
+
+def remove_tree(h: House, x: Optional[float] = None, y: Optional[float] = None,
+                reach: float = 1.5, count: int = 1) -> str:
+    """Take away the tree nearest to (x, y) (within ``reach`` metres), or, without x and y, the
+    last ``count`` trees."""
+    if (x is None) != (y is None):
+        raise ValueError("give both x and y (or neither)")
+    if x is None:
+        count = int(count)
+        if not 1 <= count <= int(h.tree_count):
+            raise ValueError("the garden has %d trees" % int(h.tree_count))
+        if h.terrain.trees is None:
+            h.tree_count = int(h.tree_count) - count
+        else:
+            del h.terrain.trees[len(h.terrain.trees) - count:]
+            h.tree_count = len(h.terrain.trees)
+        return "%d trees" % h.tree_count
+    index = _nearest_tree(h, float(x), float(y), float(reach))
+    tree = h.terrain.trees.pop(index)
+    h.tree_count = len(h.terrain.trees)
+    return "tree at (%s, %s) removed; %d trees" % (g(tree.x), g(tree.y), h.tree_count)
+
+
+def move_tree(h: House, x: float, y: float, to_x: float, to_y: float, reach: float = 1.5) -> str:
+    """Move the tree nearest to (x, y) to (to_x, to_y)."""
+    index = _nearest_tree(h, float(x), float(y), float(reach))
+    tx, ty = _tree_place(h, to_x, to_y)
+    tree = h.terrain.trees[index]
+    tree.x, tree.y = tx, ty
+    return "tree moved to (%s, %s)" % (g(tx), g(ty))
+
+
+def set_tree_count(h: House, n: int) -> None:
+    """``n`` trees: placed trees are kept (the first n, or more where the garden has room)."""
+    n = int(n)
+    if h.terrain.trees is None:
+        h.tree_count = n
+    elif n < len(h.terrain.trees):
+        del h.terrain.trees[n:]
+    elif n > len(h.terrain.trees):
+        add_tree(h, n - len(h.terrain.trees))
+    h.tree_count = n if h.terrain.trees is None else len(h.terrain.trees)
 
 
 def add_vegetation(h: House, grass: Optional[bool] = None, rocks: Optional[int] = None,
@@ -737,7 +849,7 @@ def add_vegetation(h: House, grass: Optional[bool] = None, rocks: Optional[int] 
         if not 0 <= int(trees) <= MAX_TREES:
             raise ValueError("0 to %d trees" % MAX_TREES)
         if int(trees) != int(h.tree_count):
-            h.tree_count = int(trees)
+            set_tree_count(h, int(trees))
             done.append("%d trees" % int(trees))
     return ", ".join(done) or None
 
@@ -907,7 +1019,7 @@ def set_trees(h, n):
     n = int(n)
     if not 0 <= n <= 60:
         raise ValueError("0 to 60 trees")
-    h.tree_count = n
+    set_tree_count(h, n)
     return "%d trees" % n
 
 

@@ -283,16 +283,43 @@ class Layout:
         return self.height(x, y) + top * scale > sight
 
     def trees(self) -> List[Dict]:
-        """Exactly ``house.tree_count`` trees, denser in the forest zones.
+        """The trees: the ones placed by hand (``terrain.trees``, exactly where they are), or,
+        without that list, exactly ``house.tree_count`` automatic trees (:meth:`auto_trees`).
+
+        A hand-placed tree whose kind or scale is not given gets them from the seed and its index
+        (the same every time). A tree on the house (inside its footprint) is not planted.
+        """
+        placed = self.house.terrain.trees
+        if placed is None:
+            return self.auto_trees(int(self.house.tree_count))
+        out = []
+        for index, tree in enumerate(placed):
+            x, y = float(tree.x), float(tree.y)
+            if self.inside_house(x, y):
+                continue
+            rng = random.Random(self.seed * 7919 + 31 * index + 5)
+            pine = rng.random() < 0.2 + 0.45 * self.forest(x, y)
+            kind = tree.kind or ("tree_pine" if pine else ("tree_round", "tree_round_b")[rng.random() < 0.5])
+            scale = float(tree.scale) if tree.scale is not None else rng.uniform(0.8, 1.3)
+            out.append(self._prop(kind, x, y, scale, rng))
+        return out
+
+    def inside_house(self, x: float, y: float, margin: float = 0.2) -> bool:
+        """Is (x, y) on a room of any floor (or within ``margin`` of one)?"""
+        return any(room.contains(x, y, margin) for floor in self.house.floors for room in floor.rooms)
+
+    def auto_trees(self, count: int, taken: Optional[List[Tuple[float, float]]] = None) -> List[Dict]:
+        """``count`` trees where the garden puts them, denser in the forest zones (``taken``: places
+        already used, e.g. by trees placed by hand).
 
         None hides the house from the orbiting camera (:meth:`hides_house`) and none
         stands in the foreground of the static view, unless the garden is too small for
         that many trees (last pass).
         """
-        count = max(0, int(self.house.tree_count))
+        count = max(0, int(count))
         rng = random.Random(self.seed * 7919 + 17)
         reach = self.garden
-        out, taken = [], []
+        out, taken = [], list(taken or [])
         for strict, keep_view in ((True, True), (False, True), (False, False)):
             for _ in range(6000):
                 if len(out) >= count:

@@ -35,6 +35,8 @@ EPS = 1e-6
 _ROUND = 5
 
 SCHEMA_VERSION = 1
+#: Most trees in a garden (edits.MAX_TREES).
+MAX_TREES = 60
 
 
 class ValidationError(ValueError):
@@ -239,6 +241,11 @@ class Room:
     def centre(self) -> Tuple[float, float]:
         x0, y0, x1, y1 = self.bounds
         return ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+
+    def contains(self, x: float, y: float, margin: float = 0.0) -> bool:
+        """Is the point inside the room (grown by ``margin``)?"""
+        x0, y0, x1, y1 = self.bounds
+        return x0 - margin < x < x1 + margin and y0 - margin < y < y1 + margin
 
     def overlaps(self, other: "Room") -> bool:
         ax0, ay0, ax1, ay1 = self.bounds
@@ -591,6 +598,46 @@ class Roof:
 
 
 @dataclass
+class Tree:
+    """One tree placed by hand, at ``(x, y)`` in house coordinates (metres, like the rooms).
+
+    ``kind`` (``tree_round``, ``tree_round_b``, ``tree_pine``) and ``scale`` are optional: None =
+    chosen from the house seed and the tree's index, as for the automatic trees.
+    """
+
+    x: float
+    y: float
+    kind: Optional[str] = None
+    scale: Optional[float] = None
+
+    KINDS = ("tree_round", "tree_round_b", "tree_pine")
+
+    def validate(self) -> None:
+        for label, value in (("x", self.x), ("y", self.y)):
+            if not math.isfinite(float(value)):
+                raise ValidationError(f"tree {label} must be finite")
+        if self.kind is not None and self.kind not in self.KINDS:
+            raise ValidationError(f"tree kind is {', '.join(self.KINDS)}, not {self.kind!r}")
+        if self.scale is not None and not (0.3 <= float(self.scale) <= 3.0):
+            raise ValidationError(f"tree scale must be 0.3 to 3, got {self.scale}")
+
+    def to_dict(self) -> Dict[str, Any]:
+        data: Dict[str, Any] = {"x": _round(self.x), "y": _round(self.y)}
+        if self.kind is not None:
+            data["kind"] = self.kind
+        if self.scale is not None:
+            data["scale"] = _round(self.scale)
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "Tree":
+        if isinstance(data, (list, tuple)):
+            return cls(x=float(data[0]), y=float(data[1]))
+        return cls(x=float(data["x"]), y=float(data["y"]), kind=data.get("kind"),
+                   scale=None if data.get("scale") is None else float(data["scale"]))
+
+
+@dataclass
 class Terrain:
     """The ground around the house (README section 14): ``Terrain(size=50, resolution=64)``.
 
@@ -611,6 +658,10 @@ class Terrain:
     grass: bool = True
     #: Rocks on the terrain (more of them in the rocky zones).
     rocks: int = 10
+    #: Trees placed by hand (:class:`Tree`). None = automatic: ``House.tree_count`` trees where
+    #: the layout puts them (blender/environment/layout.py); a list = exactly these trees, and
+    #: ``tree_count`` is its length. Only serialised when not None (old JSON stays the same).
+    trees: Optional[List["Tree"]] = None
 
     def validate(self) -> None:
         if not (10.0 <= float(self.size) <= 400.0):
@@ -621,6 +672,11 @@ class Terrain:
             raise ValidationError(f"terrain relief must be 0 to 10 m, got {self.relief}")
         if not (0 <= int(self.rocks) <= 500):
             raise ValidationError(f"terrain rocks must be 0 to 500, got {self.rocks}")
+        if self.trees is not None:
+            if len(self.trees) > MAX_TREES:
+                raise ValidationError(f"at most {MAX_TREES} trees, got {len(self.trees)}")
+            for tree in self.trees:
+                tree.validate()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -630,6 +686,7 @@ class Terrain:
             "path": bool(self.path),
             "grass": bool(self.grass),
             "rocks": int(self.rocks),
+            **({"trees": [tree.to_dict() for tree in self.trees]} if self.trees is not None else {}),
         }
 
     @classmethod
@@ -641,6 +698,8 @@ class Terrain:
             path=bool(data.get("path", True)),
             grass=bool(data.get("grass", True)),
             rocks=int(data.get("rocks", 10)),
+            trees=(None if data.get("trees") is None
+                   else [Tree.from_dict(item) for item in data["trees"]]),
         )
 
 
@@ -948,6 +1007,8 @@ class House:
             construction=built,
             site=site,
         )
+        if house.terrain.trees is not None:
+            house.tree_count = len(house.terrain.trees)
         _construction.apply(house)  # the walls are as thick as their assemblies
         return house
 

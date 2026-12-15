@@ -358,6 +358,39 @@ export function deleteCommand(house, selection) {
   return null;
 }
 
+// -- trees (terrain.trees: placed by hand; the server's layout says where every tree is) ----------
+
+//: A click this close (metres) to a tree takes it away (the tree tool).
+export const TREE_REACH = 1.2;
+
+// The index of the tree nearest to (x, y) within reach, or null.
+export function nearestTree(trees, x, y, reach = TREE_REACH) {
+  let best = null, bestD = reach;
+  trees.forEach((t, i) => {
+    const d = Math.hypot(t.x - x, t.y - y);
+    if (d <= bestD) { best = i; bestD = d; }
+  });
+  return best;
+}
+
+// The tree a ray hits first (a vertical cylinder of radius 1.2 m around each tree, its height),
+// or null; ``ground`` z of each tree is t.z (0 when missing).
+export function rayTrees(trees, o, d) {
+  let best = null, bestT = Infinity;
+  trees.forEach((tr, i) => {
+    const r = 1.2 * (tr.scale || 1), z0 = tr.z || 0, z1 = z0 + 5.5 * (tr.scale || 1);
+    const fx = o[0] - tr.x, fy = o[1] - tr.y;
+    const a = d[0] * d[0] + d[1] * d[1], b = 2 * (fx * d[0] + fy * d[1]), c = fx * fx + fy * fy - r * r;
+    if (a < 1e-12) return;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return;
+    const t = (-b - Math.sqrt(disc)) / (2 * a);
+    const z = o[2] + d[2] * t;
+    if (t > 0 && z >= z0 && z <= z1 && t < bestT) { best = i; bestT = t; }
+  });
+  return best;
+}
+
 // -- hit tests (a ray in model coordinates: origin o, direction d) -----------------------------------
 
 // Ray against an axis-aligned box [min, max]: the distance t of the entry point, or null.

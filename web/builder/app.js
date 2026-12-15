@@ -10,7 +10,8 @@
 //
 // Mouse: left = build (drag the ground: a room; drag a wall: move it; drag a room's floor: move
 // the room; drag a window or a door: slide it; drag the roof: its pitch; click: select, Delete
-// removes); tools window / door / tree: click to place; right = orbit, middle = pan, wheel = zoom.
+// removes); tools window / door: click to place; tree: click the garden = a tree exactly there,
+// click a tree = take it away; right = orbit, middle = pan, wheel = zoom.
 
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
@@ -334,7 +335,7 @@ export class Builder {
     const hit = this.pick(e);
     if (!hit) return;
     this.renderer.domElement.setPointerCapture(e.pointerId);
-    this.drag = { hit, x: e.clientX, y: e.clientY, moved: false, result: null, tool: this.tool };
+    this.drag = { hit, x: e.clientX, y: e.clientY, moved: false, result: null, tool: this.tool, ray: this.ray(e) };
     if (this.tool !== "build") return;
     const z = hit.point[2];
     if (hit.kind === "ground") this.drag.mode = "draw";
@@ -428,7 +429,7 @@ export class Builder {
     this.drag = null;
     this.showLabel(null);
     this.guide(null);
-    if (!drag.moved) return this.click(drag.hit, drag.tool);
+    if (!drag.moved) return this.click(drag.hit, drag.tool, drag.ray);
     const res = drag.result;
     if (!res || res.idle) return;
     if (res.problem) {
@@ -447,9 +448,19 @@ export class Builder {
     if (this.house) this.show(this.house, this.env);
   }
 
-  async click(hit, tool) {
+  async click(hit, tool, ray = null) {
     if (tool === "tree") {
-      if (hit.kind === "ground") await this.commit([{ action: "add_tree", count: 1 }], { what: "tree" });
+      // a click on the ground: a tree exactly there (terrain.trees); on a tree: take it away
+      const trees = (this.env && this.env.trees) || [];
+      const shot = ray ? M.rayTrees(trees, ray.o, ray.d) : null;  // the crown or trunk clicked
+      if (hit.kind !== "ground" && shot === null) { this.say({ error: "click the garden", local: true }); return; }
+      const [x, y] = hit.point.map((v) => Math.round(v * 100) / 100);
+      const near = shot !== null ? shot : M.nearestTree(trees, x, y, M.TREE_REACH), t = near !== null ? trees[near] : null;
+      const env = { ...this.env, trees: trees.filter((_, i) => i !== near) };
+      if (!t) env.trees.push({ kind: "tree_round", x, y, scale: 1, rotation: 0 });
+      this.pendingPreview = { house: this.house, env };
+      const command = t ? { action: "remove_tree", x: t.x, y: t.y, reach: 0.5 } : { action: "add_tree", x, y };
+      await this.commit([command], { what: near !== null ? "tree removed" : "tree" });
       return;
     }
     if (tool === "window" || tool === "door") {

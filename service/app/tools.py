@@ -350,8 +350,23 @@ MODEL_TOOLS = [
            "rocks": {"type": "integer", "description": "0 to 500."},
            "garden": dict(NUMBER, description="Garden around the house, metres (0 to 30).")}),
     _tool("add_tree", "Add trees",
-          "More trees in the garden (at most 60); where they stand comes from the seed.",
-          {"count": {"type": "integer", "minimum": 1, "default": 1}}),
+          "More trees in the garden (at most 60). With x and y (metres, house coordinates like "
+          "the rooms) one tree exactly there: the trees become placed trees (terrain.trees; the "
+          "automatic ones stay where they were). Without x and y, where the garden puts them "
+          "(the seed).",
+          {"count": {"type": "integer", "minimum": 1, "default": 1},
+           "x": dict(NUMBER, description="East, metres (with y: one tree exactly there)."),
+           "y": dict(NUMBER, description="North, metres."),
+           "kind": {"type": "string", "enum": ["tree_round", "tree_round_b", "tree_pine"]}}),
+    _tool("remove_tree", "Remove a tree",
+          "Take away the tree nearest to (x, y), within reach metres (default 1.5); without x "
+          "and y, the last count trees.",
+          {"x": NUMBER, "y": NUMBER, "reach": NUMBER,
+           "count": {"type": "integer", "minimum": 1, "default": 1}}),
+    _tool("move_tree", "Move a tree",
+          "Move the tree nearest to (x, y) (within reach metres) to (to_x, to_y).",
+          {"x": NUMBER, "y": NUMBER, "to_x": NUMBER, "to_y": NUMBER, "reach": NUMBER},
+          ["x", "y", "to_x", "to_y"]),
     _tool("add_vegetation", "Add vegetation",
           "Grass and flowers on or off, and how many rocks and trees (what is not given stays).",
           {"grass": {"type": "boolean"}, "rocks": {"type": "integer"},

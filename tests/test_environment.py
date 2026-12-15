@@ -62,7 +62,7 @@ def test_schema_knows_the_terrain():
     schema = json.load(open(os.path.join(os.path.dirname(EXAMPLES), "mcp", "schemas",
                                          "house_schema.json")))
     props = schema["$defs"]["terrain"]["properties"]
-    assert set(props) == set(Terrain().to_dict())
+    assert set(props) == set(Terrain().to_dict()) | {"trees"}  # trees: only when placed by hand
     assert schema["properties"]["terrain"] == {"$ref": "#/$defs/terrain"}
     try:
         import jsonschema

@@ -1474,7 +1474,7 @@ cottage) y se manda al soltar:
 | herramienta Ventana / Puerta + clic en una pared | la pone ahí (se ve antes, al pasar el ratón) | `add_window` / `add_door` |
 | arrastrar una ventana o una puerta | la desliza por su pared | `remove_*` + `add_*` en un lote (un paso de deshacer) |
 | arrastrar el tejado arriba / abajo | más o menos pendiente (10–60°) | `modify_roof` |
-| herramienta Árbol + clic en el jardín | un árbol más | `add_tree` |
+| herramienta Árbol + clic en el jardín / en un árbol | un árbol justo ahí / lo quita | `add_tree {x, y}` / `remove_tree` |
 | Cottage · Medieval · Moderna | el estilo | `modify_house` |
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
@@ -1513,8 +1513,13 @@ GET /api/house?since=<versión> cada 1,5 s ──▶ lo que cambiaron un agente,
   (`House.simple` si era nueva). Es a propósito (revisado en el PR #22): nada de lo que cambió
   Blender se pierde sin poder deshacerlo.
 * Los árboles, el camino y la explanada salen de `blender/environment/layout.py` (el servidor
-  manda dónde están), así que son los mismos que en Blender. El árbol de un clic va donde el
-  jardín lo pone (el modelo no guarda la posición de cada árbol).
+  manda dónde están), así que son los mismos que en Blender. **Árboles con posición**: el clic
+  con la herramienta Árbol pone un árbol justo ahí (`add_tree {x, y}`); clic en un árbol lo
+  quita (`remove_tree`). El modelo guarda entonces la lista `terrain.trees: [{x, y, kind?, scale?}]`
+  (coordenadas de la casa, como las habitaciones) y Blender los pone ahí. Sin lista (las casas
+  de antes) siguen los `tree_count` árboles automáticos; el primer árbol puesto a mano convierte
+  los automáticos en la lista, donde estaban, así que no se mueve ninguno. Frases: "pon un
+  árbol en (16, -3)", "quita el árbol en 16, -3", "quita 2 árboles".
 * Velocidad: medida en Chromium sin pantalla con WebGL **en la CPU** (SwiftShader, sin GPU, en
   el Alienware), es decir el mínimo: ~9–12 imágenes/s a 1600×900 girando la cámara sin parar,
   y ~22 cuando la vista baja sola la resolución a la mitad (ver abajo). Con GPU, Edge sin pantalla en el Windows del mismo Alienware (RTX 3090,
@@ -1647,7 +1652,7 @@ Una petición con la sesión ya liberada recibe 404 (el cliente empieza otra). L
 web no es una sesión: su [caja de órdenes](#la-web-blender-en-el-navegador) trabaja sobre la
 casa de la sesión activa.
 
-En resumen, 41 herramientas:
+En resumen, 43 herramientas:
 
 * **leer**: `get_house`, `get_construction`
 * **cambiar la casa** (validadas, todo o nada, con `render` opcional): `create_house`,
@@ -1747,7 +1752,9 @@ renderizan la casa cambiada y devuelven el PNG.
 | `remove_window`, `remove_door` | `wall` o `room`, `position`; ventanas: `count` | el hueco de esa pared más cercano a `position`; de esa habitación, el último; sin pared ni habitación, el último |
 | `create_roof`, `modify_roof` | `type`, `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado; de momento solo a dos aguas |
 | `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
-| `add_tree` | `count` | más árboles en el jardín (máx. 60; dónde, lo decide la semilla) |
+| `add_tree` | `count`, `x`, `y`, `kind` | más árboles en el jardín (máx. 60); con `x`, `y` uno justo ahí (`terrain.trees`), sin ellos donde los pone la semilla |
+| `remove_tree` | `x`, `y`, `reach`, `count` | quita el árbol más cercano a (x, y) (a `reach` m, 1,5), o los `count` últimos |
+| `move_tree` | `x`, `y`, `to_x`, `to_y` | mueve el árbol más cercano a (x, y) |
 | `add_vegetation` | `grass`, `rocks`, `trees` | hierba y flores sí o no, cuántas rocas y árboles |
 | `add_path` | `path` | el camino desde la puerta (`false` lo quita) |
 

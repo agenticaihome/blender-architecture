@@ -218,7 +218,24 @@
         },
         "path": { "type": "boolean", "default": true, "description": "A path of earth and stepping stones from the front door to the edge of the terrain." },
         "grass": { "type": "boolean", "default": true, "description": "Grass blades and flowers (Geometry Nodes instances); off, the ground is only its material." },
-        "rocks": { "type": "integer", "minimum": 0, "maximum": 500, "default": 10, "description": "Rocks on the terrain, mostly in the rocky zones." }
+        "rocks": { "type": "integer", "minimum": 0, "maximum": 500, "default": 10, "description": "Rocks on the terrain, mostly in the rocky zones." },
+        "trees": {
+          "type": "array",
+          "maxItems": 60,
+          "items": { "$ref": "#/$defs/tree" },
+          "description": "Trees placed by hand, exactly where they are. Missing = automatic: house.tree_count trees where the layout puts them (seed). With the list, tree_count is its length."
+        }
+      }
+    },
+    "tree": {
+      "type": "object",
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number", "description": "East, metres, in house coordinates (like the rooms)." },
+        "y": { "type": "number", "description": "North, metres." },
+        "kind": { "type": "string", "enum": ["tree_round", "tree_round_b", "tree_pine"], "description": "Missing: from the seed and the index." },
+        "scale": { "type": "number", "minimum": 0.3, "maximum": 3, "description": "Missing: from the seed and the index." }
       }
     },
     "layer": {
