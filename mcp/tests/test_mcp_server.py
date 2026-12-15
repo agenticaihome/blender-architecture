@@ -91,7 +91,7 @@ def test_initialize_and_list_tools(session):
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
-                     "add_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
+                     "add_tree", "remove_tree", "move_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
                      "set_structure", "set_vapour_barrier", "set_windows", "set_site", "render_house",
                      "animate_house",
                      "export_energyplus", "export_house"]
