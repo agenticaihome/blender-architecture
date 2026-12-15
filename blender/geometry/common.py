@@ -287,14 +287,9 @@ def outward_axis(wall, floor) -> Tuple[float, float, float]:
     """
     if not wall.rooms:
         return (0.0, -1.0, 0.0)
-    try:
-        rx, ry = floor.room(wall.rooms[0]).centre
-    except KeyError:
-        return (0.0, -1.0, 0.0)
-    cx, cy = wall.centre
+    nx, ny = floor.outward(wall)  # any room shape (polygon rooms: docs/FREE_FORM.md)
     left = (-math.sin(wall.angle), math.cos(wall.angle))
-    side = (rx - cx) * left[0] + (ry - cy) * left[1]
-    return (0.0, -1.0 if side > 0 else 1.0, 0.0)
+    return (0.0, 1.0 if nx * left[0] + ny * left[1] > 0 else -1.0, 0.0)
 
 
 def wall_local_to_world(wall, local: Sequence[float]) -> Vector:

@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import construction as _construction
+from . import geom2d as _geom
 from .construction import Construction, Site
 
 EPS = 1e-6
@@ -206,13 +207,62 @@ class Wall:
 
 @dataclass
 class Room:
-    """An axis-aligned rectangular room on a floor."""
+    """A room on a floor: an axis-aligned rectangle, or a polygon (docs/FREE_FORM.md).
+
+    ``x, y, width, depth`` are the rectangle, or the bounding box of the polygon. A polygon
+    room keeps its corners relative to ``(x, y)`` (``shape``), so moving the room (``x``, ``y``)
+    moves the polygon; :meth:`set_polygon` sets it from absolute corners and :attr:`points`
+    gives them back. The JSON has absolute ``points``.
+    """
 
     name: str
     x: float = 0.0
     y: float = 0.0
     width: float = 4.0
     depth: float = 3.0
+    #: Corners relative to (x, y), counter-clockwise; None = the rectangle.
+    shape: Optional[List[Tuple[float, float]]] = None
+
+    #: Shortest edge of a polygon room, and its smallest area.
+    MIN_EDGE = 0.3
+    MIN_AREA = 2.0
+
+    # -- polygon -------------------------------------------------------------
+    @property
+    def is_polygon(self) -> bool:
+        return self.shape is not None
+
+    @property
+    def points(self) -> List[Tuple[float, float]]:
+        """The corners, absolute, counter-clockwise (4 for a rectangle, from the south-west)."""
+        x, y = float(self.x), float(self.y)
+        if self.shape is None:
+            return _geom.rectangle(x, y, x + float(self.width), y + float(self.depth))
+        return [(x + px, y + py) for px, py in self.shape]
+
+    def set_polygon(self, points: Sequence[Sequence[float]]) -> "Room":
+        """Make the room this polygon (absolute corners, any winding); a polygon that is an
+        axis-aligned rectangle becomes a plain rectangle."""
+        pts = _geom.simplify(_geom.ccw(points))
+        if len(pts) < 3:
+            raise ValidationError(f"room '{self.name}': a polygon needs 3 or more distinct corners")
+        x0, y0, x1, y1 = _geom.bounds(pts)
+        self.x, self.y, self.width, self.depth = x0, y0, x1 - x0, y1 - y0
+        if _geom.is_rectangle(pts):
+            self.shape = None
+        else:
+            # start from the south-west-most corner, so the edge indices are stable
+            start = min(range(len(pts)), key=lambda i: (round(pts[i][1], 6), round(pts[i][0], 6)))
+            pts = pts[start:] + pts[:start]
+            self.shape = [(px - x0, py - y0) for px, py in pts]
+        return self
+
+    def scale(self, fx: float, fy: float) -> None:
+        """Scale the room from the house origin (House.resize)."""
+        self.x, self.y = float(self.x) * fx, float(self.y) * fy
+        self.width, self.depth = float(self.width) * fx, float(self.depth) * fy
+        if self.shape is not None:
+            self.shape = [(px * fx, py * fy) for px, py in self.shape]
 
     def validate(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -222,9 +272,31 @@ class Room:
         for label, value in (("x", self.x), ("y", self.y)):
             if not math.isfinite(float(value)):
                 raise ValidationError(f"room '{self.name}' {label} must be finite")
+        if self.shape is None:
+            return
+        pts = self.points
+        if len(pts) < 3 or any(not all(math.isfinite(v) for v in p) for p in pts):
+            raise ValidationError(f"room '{self.name}': a polygon needs 3 or more finite corners")
+        if _geom.self_intersects(pts):
+            raise ValidationError(f"room '{self.name}': its edges cross")
+        if _geom.area(pts) <= 0:
+            raise ValidationError(f"room '{self.name}': its corners must go counter-clockwise")
+        if _geom.area(pts) < self.MIN_AREA - EPS:
+            raise ValidationError(f"room '{self.name}' is {_geom.area(pts):.2f} m2 (at least {self.MIN_AREA} m2)")
+        for i in range(len(pts)):
+            if math.dist(pts[i], pts[(i + 1) % len(pts)]) < self.MIN_EDGE - EPS:
+                raise ValidationError(f"room '{self.name}': edge {i} is shorter than {self.MIN_EDGE} m")
+        if _geom.self_intersects(pts):
+            raise ValidationError(f"room '{self.name}': its edges cross")
+        x0, y0, x1, y1 = _geom.bounds(pts)
+        if abs(x0 - float(self.x)) > 1e-6 or abs(y0 - float(self.y)) > 1e-6 \
+                or abs(x1 - x0 - float(self.width)) > 1e-6 or abs(y1 - y0 - float(self.depth)) > 1e-6:
+            raise ValidationError(f"room '{self.name}': x, y, width, depth must be the box of its points")
 
     @property
     def area(self) -> float:
+        if self.shape is not None:
+            return _geom.area(self.points)
         return float(self.width) * float(self.depth)
 
     @property
@@ -239,28 +311,33 @@ class Room:
 
     @property
     def centre(self) -> Tuple[float, float]:
+        """The centre of the room (the centroid of a polygon: inside it when it is convex)."""
+        if self.shape is not None:
+            return _geom.centroid(self.points)
         x0, y0, x1, y1 = self.bounds
         return ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 
     def contains(self, x: float, y: float, margin: float = 0.0) -> bool:
         """Is the point inside the room (grown by ``margin``)?"""
+        if self.shape is not None:
+            return _geom.contains(self.points, (x, y), margin)
         x0, y0, x1, y1 = self.bounds
         return x0 - margin < x < x1 + margin and y0 - margin < y < y1 + margin
 
     def overlaps(self, other: "Room") -> bool:
         ax0, ay0, ax1, ay1 = self.bounds
         bx0, by0, bx1, by1 = other.bounds
-        return (
-            min(ax1, bx1) - max(ax0, bx0) > EPS
-            and min(ay1, by1) - max(ay0, by0) > EPS
-        )
+        boxes = min(ax1, bx1) - max(ax0, bx0) > EPS and min(ay1, by1) - max(ay0, by0) > EPS
+        if not boxes or (self.shape is None and other.shape is None):
+            return boxes
+        return _geom.overlap_area(self.points, other.points) > 1e-4
 
     # -- edges --------------------------------------------------------------
     def edges(self) -> List[Tuple[str, str, float, float, float]]:
-        """Return the 4 edges as ``(side, orientation, fixed, a, b)``.
+        """Return the 4 edges of a rectangle as ``(side, orientation, fixed, a, b)``.
 
         ``orientation`` is ``"H"`` (runs along x, fixed y) or ``"V"``
-        (runs along y, fixed x).
+        (runs along y, fixed x). (Rectangles only: see :meth:`segments`.)
         """
         x0, y0, x1, y1 = self.bounds
         return [
@@ -270,24 +347,91 @@ class Room:
             ("east", "V", x1, y0, y1),
         ]
 
+    def segments(self) -> List[Tuple[str, Tuple[float, float], Tuple[float, float]]]:
+        """Every edge as ``(side, start, end)``: a rectangle's 4 sides by compass name; a
+        polygon's edges in order, an axis-aligned one by the compass side it is (its room is
+        on its left), an angled one ``e<i>`` (its index in :attr:`points`)."""
+        if self.shape is None:
+            out = []
+            for side, orient, fixed, a, b in self.edges():
+                out.append((side, (a, fixed), (b, fixed)) if orient == "H" else (side, (fixed, a), (fixed, b)))
+            return out
+        pts = self.points
+        out = []
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            if abs(dy) <= 1e-9:
+                side = "south" if dx > 0 else "north"
+            elif abs(dx) <= 1e-9:
+                side = "east" if dy > 0 else "west"
+            else:
+                side = f"e{i}"
+            out.append((side, a, b))
+        return out
+
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data = {
             "name": self.name,
             "x": _round(self.x),
             "y": _round(self.y),
             "width": _round(self.width),
             "depth": _round(self.depth),
         }
+        if self.shape is not None:
+            data["points"] = [[_round(px), _round(py)] for px, py in self.points]
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Room":
-        return cls(
+        room = cls(
             name=data["name"],
             x=float(data.get("x", 0.0)),
             y=float(data.get("y", 0.0)),
             width=float(data.get("width", 4.0)),
             depth=float(data.get("depth", 3.0)),
         )
+        if data.get("points") is not None:
+            try:
+                room.set_polygon([(float(p[0]), float(p[1])) for p in data["points"]])
+            except (TypeError, ValueError, IndexError) as error:
+                raise ValidationError(f"room '{room.name}': bad points ({error})") from None
+        return room
+
+
+def _line_key(p, q):
+    """The line of the edge p -> q and the edge's interval on it: ``(key, a, b)``, ``a < b``."""
+    (px, py), (qx, qy) = p, q
+    if math.hypot(qx - px, qy - py) <= EPS:
+        return None, 0.0, 0.0
+    if abs(qy - py) <= 1e-9:
+        return ("H", _round(py)), min(px, qx), max(px, qx)
+    if abs(qx - px) <= 1e-9:
+        return ("V", _round(px)), min(py, qy), max(py, qy)
+    theta = math.atan2(qy - py, qx - px) % math.pi
+    theta = round(theta, 6) % round(math.pi, 6)
+    dx, dy = math.cos(theta), math.sin(theta)
+    offset = -dy * px + dx * py  # n . p with n = (-dy, dx)
+    a, b = dx * px + dy * py, dx * qx + dy * qy
+    return ("A", theta, _round(offset)), min(a, b), max(a, b)
+
+
+def _edge_frame(p, q):
+    """Origin (the foot of the normal from (0, 0)) and unit direction (angle in [0, pi)) of the
+    line through p and q."""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    length = math.hypot(dx, dy)
+    dx, dy = dx / length, dy / length
+    if dy < 0 or (abs(dy) <= 1e-12 and dx < 0):
+        dx, dy = -dx, -dy
+    along = p[0] * dx + p[1] * dy
+    return (p[0] - along * dx, p[1] - along * dy), (dx, dy)
+
+
+def _near(points, p, eps: float = 1e-4):
+    """``p``, or the corner of a room it is (rounding of the interval ends)."""
+    best = min(points, key=lambda c: math.dist(c, p))
+    return best if math.dist(best, p) <= eps else p
 
 
 # ---------------------------------------------------------------------------
@@ -386,15 +530,28 @@ class Floor:
         side of that room, so they stay stable when the house is resized
         (which is what lets normalised opening positions survive - section 11).
         """
-        # step 1 + 2
-        groups: Dict[Tuple[str, float], List[Tuple[str, str, float, float]]] = {}
+        # step 1 + 2: the line of an edge is ("H", y) or ("V", x) when it is axis-aligned (the
+        # keys of the rectangles, so their walls and ids are as they always were), else
+        # ("A", angle in [0, pi), signed offset): any angle (polygon rooms, docs/FREE_FORM.md)
+        groups: Dict[Tuple, List[Tuple[str, str, float, float]]] = {}
+        frames: Dict[Tuple, Tuple[Tuple[float, float], Tuple[float, float]]] = {}
+        corners: Dict[Tuple, List[Tuple[float, float]]] = {}
         for room in self.rooms:
-            for side, orient, fixed, a, b in room.edges():
-                key = (orient, _round(fixed))
+            for side, p, q in room.segments():
+                key, a, b = _line_key(p, q)
+                if key is None:
+                    continue
+                if key[0] == "A":
+                    # an angled line: the exact frame of its first edge, so that the walls end
+                    # exactly on the corners of the rooms
+                    frame = frames.setdefault(key, _edge_frame(p, q))
+                    (ox, oy), (dx, dy) = frame
+                    a, b = sorted(((p[0] - ox) * dx + (p[1] - oy) * dy, (q[0] - ox) * dx + (q[1] - oy) * dy))
+                    corners.setdefault(key, []).extend((p, q))
                 groups.setdefault(key, []).append((room.name, side, _round(a), _round(b)))
 
-        atomic: Dict[Tuple[str, float, float, float], List[Tuple[str, str]]] = {}
-        for (orient, fixed), segments in groups.items():
+        atomic: Dict[Tuple, List[Tuple[str, str]]] = {}
+        for key, segments in groups.items():
             breaks = sorted({value for _, _, a, b in segments for value in (a, b)})
             for room_name, side, a, b in segments:
                 inner = [v for v in breaks if a - EPS <= v <= b + EPS]
@@ -402,24 +559,25 @@ class Floor:
                     if hi - lo <= EPS:
                         continue
                     # step 3 + 4: same key => same physical wall
-                    atomic.setdefault((orient, fixed, lo, hi), []).append(
-                        (room_name, side)
-                    )
+                    atomic.setdefault(key + (lo, hi), []).append((room_name, side))
 
         walls: List[Wall] = []
         # Deterministic ordering so that regeneration is reproducible.
-        for (orient, fixed, lo, hi) in sorted(atomic):
-            owners = sorted(atomic[(orient, fixed, lo, hi)])
+        for akey in sorted(atomic):
+            owners = sorted(atomic[akey])
             primary_room, primary_side = owners[0]
-            if orient == "H":
-                start = (lo, fixed)
-                end = (hi, fixed)
+            lo, hi = akey[-2], akey[-1]
+            if akey[0] == "H":
+                start, end = (lo, akey[1]), (hi, akey[1])
+            elif akey[0] == "V":
+                start, end = (akey[1], lo), (akey[1], hi)
             else:
-                start = (fixed, lo)
-                end = (fixed, hi)
+                (ox, oy), (dx, dy) = frames[akey[:3]]
+                start = _near(corners[akey[:3]], (ox + dx * lo, oy + dy * lo))
+                end = _near(corners[akey[:3]], (ox + dx * hi, oy + dy * hi))
             walls.append(
                 Wall(
-                    id="",  # assigned below, needs the per-room ordering
+                    id=f"{primary_room}:{primary_side}",
                     start=start,
                     end=end,
                     height=float(self.height),
@@ -429,7 +587,6 @@ class Floor:
                     rooms=tuple(name for name, _ in owners),
                 )
             )
-            walls[-1] = replace(walls[-1], id=f"{primary_room}:{primary_side}")
 
         # Disambiguate: one room side may have been split into several atomic
         # walls by a neighbour. Append an index in that case (stable order).
@@ -446,6 +603,22 @@ class Floor:
             else:
                 final.append(replace(wall, id=f"L{self.level}_{wall.id}"))
         return final
+
+    def outward(self, wall: Wall) -> Tuple[float, float]:
+        """Unit normal (x, y) of a wall pointing out of its (first) room: for an exterior wall,
+        outside. Any room shape (a point just beside the middle of the wall is tested)."""
+        length = wall.length or 1.0
+        ux, uy = (wall.end[0] - wall.start[0]) / length, (wall.end[1] - wall.start[1]) / length
+        left = (-uy, ux)
+        cx, cy = wall.centre
+        probe = min(0.01, float(wall.thickness) / 4 or 0.01)
+        try:
+            room = self.room(wall.rooms[0])
+        except (KeyError, IndexError):
+            return (uy, -ux)
+        if room.contains(cx + left[0] * probe, cy + left[1] * probe):
+            return (uy, -ux)
+        return left
 
     def wall_map(self, base_z: float = 0.0) -> Dict[str, Wall]:
         return {wall.id: wall for wall in self.walls(base_z=base_z)}
@@ -926,10 +1099,7 @@ class House:
         fy = depth / float(self.depth)
         for storey in self.floors:
             for room in storey.rooms:
-                room.x = float(room.x) * fx
-                room.y = float(room.y) * fy
-                room.width = float(room.width) * fx
-                room.depth = float(room.depth) * fy
+                room.scale(fx, fy)
         self.width = width
         self.depth = depth
         return self

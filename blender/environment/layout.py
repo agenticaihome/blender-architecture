@@ -119,15 +119,7 @@ def house_bounds(house) -> Tuple[Tuple[float, float, float], Tuple[float, float,
 
 def _outward(wall, floor) -> Tuple[float, float]:
     """Unit vector (x, y) out of the room of an exterior wall."""
-    ux, uy = math.cos(wall.angle), math.sin(wall.angle)
-    left = (-uy, ux)
-    cx, cy = wall.centre
-    try:
-        rx, ry = floor.room(wall.rooms[0]).centre
-    except (KeyError, IndexError):
-        return (-left[0], -left[1])
-    side = (rx - cx) * left[0] + (ry - cy) * left[1]
-    return (-left[0], -left[1]) if side > 0 else left
+    return floor.outward(wall)
 
 
 class Layout:

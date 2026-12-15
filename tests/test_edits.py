@@ -147,10 +147,13 @@ def test_wall_errors(operation, args, message):
         run(cottage(), operation, *args)
     with pytest.raises(ValueError, match="1.5 m on each side"):
         run(cottage(), edits.create_wall, "salon", x=6.5)
-    # dormitorio (12 m) and salon (7 m) do not make a rectangle
+    # dormitorio (12 m) and salon (7 m) do not make a rectangle: since polygon rooms
+    # (docs/FREE_FORM.md) they make an L-shaped room
     wall = next(w["id"] for w in edits.walls(cottage()) if set(w["rooms"]) == {"dormitorio", "salon"})
-    with pytest.raises(ValueError, match="rectangle"):
-        run(cottage(), edits.delete_wall, wall)
+    h, _ = run(cottage(), edits.delete_wall, wall)
+    assert sorted(r.name for r in h.floor(0).rooms) == ["cocina", "dormitorio"]
+    merged = h.floor(0).room("dormitorio")
+    assert merged.is_polygon and len(merged.points) == 6 and abs(merged.area - (48 + 42)) < 1e-6
 
 
 def test_modify_wall_moves_the_rooms_on_both_sides_and_sets_its_floor():
