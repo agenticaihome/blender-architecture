@@ -355,6 +355,8 @@ export function shiftOf(house) {
 // west to east). The preview moves the room edges on the straight line of the wall that touch it,
 // as edits.modify_wall does; the server re-attaches the doors and windows.
 export function moveWall(house, wall, offset) {
+  const f0 = floorAt(house, wall.level);
+  if (wall.orient === "A" || f0.rooms.some((r) => r.points)) return moveLine(house, wall, offset);
   offset = r5(offset);
   const preview = clone(house);
   const f = floorAt(preview, wall.level);
@@ -396,6 +398,136 @@ export function moveWall(house, wall, offset) {
   const shift = shiftOf(preview);
   return { command: { action: "modify_wall", wall: wall.id, offset }, preview, problem, shift,
            rooms: moved.map(([r]) => r.name) };
+}
+
+// edits._move_line: an angled wall, or a floor with polygon rooms: the room corners on the wall's
+// line (along the stretch the wall is part of) move ``offset`` along its normal (+ east of a
+// south -> north wall, north of a west -> east one, the right of start -> end when angled).
+export function moveLine(house, wall, offset) {
+  offset = r5(offset);
+  const preview = clone(house);
+  const f = floorAt(preview, wall.level);
+  const [x0, y0] = wall.start, len = wall.length;
+  const ux = (wall.end[0] - x0) / len, uy = (wall.end[1] - y0) / len;
+  const n = wall.orient === "H" ? [0, 1] : wall.orient === "V" ? [1, 0] : [uy, -ux];
+  const onLine = (p) => (Math.abs((p[0] - x0) * -uy + (p[1] - y0) * ux) > 1e-5 ? null : (p[0] - x0) * ux + (p[1] - y0) * uy);
+  const edges = [];
+  for (const r of f.rooms) {
+    const pts = corners(r);
+    pts.forEach((p, i) => {
+      const q = pts[(i + 1) % pts.length], a = onLine(p), b = onLine(q);
+      if (a !== null && b !== null) edges.push({ r, i, j: (i + 1) % pts.length, a: Math.min(a, b), b: Math.max(a, b) });
+    });
+  }
+  let lo = 0, hi = len;
+  const moved = [];
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const e of edges) if (!moved.includes(e) && Math.min(e.b, hi) - Math.max(e.a, lo) >= -EPS) { moved.push(e); lo = Math.min(lo, e.a); hi = Math.max(hi, e.b); grown = true; }
+  }
+  let problem = null;
+  for (const r of new Set(moved.map((e) => e.r))) {
+    const idx = new Set(moved.filter((e) => e.r === r).flatMap((e) => [e.i, e.j]));
+    const pts = corners(r).map((p, k) => (idx.has(k) ? [r5(p[0] + n[0] * offset), r5(p[1] + n[1] * offset)] : p));
+    setPolygon(r, pts);
+    if (Math.abs(polyArea(pts)) < 2) problem = `room ${r.name} would be too small`;
+  }
+  const shift = shiftOf(preview);
+  return { command: { action: "modify_wall", wall: wall.id, offset }, preview, problem, shift,
+           rooms: [...new Set(moved.map((e) => e.r.name))] };
+}
+
+export function polyArea(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; s += a[0] * b[1] - b[0] * a[1]; }
+  return s / 2;
+}
+
+// A room becomes the polygon ``pts`` (its box too) - a preview of Room.set_polygon.
+export function setPolygon(room, pts) {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  room.x = Math.min(...xs); room.y = Math.min(...ys);
+  room.width = r5(Math.max(...xs) - room.x); room.depth = r5(Math.max(...ys) - room.y);
+  room.points = pts;
+}
+
+// -- polygon rooms and angled walls: drawing (docs/FREE_FORM.md) -----------------------------------
+
+//: Angles snap to this step (degrees) unless Shift is held.
+export const ANGLE_STEP = 15;
+
+// The corners of the rooms of a floor (and the one below): what a new corner snaps to.
+export function cornerPoints(house, level) {
+  const out = [];
+  for (const f of house.floors) if (f.level === level || f.level === level - 1) for (const r of f.rooms) out.push(...corners(r));
+  return out;
+}
+
+// The next corner of a polygon being drawn: to a room corner within reach, else from the last
+// corner at a multiple of 15 degrees and a length on the 0.25 m grid; ``free`` (Shift): as is
+// (on the grid). Returns {p, snapped: "corner" | "angle" | "grid" | null, angle, length}.
+export function snapCorner(prev, p, house, level, free = false) {
+  for (const c of cornerPoints(house, level)) if (Math.hypot(c[0] - p[0], c[1] - p[1]) <= REACH) return { p: [r5(c[0]), r5(c[1])], snapped: "corner" };
+  if (!prev || free) return { p: [r5(Math.round(p[0] / STEP) * STEP), r5(Math.round(p[1] / STEP) * STEP)], snapped: free ? null : "grid" };
+  const dx = p[0] - prev[0], dy = p[1] - prev[1];
+  const step = (ANGLE_STEP * Math.PI) / 180;
+  const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+  const length = Math.max(STEP, Math.round(Math.hypot(dx, dy) / STEP) * STEP);
+  return { p: [r5(prev[0] + Math.cos(angle) * length), r5(prev[1] + Math.sin(angle) * length)], snapped: "angle",
+           angle: Math.round((angle * 180) / Math.PI), length };
+}
+
+function segCross(a, b, c, d) {
+  const cr = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d);
+  return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+}
+
+// Why a polygon cannot be a room (the server checks it all again), or null.
+export function polygonProblem(pts, house, level = 0) {
+  if (pts.length < 3) return "a room needs 3 corners";
+  const area = Math.abs(polyArea(pts));
+  if (area < 2) return `${g(area)} m² is too small (at least 2 m²)`;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 2; j < pts.length; j++) {
+    if (i === 0 && j === pts.length - 1) continue;
+    if (segCross(pts[i], pts[(i + 1) % pts.length], pts[j], pts[(j + 1) % pts.length])) return "its walls cross";
+  }
+  const f = floorAt(house, level);
+  if (!f) return `there is no floor ${level}`;
+  for (const r of f.rooms) {
+    const rc = corners(r);
+    const into = pts.some((p) => inside(rc, p[0], p[1]) && !rc.some((c) => Math.hypot(c[0] - p[0], c[1] - p[1]) < 1e-6))
+      || rc.some((c) => inside(pts, c[0], c[1]) && !pts.some((p) => Math.hypot(c[0] - p[0], c[1] - p[1]) < 1e-6))
+      || pts.some((p, i) => rc.some((c, k) => segCross(p, pts[(i + 1) % pts.length], c, rc[(k + 1) % rc.length])));
+    if (into) return `it would overlap room ${r.name}`;
+  }
+  return null;
+}
+
+// Draw a polygon room: create_room {points} and its preview.
+export function drawPolygon(house, pts, level = 0, name = null) {
+  const f = floorAt(house, level);
+  name = name || nextRoomName(f);
+  const ccw = polyArea(pts) < 0 ? [...pts].reverse() : pts;
+  const command = { action: "create_room", name, level, points: ccw.map(([x, y]) => [r5(x), r5(y)]) };
+  const preview = clone(house);
+  const room = { name };
+  setPolygon(room, command.points);
+  floorAt(preview, level).rooms.push(room);
+  return { command, preview, shift: shiftOf(preview), problem: polygonProblem(command.points, house, level) };
+}
+
+// A wall across a room along a line (any angle): create_wall {room, start, end}. The room is the
+// one under the middle of the line.
+export function cutRoom(house, a, b, level = 0) {
+  const f = floorAt(house, level);
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const room = f && f.rooms.find((r) => inside(corners(r), mid[0], mid[1]));
+  if (!room) return { problem: "draw the wall across a room" };
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.3) return { problem: "a longer line" };
+  let name = room.name + "_2", n = 2;
+  while (f.rooms.some((r) => r.name === name)) name = `${room.name}_${++n}`;
+  return { command: { action: "create_wall", room: room.name, level, name, start: [r5(a[0]), r5(a[1])], end: [r5(b[0]), r5(b[1])] }, room: room.name };
 }
 
 // Where an opening of ``kind`` (its width) can go on a wall around ``u`` metres from its start:

@@ -224,3 +224,32 @@ test("any roof: faces from the server, picked, previewed at another pitch", () =
   const gable = fixtures.polygons.roof;
   if (!gable.legacy) assert.ok(gable.faces.some((f) => f.kind === "gable"));
 });
+
+test("drawing at any angle: corners snap to 15° and 0.25 m (Shift: free), polygon room, cut, angled wall drag", () => {
+  const box = fixtures.box.house;  // main 10 x 8
+  const c = M.snapCorner([10, 0], [12.1, 1.3], box, 0);
+  assert.equal(c.snapped, "angle");
+  assert.equal(c.angle % 15, 0);
+  assert.ok(close(c.length % 0.25, 0, 1e-9) && close(Math.hypot(c.p[0] - 10, c.p[1]), c.length, 1e-4));
+  assert.deepEqual(M.snapCorner([10, 0], [10.2, 7.85], box, 0).p, [10, 8]);  // a room corner within reach
+  const free = M.snapCorner([10, 0], [12.13, 1.37], box, 0, true);
+  assert.equal(free.snapped, null);
+  const bay = M.drawPolygon(box, [[10, 0], [12, 1.5], [12, 4.5], [10, 6]], 0);
+  assert.equal(bay.problem, null);
+  assert.equal(bay.command.action, "create_room");
+  assert.equal(bay.command.points.length, 4);
+  assert.match(M.drawPolygon(box, [[5, 2], [14, 2], [14, 5]], 0).problem, /overlap room main/);
+  assert.match(M.drawPolygon(box, [[11, 0], [14, 3], [14, 0], [11, 3]], 0).problem, /cross|small/);
+  const cut = M.cutRoom(box, [0, 1], [10, 6], 0);
+  assert.equal(cut.command.action, "create_wall");
+  assert.equal(cut.command.room, "main");
+  assert.deepEqual(cut.command.start, [0, 1]);
+  const poly = fixtures.polygons.house;
+  const e0 = M.deriveWalls(M.floorAt(poly, 0)).find((w) => w.id === "L0_mirador:e0");
+  const moved = M.moveWall(poly, e0, 0.3);
+  assert.equal(moved.command.action, "modify_wall");
+  assert.deepEqual(moved.rooms, ["mirador"]);
+  const before = M.floorAt(poly, 0).rooms.find((r) => r.name === "mirador");
+  const after = M.floorAt(moved.preview, 0).rooms.find((r) => r.name === "mirador");
+  assert.ok(Math.abs(M.polyArea(after.points)) > Math.abs(M.polyArea(M.corners(before))));
+});

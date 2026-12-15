@@ -57,6 +57,8 @@
   .tools button.style { min-width:0; font-size:12px; padding:6px 8px; }
   .tools button.style.on { background:#cfe0c3; }
   .tools .levels { display:inline-flex; gap:2px; }
+  .tools button.rooftype { min-width:0; font-size:12px; padding:6px 7px; }
+  .tools button.rooftype.on { background:#cfe0c3; }
   .tools button.level { min-width:0; font-size:12px; padding:6px 7px; }
   .tools button.level.on { background:#cfe0c3; }
   .tip { position:absolute; left:12px; top:10px; background:rgba(255,252,246,.85); color:#5a4e3d; border-radius:8px; padding:5px 9px; font-size:12px; max-width:min(520px, 70%); pointer-events:none; }
@@ -104,12 +106,14 @@
 <div id="main">
   <div id="view">
     <div id="design">
-      <div class="tip" id="tip"><b>Arrastra</b> en el suelo: una habitación · una <b>pared</b>: moverla · el <b>suelo</b> de una habitación: moverla · el <b>tejado</b>: su pendiente (⌂ lo oculta) · <b>clic</b>: elegir, Supr borra · botón derecho: girar · rueda: zoom</div>
+      <div class="tip" id="tip"><b>Arrastra</b> en el suelo: una habitación · una <b>pared</b>: moverla · el <b>suelo</b> de una habitación: moverla · el <b>tejado</b>: su pendiente (⌂ lo oculta) · <b>clic</b>: elegir, Supr borra · <b>Polígono</b> / <b>Tabique</b>: paredes en cualquier ángulo · botón derecho: girar · rueda: zoom</div>
       <div class="tools" id="tools">
         <button id="t-build" class="on" data-tool="build" title="arrastrar: dibujar y mover"><span>✥</span>Construir</button>
         <button id="t-window" data-tool="window" title="clic en una pared exterior"><span>▦</span>Ventana</button>
         <button id="t-door" data-tool="door" title="clic en una pared"><span>▯</span>Puerta</button>
-        <button id="t-tree" data-tool="tree" title="clic en el jardín: un árbol más (el sitio lo elige el jardín)"><span>♣</span>Árbol</button>
+        <button id="t-poly" data-tool="poly" title="una habitación de cualquier forma: clic en cada esquina (ángulos de 15°; Mayús: libre), clic en la primera esquina, doble clic o Intro para cerrar; Retroceso quita la última"><span>⬠</span>Polígono</button>
+        <button id="t-cut" data-tool="cut" title="arrastrar a través de una habitación: una pared en cualquier ángulo (15°; Mayús: libre) que la parte en dos"><span>╱</span>Tabique</button>
+        <button id="t-tree" data-tool="tree" title="clic en el jardín: un árbol justo ahí; clic en un árbol: quitarlo"><span>♣</span>Árbol</button>
         <i class="sep"></i>
         <button class="style" id="s-cottage" data-style="cottage">Cottage</button>
         <button class="style" id="s-medieval" data-style="medieval">Medieval</button>
@@ -117,6 +121,9 @@
         <button class="style" id="s-fantasy" data-style="fantasy">Fantasía</button>
         <i class="sep"></i>
         <button id="b-roof" class="on" title="mostrar u ocultar el tejado (sin tejado se llega a las habitaciones)"><span>⌂</span>Tejado</button>
+        <button class="rooftype" data-roof="gable" title="tejado a dos aguas (uno por ala)">2 aguas</button>
+        <button class="rooftype" data-roof="hip" title="tejado a cuatro aguas (todos los aleros en pendiente)">4 aguas</button>
+        <button class="rooftype" data-roof="flat" title="tejado plano">Plano</button>
         <span class="levels" id="levels" title="planta en la que se dibuja y se elige (las de abajo se ven transparentes)"></span>
         <i class="sep"></i>
         <button id="b-undo" title="deshacer (Ctrl+Z)"><span>↶</span></button>
@@ -262,6 +269,7 @@ const builder = window.builder = new Builder(document.getElementById("design"), 
   onChange: (s) => {
     history(s.history);
     for (const b of document.querySelectorAll(".tools .style")) b.classList.toggle("on", builder.house && b.dataset.style === builder.house.house.style);
+    for (const b of document.querySelectorAll(".tools .rooftype")) b.classList.toggle("on", builder.house && b.dataset.roof === builder.house.roof.type);
     levels();
   },
 });
@@ -290,6 +298,7 @@ for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () 
   for (const o of document.querySelectorAll(".tools [data-tool]")) o.classList.toggle("on", o === b);
 };
 for (const b of document.querySelectorAll(".tools .style")) b.onclick = () => builder.setStyle(b.dataset.style);
+for (const b of document.querySelectorAll(".tools .rooftype")) b.onclick = () => builder.setRoofType(b.dataset.roof);
 document.getElementById("b-roof").onclick = (e) => e.currentTarget.classList.toggle("on", builder.toggleRoof());
 document.getElementById("b-undo").onclick = () => builder.undo();
 // Render: the sentence "render borrador" of the command box (the MCP server renders a draft in Blender);

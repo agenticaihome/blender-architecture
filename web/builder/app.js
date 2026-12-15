@@ -298,7 +298,8 @@ export class Builder {
   pick(event) {
     if (!this.shown) return null;
     const { o, d } = this.ray(event);
-    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" && this.roofShown, level: this.view });
+    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" && this.roofShown, level: this.view,
+                                            roofFaces: this.env && this.env.roof });
   }
 
   // Where the ray meets the horizontal plane z.
@@ -323,9 +324,16 @@ export class Builder {
     el.addEventListener("pointermove", (e) => this.move(e));
     el.addEventListener("pointerup", (e) => this.up(e));
     el.addEventListener("pointerleave", () => { if (!this.drag) this.hover(null); });
+    el.addEventListener("dblclick", () => { if (this.tool === "poly" && this.polyPts && this.polyPts.length >= 3) this.polyClose(); });
     window.addEventListener("keydown", (e) => {
       if (e.target.closest && e.target.closest("input, textarea")) return;
       if (!this.root.offsetParent) return;  // the Blender tab is open
+      if (this.polyPts && (e.key === "Enter" || e.key === "Backspace")) {
+        e.preventDefault();
+        if (e.key === "Enter") this.polyClose();
+        else { this.polyPts.pop(); if (!this.polyPts.length) this.cancel(); else this.polyHover(null); }
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && this.selection) { e.preventDefault(); this.remove(); }
       else if (e.key === "Escape") { this.cancel(); this.select(null); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
@@ -335,10 +343,18 @@ export class Builder {
 
   down(e) {
     if (e.button !== 0 || !this.house || this.busy) return;
+    if (this.tool === "poly") return this.polyClick(e);
     const hit = this.pick(e);
     if (!hit) return;
     this.renderer.domElement.setPointerCapture(e.pointerId);
     this.drag = { hit, x: e.clientX, y: e.clientY, moved: false, result: null, tool: this.tool, ray: this.ray(e) };
+    if (this.tool === "cut") {  // a wall across a room, at any angle
+      const p = this.onPlane(e, this.floorZ());
+      if (!p) { this.drag = null; return; }
+      this.drag.mode = "cut";
+      this.drag.start = M.snapCorner(null, p, this.house, this.level, e.shiftKey).p;
+      return;
+    }
     if (this.tool !== "build") return;
     const z = hit.point[2];
     if (hit.kind === "ground") this.drag.mode = "draw";
@@ -355,16 +371,33 @@ export class Builder {
     if (!drag) return this.hover(e);
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true;
-    if (drag.tool !== "build") return;
+    if (drag.tool !== "build" && drag.tool !== "cut") return;
     const p = this.onPlane(e, drag.mode === "draw" ? this.floorZ() : drag.z);
     let result = null;
-    if (drag.mode === "draw" && p) {
+    if (drag.mode === "cut" && p) {
+      const end = M.snapCorner(drag.start, p, this.house, this.level, e.shiftKey);
+      result = M.cutRoom(this.house, drag.start, end.p, this.level);
+      const len = Math.hypot(end.p[0] - drag.start[0], end.p[1] - drag.start[1]);
+      result.text = `${M.g(len)} m${end.angle !== undefined ? ` · ${end.angle}°` : ""}${result.room ? " · " + result.room : ""}`;
+      result.at = [(drag.start[0] + end.p[0]) / 2, (drag.start[1] + end.p[1]) / 2, this.floorZ() + 0.3];
+      this.line([drag.start, end.p], !!result.problem);
+    } else if (drag.mode === "draw" && p) {
       const rect = M.snapRect(drag.start, p, this.house, this.level);
       result = M.drawRoom(this.house, rect, this.level);
       result.problem = M.rectProblem(rect, this.house, this.level);
       result.rect = rect;
       result.text = `${M.g(rect.x1 - rect.x0)} × ${M.g(rect.y1 - rect.y0)} m`;
       result.at = [(rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2, this.floorZ() + 0.05];
+    } else if (drag.mode === "wall" && p && drag.hit.wall.orient === "A") {
+      // an angled wall: along its normal (the right of start -> end), in 5 cm steps
+      const w = drag.hit.wall, ux = (w.end[0] - w.start[0]) / w.length, uy = (w.end[1] - w.start[1]) / w.length;
+      const off = Math.round(((p[0] - drag.start[0]) * uy - (p[1] - drag.start[1]) * ux) / 0.05) * 0.05;
+      result = Math.abs(off) < 1e-6 ? { idle: true } : M.moveWall(this.house, w, off);
+      if (!result.idle) {
+        const mid = M.wallPoint(w, w.length / 2);
+        result.text = `${off >= 0 ? "+" : ""}${M.g(off)} m`;
+        result.at = [mid[0] + uy * off, mid[1] - ux * off, w.base + w.height + 0.3];
+      }
     } else if (drag.mode === "wall" && p) {
       const w = drag.hit.wall, axis = w.orient === "H" ? 1 : 0;
       const lines = M.edgeLines(this.house, w.level)[axis ? "ys" : "xs"].filter((v) => Math.abs(v - w.fixed) > 1e-6);
@@ -385,7 +418,7 @@ export class Builder {
       result = this.moveRoom(room, drag.hit.level, dx, dy);
     } else if (drag.mode === "slide" && p) {
       const w = drag.hit.wall;
-      const u = (w.orient === "H" ? p[0] : p[1]) - w.lo;
+      const u = M.wallU(w, p);
       result = M.slideOpening(this.house, w, drag.hit.opening, u);
       if (result.same) result = { idle: true };
     } else if (drag.mode === "pitch") {
@@ -422,6 +455,12 @@ export class Builder {
   }
 
   roofTop(house) {
+    const geo = this.env && this.env.roof;
+    if (geo && !geo.legacy) {  // any roof: over its highest point, at the preview's pitch
+      const k = geo.type === "flat" ? 1 : Math.tan((house.roof.pitch * Math.PI) / 180) / Math.tan((geo.pitch * Math.PI) / 180);
+      const top = geo.faces.flatMap((f) => f.points).reduce((a, p) => (p[2] > a[2] ? p : a));
+      return [top[0], top[1], geo.eave + (top[2] - geo.eave) * k + 0.6];
+    }
     const r = M.roof(house);
     return [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, r.eave + r.rise + 0.6];
   }
@@ -432,6 +471,7 @@ export class Builder {
     this.drag = null;
     this.showLabel(null);
     this.guide(null);
+    this.line(null);
     if (!drag.moved) return this.click(drag.hit, drag.tool, drag.ray);
     const res = drag.result;
     if (!res || res.idle) return;
@@ -444,6 +484,7 @@ export class Builder {
   }
 
   cancel() {
+    if (this.polyPts) { this.polyPts = null; this.line(null); this.showLabel(null); if (this.house) this.show(this.house, this.env); }
     if (!this.drag) return;
     this.drag = null;
     this.showLabel(null);
@@ -480,8 +521,80 @@ export class Builder {
     return this.select({ kind: hit.kind, wall: hit.wall.id, position: hit.opening.position, level: hit.wall.level });
   }
 
+  // -- the polygon tool: click the corners (15° steps; Shift: free), click the first corner (or
+  // double-click, Enter) to close; Backspace takes the last corner back, Esc cancels. ----------
+
+  polyCorner(e) {
+    const p = this.onPlane(e, this.floorZ());
+    if (!p) return null;
+    const pts = this.polyPts || [];
+    const prev = pts.length ? pts[pts.length - 1] : null;
+    const c = M.snapCorner(prev, p, this.house, this.level, e.shiftKey);
+    // near the first corner on the screen: close
+    if (pts.length >= 3) {
+      const [sx, sy] = this.toScreen([...pts[0], this.floorZ()]);
+      if (Math.hypot(sx - e.clientX, sy - e.clientY) < 14) c.closes = true;
+    }
+    if (c.closes || (pts.length >= 3 && Math.hypot(c.p[0] - pts[0][0], c.p[1] - pts[0][1]) < 1e-6)) { c.p = pts[0]; c.closes = true; }
+    return c;
+  }
+
+  async polyClick(e) {
+    const c = this.polyCorner(e);
+    if (!c) return;
+    if (c.closes) return this.polyClose();
+    const last = this.polyPts && this.polyPts[this.polyPts.length - 1];
+    if (last && Math.hypot(last[0] - c.p[0], last[1] - c.p[1]) < 1e-6) return;  // the 2nd click of a double-click
+    this.polyPts = [...(this.polyPts || []), c.p];
+    this.polyHover(e);
+  }
+
+  polyHover(e) {
+    const pts = this.polyPts || [];
+    const c = e && this.polyCorner(e);
+    const all = c && !c.closes ? [...pts, c.p] : pts;
+    this.line(all.length ? [...all, ...(c && c.closes ? [pts[0]] : [])] : null);
+    if (all.length >= 3) {
+      const res = M.drawPolygon(this.house, all, this.level);
+      this.pendingPreview = { house: res.preview, env: this.env, roof: false };
+      this.polyProblem = res.problem;
+    } else this.pendingPreview = { house: this.house, env: this.env };
+    if (c && pts.length) {
+      const prev = pts[pts.length - 1], len = Math.hypot(c.p[0] - prev[0], c.p[1] - prev[1]);
+      const text = c.closes ? "close" : `${M.g(len)} m${c.angle !== undefined ? ` · ${c.angle}°` : ""}`;
+      this.showLabel(this.polyProblem && all.length >= 3 ? `${text} · ${this.polyProblem}` : text, [...c.p, this.floorZ() + 0.3], !!(this.polyProblem && all.length >= 3));
+    }
+  }
+
+  async polyClose() {
+    const pts = this.polyPts || [];
+    if (pts.length < 3) return;
+    const res = M.drawPolygon(this.house, pts, this.level);
+    this.polyPts = null;
+    this.line(null);
+    this.showLabel(null);
+    if (res.problem) { this.say({ error: res.problem, local: true }); this.show(this.house, this.env); return; }
+    await this.commit([res.command], { shift: res.shift, what: "room" });
+  }
+
+  // A line over the ground (the polygon being drawn, the cut of the Tabique tool): red if refused.
+  line(pts, bad = false) {
+    if (this.lineObj) { this.lineObj.geometry.dispose(); this.scene.remove(this.lineObj); this.lineObj = null; }
+    if (!pts || pts.length < 2) { this.dirty = true; return; }
+    const z = this.floorZ() + 0.08;
+    const geo = new THREE.BufferGeometry().setFromPoints(pts.map((p) => toThree([p[0], p[1], z])));
+    const obj = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: bad ? 0xe0645a : 0x2f6fd0, depthTest: false }));
+    obj.renderOrder = 11;
+    this.lineObj = obj;
+    this.scene.add(obj);
+    this.dirty = true;
+  }
+
+  setRoofType(type) { return this.commit([{ action: "modify_roof", type }], { what: "roof " + type }); }
+
   // Hover with the window / door tool: a ghost of the opening where a click would put it.
   hover(e) {
+    if (this.tool === "poly" && this.house) return this.polyHover(e);
     if (!this.house || (this.tool !== "window" && this.tool !== "door")) return;
     const hit = e && this.pick(e);
     if (hit && hit.kind === "wall") {
@@ -536,8 +649,10 @@ export class Builder {
           const op = f[sel.kind + "s"].find((o) => o.wall === w.id && Math.abs(o.position - sel.position) < 1e-4);
           if (op) {
             const [a, b] = M.span(op, w.length), h = w.thickness / 2 + 0.05;
-            box = w.orient === "H" ? [[w.lo + a, w.fixed - h, z + op.sill], [w.lo + b, w.fixed + h, z + op.sill + op.height]]
-              : [[w.fixed - h, w.lo + a, z + op.sill], [w.fixed + h, w.lo + b, z + op.sill + op.height]];
+            const ux = (w.end[0] - w.start[0]) / w.length, uy = (w.end[1] - w.start[1]) / w.length;
+            const pts = [a, b].flatMap((u) => [-h, h].map((v) => { const q = M.wallPoint(w, u); return [q[0] - uy * v, q[1] + ux * v]; }));
+            box = [[Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), z + op.sill],
+                   [Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1])), z + op.sill + op.height]];
           }
         }
       }
