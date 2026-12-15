@@ -1483,10 +1483,10 @@ cottage) y se manda al soltar:
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
 | 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
-| ▤ Interior | la vista en corte: sin tejado, las paredes cortadas a 1,15 m, una planta (⇅ cambia de planta); se llega a los muebles | — |
+| ▤ Interior | la vista en corte: sin tejado, las paredes cortadas a 1,15 m, la planta del selector Casa · P0 · P1 (Casa: la baja; las de abajo transparentes); se llega a los muebles | — |
 | 🛋 Amueblar | los muebles automáticos de toda la casa (o de la habitación elegida) y las puertas interiores que falten | `auto_furnish` |
 | arrastrar un mueble (vista Interior) | lo mueve: rejilla de 5 cm, la espalda se pega a la pared cercana y se gira hacia ella, rojo donde no cabe; a otra habitación también | `move_furniture` (otra habitación: `remove_furniture` + `add_furniture`) |
-| R / clic + Supr | gira 90° el mueble (al arrastrarlo o elegido) / lo borra | `move_furniture rotation` / `remove_furniture` |
+| R / clic + Supr | gira 90° el mueble (al arrastrarlo o elegido) / lo borra; arrastrado junto a una pared inclinada se pone de espaldas a ella, con su ángulo | `move_furniture rotation` / `remove_furniture` |
 | clic en el suelo de una habitación (vista Interior) | su paleta: qué es (salón, cocina…), *+ mueble* de su tipo, *Amueblar* esa habitación, lo que no cabe | `set_room_kind` / `add_furniture` / `auto_furnish` |
 | botón derecho / central / rueda | girar / desplazar / zoom | — |
 
@@ -2135,7 +2135,9 @@ docker compose run --rm blender pytest service/tests/test_intents.py service/tes
   tiene la distribución automática de su tipo (derivada como las paredes: sigue a la
   habitación si cambia de tamaño o se mueve una puerta); **con** lista (`[]` = vacía) tiene los
   muebles puestos o movidos a mano: `{id, type, x, y, rotation, width?, depth?, height?,
-  parent?}`, (x, y) el centro en coordenadas de la habitación, giros de 90°. El primer cambio a
+  parent?}`, (x, y) el centro en coordenadas de la habitación (desde su `x, y`: en una
+  habitación polígono, la esquina de su caja), `rotation` en grados (0, 90, 180, 270 en las
+  paredes de un rectángulo; cualquier ángulo, a 0,001°, contra una pared inclinada). El primer cambio a
   mano de una habitación guarda sus muebles automáticos como su lista; `auto_furnish` la
   devuelve a automática.
 * **Reglas** (`blender/interior/layout.py`, deterministas, sin azar): nada fuera de la
@@ -2156,7 +2158,21 @@ docker compose run --rm blender pytest service/tests/test_intents.py service/tes
 * **Puertas interiores**: `auto_furnish` pone primero una puerta a cada habitación a la que no
   se llega (desde las que tienen puerta a la calle; en una planta alta, desde la mayor, donde
   llegaría la escalera), en la pared más larga que comparte con una a la que sí se llega
-  (`doors: false` no las pone). Los ejemplos no tenían ninguna.
+  (`doors: false` no las pone). Los ejemplos no tenían ninguna. También en una pared
+  inclinada compartida.
+* **Habitaciones polígono** (una L, un mirador, una esquina cortada: docs/FREE_FORM.md): su
+  interior es el polígono de las caras interiores de sus paredes y tiene un lado por arista
+  (`e0`, `e1`…, en el orden de `points`). Las mismas reglas: un mueble de pared se apoya en
+  cualquier arista recta y **toma su ángulo** (su planta es entonces un rectángulo girado, no se
+  encaja a los ejes); «dentro», «solapa», el barrido de las puertas y el frente de las ventanas
+  se comprueban con esos polígonos (en una L nada cruza la esquina interior; el frente de una
+  ventana en una pared inclinada es un rectángulo girado). «La pared de enfrente» de una arista
+  es la que más la mira. Al cambiar la forma de la habitación sus muebles a mano se quedan
+  donde están en la casa (sus x, y se recalculan) y se quita el que quedaría fuera; lo que no
+  cabe se dice en `missing`. En la web el arrastre pega el mueble a la pared inclinada más
+  cercana (y a una segunda en una esquina); en Blender se gira la malla con su ángulo.
+
+  ![un despacho con una pared inclinada: escritorio, sillón y estantería de espaldas a ella](docs/preview_interior_polygon.png)
 
 Herramientas (MCP y órdenes estructuradas): `set_room_kind`, `auto_furnish` (`room` o toda la
 casa), `clear_furniture`, `add_furniture` (sin `x`/`y`: donde mejor cabe; sin `room`: en la
