@@ -249,7 +249,10 @@ export function buildHouse(house, env = null, options = {}) {
   P.cut = null;
   for (const p of options.pieces || []) {
     if (above(p.level) || ghost(p.level)) continue;
-    for (const [m, a, b] of worldBoxes(p)) P.box("f_" + m, a, b);
+    for (const [m, a, b, plan] of worldBoxes(p)) {
+      if (plan) P.slab("f_" + m, plan.map(([x, y]) => [x, y, a[2]]), plan.map(([x, y]) => [x, y, b[2]]));  // turned (an angled wall)
+      else P.box("f_" + m, a, b);
+    }
   }
   // the roof: the faces the server sends (blender/model/roofs.py: any plan, gable / hip / flat),
   // or the gable roof of always over a rectangle

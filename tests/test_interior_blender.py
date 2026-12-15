@@ -133,3 +133,29 @@ def test_render_smoke_of_the_interior():
     bpy.ops.render.render(write_still=True)
     assert os.path.getsize(path) > 0
     palette.reset_cache()
+
+
+def test_a_piece_against_an_angled_wall_is_turned_in_blender():
+    """Polygon rooms: the desk of an office whose longest wall is angled is built turned to that
+    wall (its vertices are the layout's footprint, not an axis-aligned box)."""
+    import math
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    house = House.simple(width=10, depth=8)
+    edits.create_room(house, name="despacho", points=[[6, 8], [11, 8], [11, 9], [6, 13]])
+    edits.snap(house)
+    interior_edits.auto_furnish(house)
+    edits.snap(house)
+    house.validate()
+    generator.generate_house(house, environment=False)
+    desk = next(p for p in layout.furnish(house).pieces() if p.room == "despacho" and p.type == "desk")
+    assert not layout.right_angle(desk.rotation)
+    obj = bpy.data.objects["AIG_furniture_despacho_desk"]
+    a = math.radians(desk.rotation)
+    # in the desk's own frame every vertex is inside its box (+ the chair in front)
+    local = [((v.co.x - desk.x) * math.cos(a) + (v.co.y - desk.y) * math.sin(a),
+              -(v.co.x - desk.x) * math.sin(a) + (v.co.y - desk.y) * math.cos(a)) for v in obj.data.vertices]
+    assert max(abs(x) for x, _ in local) <= desk.width / 2 + 1e-4
+    assert min(y for _, y in local) >= -desk.depth / 2 - 1e-4
+    # and the world box is wider than the desk: it is turned
+    xs = [v.co.x for v in obj.data.vertices]
+    assert max(xs) - min(xs) > desk.width + 0.05

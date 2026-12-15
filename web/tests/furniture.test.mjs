@@ -42,11 +42,11 @@ test("the plan of a room (inside, door swings, window fronts) is the Python plan
       const f = M.floorAt(h.house, py.level);
       const room = f.rooms.find((r) => r.name === py.room);
       const plan = F.planRoom(f, room, M.deriveWalls(f, M.baseZ(h.house, f.level)));
-      assert.ok(closeAll(plan.interior, py.interior, 1e-4), `${name} ${py.room}`);
+      assert.ok(closeAll(plan.interior.flat(), py.interior.flat(), 1e-4), `${name} ${py.room}`);
       assert.equal(plan.doors.length, py.doors.length, `${name} ${py.room} doors`);
-      plan.doors.forEach((r, i) => assert.ok(closeAll(r, py.doors[i], 1e-4), `${name} ${py.room} door ${i}`));
+      plan.doors.forEach((r, i) => assert.ok(closeAll(r.flat(), py.doors[i].flat(), 1e-4), `${name} ${py.room} door ${i}`));
       assert.equal(plan.windows.length, py.windows.length, `${name} ${py.room} windows`);
-      plan.windows.forEach(([r, sill], i) => assert.ok(closeAll(r, py.windows[i][0], 1e-4) && sill === py.windows[i][1]));
+      plan.windows.forEach(([r, sill], i) => assert.ok(closeAll(r.flat(), py.windows[i][0].flat(), 1e-4) && sill === py.windows[i][1]));
     }
   }
 });
@@ -110,4 +110,44 @@ test("a ray picks the piece it meets first", () => {
   assert.equal(hit.piece.id, "bed");
   assert.ok(close(hit.t, 10 - bed.height, 1e-6));
   assert.equal(F.pickPiece(pieces, [-5, -5, 10], [0, 0, -1], M.rayBox), null);
+});
+
+test("polygon rooms: the plan is a polygon, pieces against an angled wall take its angle and fit", () => {
+  const h = fx.houses.polygon_rooms;
+  const rooms = Object.fromEntries(h.interior.rooms.map((r) => [r.room, r]));
+  const f = M.floorAt(h.house, 0), walls = M.deriveWalls(f, 0);
+  const plan = (name) => F.planRoom(f, f.rooms.find((r) => r.name === name), walls);
+  const ell = plan("dormitorio");
+  assert.equal(ell.interior.length, 6);
+  assert.ok(rooms.dormitorio.pieces.some((p) => p.type === "bed"));
+  const office = plan("despacho");
+  const desk = rooms.despacho.pieces.find((p) => p.type === "desk");
+  assert.ok(desk && !F.rightAngle(desk.rotation), `desk turned ${desk && desk.rotation}`);
+  assert.ok(Math.abs(desk.rotation - office.sides[2].rotation) < 1e-6);  // its back on the angled wall
+  // a piece across the inner corner of the L does not fit, though its box is inside the box of the room
+  const across = { ...rooms.dormitorio.pieces[0], id: "x", type: "wardrobe", width: 1.2, depth: 0.6, height: 2, rotation: 0, x: 13.2, y: 3.2 };
+  assert.equal(F.problem(ell, across, []), "it does not fit inside the room");
+  // dragged near the angled wall: facing turns it to the wall, the snap puts its back on the wall (gap 0.02)
+  const s = office.sides[2], t = (s.a + s.b) / 2 - 1.2;  // 1.2 m from the middle of the angled wall, 0.3 m in
+  const [gx, gy] = [t * s.u[0] + (s.c + 0.3) * s.n[0], t * s.u[1] + (s.c + 0.3) * s.n[1]];
+  const rot = F.facing(office, gx, gy);
+  assert.ok(Math.abs(rot - s.rotation) < 1e-6);
+  const piece = { type: "bookshelf", width: 0.9, depth: 0.35, height: 1.9, rotation: rot, x: gx, y: gy };
+  const [x, y] = F.snapPiece(office, piece, gx, gy);
+  const d = Math.min(...F.corners(F.footprint({ ...piece, x, y })).map(([px, py]) => px * s.n[0] + py * s.n[1] - s.c));
+  assert.ok(Math.abs(d - F.GAP) < 1e-3, `back ${d} from the wall`);
+  assert.equal(F.problem(office, { ...piece, x, y, id: "b" }, []), null);  // inside, off the door
+});
+
+test("a turned piece: its boxes are slabs, a ray picks it in its own frame", () => {
+  const p = { id: "desk", type: "desk", width: 1.2, depth: 0.6, height: 0.75, rotation: 30, x: 2, y: 2, z: 0 };
+  const parts = F.worldBoxes(p);
+  assert.ok(parts.every((b) => b[3] && b[3].length === 4));
+  const built = buildHouse(fx.houses.cottage.house, null, { pieces: [p] });
+  assert.ok(built.parts.f_wood);
+  const hit = F.pickPiece([p], [2.5, 2.2, 10], [0, 0, -1], M.rayBox);
+  assert.equal(hit && hit.piece.id, "desk");
+  assert.equal(F.pickPiece([p], [2.75, 1.5, 10], [0, 0, -1], M.rayBox), null);  // in its box, not in it
+  assert.equal(F.rotation(-90), 270);
+  assert.equal(F.rotation(26.56505), 26.565);
 });

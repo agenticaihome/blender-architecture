@@ -962,3 +962,21 @@ def test_the_3d_view_gets_the_furniture(http):
     assert moved["error"] is None or "fit" in moved["error"]
     _, _, back = builder(http, undo=1)
     assert back["error"] is None
+
+
+def test_furniture_in_a_polygon_room_through_the_tools(session):
+    """#23 on #22 round 2: an office whose longest wall is angled; its desk takes that angle (any
+    rotation in the interior output and in the room's own list), the tool schema takes any angle."""
+    call(session, "create_house", example="cottage")
+    out = call(session, "create_room", name="despacho", points=[[12, 0], [17, 0], [17, 1], [12, 5]])
+    assert not out.get("isError"), out
+    done = call(session, "auto_furnish", room="despacho")["structuredContent"]
+    room = next(r for r in done["interior"]["rooms"] if r["room"] == "despacho")
+    desk = next(p for p in room["pieces"] if p["type"] == "desk")
+    assert desk["rotation"] % 90 != 0, desk
+    turned = call(session, "move_furniture", item="desk", room="despacho", rotation=desk["rotation"])
+    assert not turned["isError"]
+    plant = call(session, "add_furniture", type="plant", room="despacho", x=0.5, y=0.5, rotation=12.5)
+    assert not plant["isError"], plant["content"][0]["text"]
+    mine = next(r for r in plant["structuredContent"]["house"]["floors"][0]["rooms"] if r["name"] == "despacho")
+    assert mine["furniture"][-1]["rotation"] == 12.5

@@ -207,20 +207,28 @@ class Wall:
 # ---------------------------------------------------------------------------
 
 
+def _rotation_of(value):
+    try:
+        return _catalogue.rotation(value)
+    except (TypeError, ValueError):
+        raise ValidationError(f"furniture rotation must be a number of degrees, got {value!r}") from None
+
+
 @dataclass
 class Furniture:
     """A piece of furniture placed by hand (or kept after an edit) in a room.
 
     ``x``, ``y`` is the centre of its footprint in the room's own coordinates (from the room's
-    south-west corner ``(room.x, room.y)``), ``rotation`` how far it is turned counter-clockwise
-    (0: its front faces north; 90, 180, 270), ``width`` / ``depth`` / ``height`` override the
+    south-west corner ``(room.x, room.y)``; the corner of the box of a polygon room), ``rotation``
+    how far it is turned counter-clockwise in degrees (0: its front faces north; 90, 180, 270
+    against the walls of a rectangle, any angle against an angled wall), ``width`` / ``depth`` / ``height`` override the
     default size of its type (blender/interior/catalogue.py).
     """
 
     type: str
     x: float = 0.0
     y: float = 0.0
-    rotation: int = 0
+    rotation: float = 0
     id: str = ""
     width: Optional[float] = None
     depth: Optional[float] = None
@@ -237,8 +245,12 @@ class Furniture:
         for label, value in (("x", self.x), ("y", self.y)):
             if not math.isfinite(float(value)):
                 raise ValidationError(f"room '{room}': {self.id} {label} must be finite")
-        if int(self.rotation) not in _catalogue.ROTATIONS or float(self.rotation) != int(self.rotation):
-            raise ValidationError(f"room '{room}': {self.id} rotation must be 0, 90, 180 or 270, "
+        try:
+            ok = _catalogue.rotation(self.rotation) == self.rotation
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise ValidationError(f"room '{room}': {self.id} rotation must be degrees in [0, 360), "
                                   f"got {self.rotation}")
         for label in ("width", "depth", "height"):
             value = getattr(self, label)
@@ -255,7 +267,8 @@ class Furniture:
 
     def to_dict(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {"id": self.id, "type": self.type, "x": _round(self.x),
-                                "y": _round(self.y), "rotation": int(self.rotation)}
+                                "y": _round(self.y),
+                                "rotation": _catalogue.rotation(self.rotation)}
         for label in ("width", "depth", "height"):
             if getattr(self, label) is not None:
                 data[label] = _round(getattr(self, label))
@@ -266,7 +279,8 @@ class Furniture:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Furniture":
         return cls(type=str(data.get("type", "")), x=float(data.get("x", 0.0)),
-                   y=float(data.get("y", 0.0)), rotation=int(data.get("rotation", 0)),
+                   y=float(data.get("y", 0.0)),
+                   rotation=_rotation_of(data.get("rotation", 0)),
                    id=str(data.get("id") or data.get("type", "")),
                    width=None if data.get("width") is None else float(data["width"]),
                    depth=None if data.get("depth") is None else float(data["depth"]),
@@ -328,6 +342,10 @@ class Room:
         if len(pts) < 3:
             raise ValidationError(f"room '{self.name}': a polygon needs 3 or more distinct corners")
         x0, y0, x1, y1 = _geom.bounds(pts)
+        # the furniture of its own list stays where it is in the world (its x, y are relative)
+        dx, dy = float(self.x) - x0, float(self.y) - y0
+        for piece in self.furniture or [] if abs(dx) > 1e-9 or abs(dy) > 1e-9 else []:
+            piece.x, piece.y = round(float(piece.x) + dx, 6), round(float(piece.y) + dy, 6)
         self.x, self.y, self.width, self.depth = x0, y0, x1 - x0, y1 - y0
         if _geom.is_rectangle(pts):
             self.shape = None

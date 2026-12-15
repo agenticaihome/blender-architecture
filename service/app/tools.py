@@ -243,9 +243,10 @@ POSITION = dict(NUMBER, minimum=0, maximum=1,
                             "of its largest free part).")
 RENDER = {"type": "string", "enum": list(QUALITY),
           "description": "Render the house after the change (as render_house) and return the PNG."}
-ROTATION = {"type": "integer", "enum": list(catalogue.ROTATIONS),
+ROTATION = {"type": "number",
             "description": "Degrees counter-clockwise: 0 its front faces north (+y), 90 west, "
-                           "180 south, 270 east."}
+                           "180 south, 270 east; any angle (a piece against an angled wall of a "
+                           "polygon room takes the angle of that wall: see interior)."}
 ITEM = {"type": "string", "description": "A piece: its id (bed, counter_2: see interior) or "
                                          "its type (sofa)."}
 

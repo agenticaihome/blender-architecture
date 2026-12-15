@@ -243,25 +243,98 @@ export function boxes(type, w, d, h) {
   return out;
 }
 
-// A local vector turned ``rotation`` degrees counter-clockwise (a multiple of 90).
-export function turn(x, y, rotation) {
-  const r = ((rotation % 360) + 360) % 360;
-  if (r === 90) return [-y, x];
-  if (r === 180) return [-x, -y];
-  if (r === 270) return [y, -x];
-  return [x, y];
+// -- shapes: a rect [x0, y0, x1, y1], or a polygon [[x, y], ...] counter-clockwise (a piece turned by
+// an angle that is not a right angle, the inside of a polygon room, a zone of an angled wall) -------
+
+// A rotation in degrees in [0, 360), to 0.001 (catalogue.rotation).
+export function rotation(v) {
+  let r = Math.round((((Number(v) % 360) + 360) % 360) * 1000) / 1000;
+  if (r >= 360) r = 0;
+  return r;
+}
+export const rightAngle = (r) => ((Number(r) % 90) + 90) % 90 === 0;
+export const isRect = (a) => a.length === 4 && typeof a[0] === "number";
+export const corners = (a) => (isRect(a) ? [[a[0], a[1]], [a[2], a[1]], [a[2], a[3]], [a[0], a[3]]] : a);
+export function bbox(a) {
+  if (isRect(a)) return a;
+  const xs = a.map((p) => p[0]), ys = a.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+export function areaOf(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; s += p[0] * q[1] - q[0] * p[1]; }
+  return s / 2;
+}
+// Sutherland-Hodgman: ``subject`` (any simple polygon) cut by a convex ccw polygon.
+function clip(subject, convex) {
+  let out = subject;
+  for (let i = 0; i < convex.length && out.length; i++) {
+    const [ax, ay] = convex[i], [bx, by] = convex[(i + 1) % convex.length];
+    const side = (p) => (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax);
+    const src = out;
+    out = [];
+    for (let j = 0; j < src.length; j++) {
+      const p = src[j], q = src[(j + 1) % src.length], sp = side(p), sq = side(q);
+      if (sp >= 0) out.push(p);
+      if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+  }
+  return out;
+}
+// Do two shapes (rects or convex polygons) overlap by more than EPS? (separating axes)
+export function overlap(a, b) {
+  if (isRect(a) && isRect(b)) return Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > EPS && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > EPS;
+  const pa = corners(a), pb = corners(b);
+  for (const poly of [pa, pb]) {
+    for (let i = 0; i < poly.length; i++) {
+      const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length], len = Math.hypot(x1 - x0, y1 - y0);
+      if (len < 1e-12) continue;
+      const nx = -(y1 - y0) / len, ny = (x1 - x0) / len;
+      const da = pa.map(([x, y]) => x * nx + y * ny), db = pb.map(([x, y]) => x * nx + y * ny);
+      if (Math.min(Math.max(...da), Math.max(...db)) - Math.max(Math.min(...da), Math.min(...db)) <= EPS) return false;
+    }
+  }
+  return true;
+}
+// Is ``a`` (a rect or a convex polygon) inside ``b`` (a rect or any polygon), to 0.1 mm?
+export function inside(a, b) {
+  if (isRect(a) && isRect(b)) return a[0] >= b[0] - 1e-4 && a[1] >= b[1] - 1e-4 && a[2] <= b[2] + 1e-4 && a[3] <= b[3] + 1e-4;
+  const pa = corners(a);
+  let per = 0;
+  for (let i = 0; i < pa.length; i++) per += Math.hypot(pa[(i + 1) % pa.length][0] - pa[i][0], pa[(i + 1) % pa.length][1] - pa[i][1]);
+  return areaOf(clip(corners(b), pa)) >= areaOf(pa) - 1e-4 * per;
 }
 
+// A local vector turned ``rotation`` degrees counter-clockwise (right angles exactly).
+export function turn(x, y, rotation) {
+  if (rightAngle(rotation)) {
+    const r = ((Math.round(rotation) % 360) + 360) % 360;
+    if (r === 90) return [-y, x];
+    if (r === 180) return [-x, -y];
+    if (r === 270) return [y, -x];
+    return [x, y];
+  }
+  const a = (rotation * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return [x * c - y * s, x * s + y * c];
+}
+
+// A rectangle of a piece's own frame in the world: a rect (a right angle) or its 4 corners.
 export function localRect(cx, cy, rotation, lx0, ly0, lx1, ly1) {
+  if (!rightAngle(rotation)) {
+    return [[lx0, ly0], [lx1, ly0], [lx1, ly1], [lx0, ly1]].map(([x, y]) => { const [a, b] = turn(x, y, rotation); return [cx + a, cy + b]; });
+  }
   const [ax, ay] = turn(lx0, ly0, rotation), [bx, by] = turn(lx1, ly1, rotation);
   return [cx + Math.min(ax, bx), cy + Math.min(ay, by), cx + Math.max(ax, bx), cy + Math.max(ay, by)];
 }
 
-// The boxes of a piece in the world (model coordinates): [material, [min], [max]].
+// The boxes of a piece in the world (model coordinates): [material, [min], [max]], and a 4th item,
+// the 4 corners of its plan, when the piece is not turned by a right angle (mesh.js: a slab).
 export function worldBoxes(p) {
   return boxes(p.type, p.width, p.depth, p.height).map(([m, a, b]) => {
+    const z0 = (p.z || 0) + 0.02 + a[2], z1 = (p.z || 0) + 0.02 + b[2];
     const r = localRect(p.x, p.y, p.rotation, a[0], a[1], b[0], b[1]);
-    return [m, [r[0], r[1], (p.z || 0) + 0.02 + a[2]], [r[2], r[3], (p.z || 0) + 0.02 + b[2]]];
+    if (!isRect(r)) { const [x0, y0, x1, y1] = bbox(r); return [m, [x0, y0, z0], [x1, y1, z1], r]; }
+    return [m, [r[0], r[1], z0], [r[2], r[3], z1]];
   });
 }
 
@@ -272,12 +345,12 @@ export function footprint(p) {
 export function clearance(p) {
   const s = spec(p.type), out = [];
   if (s.front > 0) out.push(localRect(p.x, p.y, p.rotation, -p.width / 2, p.depth / 2, p.width / 2, p.depth / 2 + s.front));
-  if (s.around > 0) { const [a, b, c, d] = footprint(p); out.push([a - s.around, b - s.around, c + s.around, d + s.around]); }
+  if (s.around > 0) {
+    if (rightAngle(p.rotation)) { const [a, b, c, d] = footprint(p); out.push([a - s.around, b - s.around, c + s.around, d + s.around]); }
+    else { const k = s.around; out.push(localRect(p.x, p.y, p.rotation, -p.width / 2 - k, -p.depth / 2 - k, p.width / 2 + k, p.depth / 2 + k)); }
+  }
   return out;
 }
-
-export const overlap = (a, b) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > EPS && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > EPS;
-export const inside = (a, b) => a[0] >= b[0] - 1e-4 && a[1] >= b[1] - 1e-4 && a[2] <= b[2] + 1e-4 && a[3] <= b[3] + 1e-4;
 
 // -- a room: its inside, door swings, window fronts (layout.plan_room) ---------------------------------
 
@@ -288,8 +361,93 @@ function sideOf(wall, room) {
   return null;
 }
 
+// -- a polygon room (layout.plan_polygon): one side per edge, its inside the polygon of the inner faces
+
+// A side: the inner face {p: p . n == c} (n into the room, u along it), a..b along u, the rotation of
+// a piece with its back on it.
+const sidePoint = (s, t, off) => [t * s.u[0] + (s.c + off) * s.n[0], t * s.u[1] + (s.c + off) * s.n[1]];
+const along = (s, x, y) => x * s.u[0] + y * s.u[1];
+function sideZone(s, t0, t1, reach) {
+  const pts = [sidePoint(s, t0, 0), sidePoint(s, t1, 0), sidePoint(s, t1, reach), sidePoint(s, t0, reach)];
+  if (s.u[0] * s.u[1] === 0) return bbox(pts);
+  return areaOf(pts) > 0 ? pts : pts.reverse();
+}
+function sideDistance(s, x, y) {
+  const t = Math.min(Math.max(along(s, x, y), s.a), s.b), [px, py] = sidePoint(s, t, 0);
+  return Math.hypot(x - px, y - py);
+}
+function edgeOf(wall, pts) {
+  for (let i = 0; i < pts.length; i++) {
+    const [px, py] = pts[i], [qx, qy] = pts[(i + 1) % pts.length], len = Math.hypot(qx - px, qy - py);
+    if (len < 1e-9) continue;
+    const ux = (qx - px) / len, uy = (qy - py) / len;
+    if ([wall.start, wall.end].every(([x, y]) => {
+      const t = (x - px) * ux + (y - py) * uy, d = -(x - px) * uy + (y - py) * ux;
+      return Math.abs(d) <= 1e-4 && t >= -1e-4 && t <= len + 1e-4;
+    })) return i;
+  }
+  return null;
+}
+function crossLines(p, d, q, e) {
+  const den = d[0] * e[1] - d[1] * e[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den;
+  return [p[0] + d[0] * t, p[1] + d[1] * t];
+}
+function sideRotation(nx, ny) {
+  const deg = (Math.atan2(ny, nx) * 180) / Math.PI - 90, near = Math.round(deg / 90) * 90;
+  return rotation(Math.abs(deg - near) < 1e-6 ? near : deg);
+}
+
+function planPolygon(floor, room, walls) {
+  const pts = room.points, n = pts.length, def = floor.wall_thickness / 2;
+  const half = new Array(n).fill(null), on = Array.from({ length: n }, () => []);
+  for (const w of walls) {
+    if (!w.rooms.includes(room.name)) continue;
+    const i = edgeOf(w, pts);
+    if (i === null) continue;
+    on[i].push(w);
+    half[i] = half[i] === null ? w.thickness / 2 : Math.max(half[i], w.thickness / 2);
+  }
+  const h = half.map((v) => (v === null ? def : v)), dirs = [], norms = [];
+  for (let i = 0; i < n; i++) {
+    const [px, py] = pts[i], [qx, qy] = pts[(i + 1) % n], len = Math.hypot(qx - px, qy - py) || 1;
+    dirs.push([(qx - px) / len, (qy - py) / len]);
+    norms.push([-(qy - py) / len, (qx - px) / len]);
+  }
+  const inner = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i - 1 + n) % n;
+    const a = [pts[j][0] + norms[j][0] * h[j], pts[j][1] + norms[j][1] * h[j]];
+    const b = [pts[i][0] + norms[i][0] * h[i], pts[i][1] + norms[i][1] * h[i]];
+    inner.push(crossLines(a, dirs[j], b, dirs[i]) || b);
+  }
+  const sides = inner.map((p, i) => {
+    const q = inner[(i + 1) % n], u = dirs[i], nn = norms[i];
+    return { name: "e" + i, a: p[0] * u[0] + p[1] * u[1], b: q[0] * u[0] + q[1] * u[1], c: p[0] * nn[0] + p[1] * nn[1], u, n: nn,
+             rotation: sideRotation(nn[0], nn[1]) };
+  });
+  const plan = { room: room.name, level: floor.level, interior: inner, doors: [], windows: [], sides };
+  const ops = [...floor.doors.map((d) => ({ ...d, kind: "door" })), ...floor.windows.map((w) => ({ ...w, kind: "window" }))];
+  for (let i = 0; i < n; i++) {
+    const side = sides[i];
+    for (const w of on[i]) {
+      const wu = [(w.end[0] - w.start[0]) / w.length, (w.end[1] - w.start[1]) / w.length];
+      for (const op of ops.filter((o) => o.wall === w.id)) {
+        const c = op.position * w.length;
+        const ts = [c - op.width / 2 - DOOR_MARGIN, c + op.width / 2 + DOOR_MARGIN]
+          .map((u) => along(side, w.start[0] + wu[0] * u, w.start[1] + wu[1] * u)).sort((p, q) => p - q);
+        const zone = sideZone(side, ts[0], ts[1], op.kind === "door" ? op.width + DOOR_MARGIN : WINDOW_DEPTH);
+        if (op.kind === "door") plan.doors.push(zone); else plan.windows.push([zone, op.sill]);
+      }
+    }
+  }
+  return plan;
+}
+
 // ``walls``: the walls of the floor (model.js deriveWalls).
 export function planRoom(floor, room, walls) {
+  if (room.points) return planPolygon(floor, room, walls);
   const mine = walls.filter((w) => w.rooms.includes(room.name)).map((w) => [w, sideOf(w, room)]);
   const half = { south: floor.wall_thickness / 2, north: floor.wall_thickness / 2, west: floor.wall_thickness / 2, east: floor.wall_thickness / 2 };
   const seen = new Set();
@@ -341,8 +499,26 @@ export function problem(plan, p, others = []) {
 export function snapPiece(plan, p, x, y, reach = 0.25, origin = null) {
   if (origin) { x = origin[0] + Math.round((x - origin[0]) / STEP) * STEP; y = origin[1] + Math.round((y - origin[1]) / STEP) * STEP; }
   else { x = Math.round(x / STEP) * STEP; y = Math.round(y / STEP) * STEP; }
+  if (plan.sides) {  // a polygon room: onto the nearest wall (any angle), then onto a second one across it (a corner)
+    let used = null;
+    for (let k = 0; k < 2; k++) {
+      const foot = corners(footprint({ ...p, x, y }));
+      let best = null;
+      for (const s of plan.sides) {
+        if (used && Math.abs(s.n[0] * used.n[0] + s.n[1] * used.n[1]) > 0.99) continue;
+        const ts = foot.map(([px, py]) => along(s, px, py));
+        if (Math.max(...ts) < s.a || Math.min(...ts) > s.b) continue;
+        const d = Math.min(...foot.map(([px, py]) => px * s.n[0] + py * s.n[1] - s.c));
+        if (Math.abs(d) < reach && (!best || Math.abs(d) < Math.abs(best.d))) best = { s, d };
+      }
+      if (!best) break;
+      x += best.s.n[0] * (GAP - best.d); y += best.s.n[1] * (GAP - best.d);
+      used = best.s;
+    }
+    return [r4(x), r4(y)];
+  }
   const moved = { ...p, x, y };
-  const [a, b, c, d] = footprint(moved), [ix0, iy0, ix1, iy1] = plan.interior;
+  const [a, b, c, d] = bbox(footprint(moved)), [ix0, iy0, ix1, iy1] = plan.interior;
   if (Math.abs(a - ix0) < reach) x += ix0 + GAP - a; else if (Math.abs(ix1 - c) < reach) x -= c - (ix1 - GAP);
   if (Math.abs(b - iy0) < reach) y += iy0 + GAP - b; else if (Math.abs(iy1 - d) < reach) y -= d - (iy1 - GAP);
   return [r4(x), r4(y)];
@@ -350,6 +526,7 @@ export function snapPiece(plan, p, x, y, reach = 0.25, origin = null) {
 
 // The rotation a piece against a wall takes near (x, y): its back to the nearest wall.
 export function facing(plan, x, y) {
+  if (plan.sides) return plan.sides.reduce((best, s) => (sideDistance(s, x, y) < sideDistance(best, x, y) - 1e-9 ? s : best)).rotation;
   const [x0, y0, x1, y1] = plan.interior;
   const d = { south: y - y0, north: y1 - y, west: x - x0, east: x1 - x };
   return ROTATION[SIDES.reduce((best, s) => (d[s] < d[best] - 1e-9 ? s : best), "south")];
@@ -359,8 +536,15 @@ export function facing(plan, x, y) {
 export function pickPiece(pieces, o, dir, rayBox) {
   let best = null;
   for (const p of pieces) {
-    const [a, b, c, d] = footprint(p);
-    const t = rayBox(o, dir, [a, b, p.z || 0], [c, d, (p.z || 0) + Math.max(p.height, 0.3)]);
+    const z0 = p.z || 0, z1 = z0 + Math.max(p.height, 0.3);
+    let t;
+    if (rightAngle(p.rotation)) {
+      const [a, b, c, d] = footprint(p);
+      t = rayBox(o, dir, [a, b, z0], [c, d, z1]);
+    } else {  // in the frame of the piece
+      const lo = turn(o[0] - p.x, o[1] - p.y, -p.rotation), ld = turn(dir[0], dir[1], -p.rotation);
+      t = rayBox([lo[0], lo[1], o[2]], [ld[0], ld[1], dir[2]], [-p.width / 2, -p.depth / 2, z0], [p.width / 2, p.depth / 2, z1]);
+    }
     if (t !== null && (best === null || t < best.t)) best = { piece: p, t };
   }
   return best;

@@ -83,11 +83,29 @@ def furnished():
     interior_edits.set_room_kind(h, "cocina", "bathroom")
     edits.snap(h)
     out["cottage_edited"] = h
+    out["polygon_rooms"] = polygon_rooms()
     return out
 
 
+def polygon_rooms():
+    """Furniture in polygon rooms (docs/INTERIORS.md): an L bedroom, a kitchen with a cut corner,
+    an office whose longest wall is angled, an interior door on an angled shared wall."""
+    h = House.simple(width=10, depth=8)
+    edits.create_room(h, name="dormitorio", points=[[10, 0], [16, 0], [16, 3], [13, 3], [13, 7], [10, 7]])
+    edits.create_room(h, name="cocina", points=[[0, 8], [6, 8], [6, 12], [2, 12], [0, 10]])
+    edits.create_room(h, name="despacho", points=[[6, 8], [11, 8], [11, 9], [6, 13]])
+    edits.add_window(h, wall="L0_cocina:e3", position=0.5, size="small")
+    edits.snap(h)
+    interior_edits.auto_furnish(h)
+    edits.snap(h)
+    return h
+
+
 def rect(r):
-    return [round(v, 5) for v in r]
+    """A zone: a rect, or the corners of a polygon."""
+    if layout.is_rect(r):
+        return [round(v, 5) for v in r]
+    return [[round(x, 5), round(y, 5)] for x, y in r]
 
 
 def build_furniture():
@@ -111,7 +129,8 @@ def build_furniture():
             for p in plan.pieces:
                 for dx, dy, turn in ((0.5, 0, 0), (-1.5, 0, 0), (0, 0.7, 0), (0, -2.0, 0), (0, 0, 90), (0.3, -0.3, 180)):
                     moved = layout.Piece(p.room, p.level, p.id, p.type, round(p.x + dx, 4), round(p.y + dy, 4),
-                                         (p.rotation + turn) % 360, p.width, p.depth, p.height, p.z, p.auto, p.parent)
+                                         catalogue.rotation(p.rotation + turn), p.width, p.depth, p.height, p.z,
+                                         p.auto, p.parent)
                     probes.append({"piece": moved.to_dict(), "problem": plan.problem(moved)})
         data["houses"][name] = {"house": h.to_dict(), "interior": interior.to_dict(), "plans": plans,
                                 "probes": probes}

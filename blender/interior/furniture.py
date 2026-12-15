@@ -20,8 +20,19 @@ from . import layout, shapes
 
 
 def _mesh(piece: layout.Piece) -> "bpy.types.Mesh":
-    parts = [shapes.rotate(b, piece.rotation, piece.x, piece.y, piece.z + 0.02)
+    right = layout.right_angle(piece.rotation)
+    # a right angle: the boxes turned exactly; any other angle (against an angled wall): the boxes
+    # in the piece's own frame, every vertex turned about its centre
+    parts = [shapes.rotate(b, piece.rotation if right else 0, piece.x if right else 0.0,
+                           piece.y if right else 0.0, piece.z + 0.02)
              for b in shapes.boxes(piece.type, piece.width, piece.depth, piece.height)]
+
+    def place(x, y, z):
+        if right:
+            return x, y, z
+        tx, ty = layout.turn(x, y, piece.rotation)
+        return piece.x + tx, piece.y + ty, z
+
     keys = []
     for mat, _, _ in parts:
         if mat not in keys:
@@ -29,8 +40,8 @@ def _mesh(piece: layout.Piece) -> "bpy.types.Mesh":
     bm = bmesh.new()
     pieces = []
     for i, (mat, (x0, y0, z0), (x1, y1, z1)) in enumerate(parts):
-        verts = [bm.verts.new(v) for v in ((x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
-                                           (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1))]
+        verts = [bm.verts.new(place(*v)) for v in ((x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+                                                   (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1))]
         for a, b, c, d in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
             face = bm.faces.new((verts[a], verts[b], verts[c], verts[d]))
             face.material_index = keys.index(mat)

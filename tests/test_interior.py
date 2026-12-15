@@ -4,6 +4,7 @@ Pure Python: no Blender (tests/test_interior_blender.py builds the meshes)."""
 
 import copy
 import json
+import math
 import os
 import sys
 
@@ -381,7 +382,7 @@ def test_furniture_round_trips_and_validates():
 
 @pytest.mark.parametrize("bad, match", [
     ({"type": "spaceship", "x": 1, "y": 1}, "unknown furniture"),
-    ({"type": "bed", "x": 1, "y": 1, "rotation": 45}, "rotation"),
+    ({"type": "bed", "x": 1, "y": 1, "rotation": "north"}, "rotation"),
     ({"type": "bed", "x": 50, "y": 1}, "outside the room"),
     ({"type": "bed", "x": 1, "y": 1, "width": 9}, "width"),
 ])
@@ -400,7 +401,7 @@ def test_the_schema_accepts_a_furnished_house():
                {"action": "set_room_kind", "room": "solar", "kind": "office"})
     jsonschema.validate(h.to_dict(), schema)
     room = h.to_dict()["floors"][0]["rooms"][0]
-    room["furniture"][0]["rotation"] = 45
+    room["furniture"][0]["rotation"] = 360  # [0, 360): any angle, 360 is 0
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({**h.to_dict(), "floors": [{**h.to_dict()["floors"][0], "rooms": [room]}]}, schema)
 
@@ -411,3 +412,138 @@ def test_old_houses_load_unchanged():
         h = House.from_dict(raw)
         assert "furnished" not in h.to_dict()["house"]
         assert all("kind" not in r and "furniture" not in r for f in h.to_dict()["floors"] for r in f["rooms"])
+
+
+# -- polygon rooms (docs/FREE_FORM.md): an L, a cut corner, an angled wall ---------------------------
+
+
+def polygon_house():
+    """The polygon_rooms fixture of web/tests/make_fixtures.py, unfurnished."""
+    h = House.simple(width=10, depth=8)
+    edits.create_room(h, name="dormitorio", points=[[10, 0], [16, 0], [16, 3], [13, 3], [13, 7], [10, 7]])
+    edits.create_room(h, name="cocina", points=[[0, 8], [6, 8], [6, 12], [2, 12], [0, 10]])
+    edits.create_room(h, name="despacho", points=[[6, 8], [11, 8], [11, 9], [6, 13]])
+    edits.add_window(h, wall="L0_cocina:e3", position=0.5, size="small")
+    edits.snap(h)
+    return h
+
+
+def _no_overlaps(plan):
+    for i, p in enumerate(plan.pieces):
+        assert layout.inside(p.footprint(), plan.interior), (plan.name, p.id)
+        for q in plan.pieces[i + 1:]:
+            assert not layout.overlap(p.footprint(), q.footprint()), (plan.name, p.id, q.id)
+
+
+def test_furniture_in_an_l_shaped_room():
+    h, changes = run(polygon_house(), {"action": "auto_furnish"})
+    plan = layout.furnish(h).plan("dormitorio")
+    assert plan.polygon and len(plan.interior) == 6 and plan.names == ["e%d" % i for i in range(6)]
+    assert {"bed", "wardrobe"} <= {p.type for p in plan.pieces}, plan.missing
+    _no_overlaps(plan)
+    # the inner corner (13, 3) of the L: nothing may cross it, though it is inside the box
+    across = plan.piece("wardrobe", 13.2, 3.2, 0)
+    assert plan.problem(across) == "it does not fit inside the room"
+    # a free corner (0.3 m from both walls of a corner of the L): a plant fits there
+    free = [(x, y) for x, y in layout._corners_in(plan, 0.3) if plan.problem(plan.piece("plant", x, y, 0)) is None]
+    assert free
+    room = h.floors[0].room("dormitorio")
+    x, y = round(free[0][0] - room.x, 3), round(free[0][1] - room.y, 3)
+    # placed by hand, it is kept; the JSON keeps it relative to the box
+    h2, _ = run(h, {"action": "add_furniture", "type": "plant", "room": "dormitorio", "x": x, "y": y})
+    room = h2.floors[0].room("dormitorio")
+    assert room.furniture[-1].x == x and House.from_dict(json.loads(json.dumps(h2.to_dict()))).to_dict() == h2.to_dict()
+    with pytest.raises(ValueError, match="does not fit"):  # in the cut-off corner of its box
+        run(h2, {"action": "add_furniture", "type": "plant", "room": "dormitorio", "x": 5.0, "y": 6.0})
+
+
+def test_furniture_against_an_angled_wall_takes_its_angle():
+    h, _ = run(polygon_house(), {"action": "auto_furnish"})
+    plan = layout.furnish(h).plan("despacho")
+    side = plan.sides["e2"]  # (11, 9) -> (6, 13): angled, the longest wall, no door
+    assert side.rotation == pytest.approx(cat.rotation(math.degrees(math.atan2(-5, -4)) - 90))
+    desk = next(p for p in plan.pieces if p.type == "desk")
+    assert desk.side == "e2" and desk.rotation == side.rotation and not layout.right_angle(desk.rotation)
+    back = min(x * side.n[0] + y * side.n[1] - side.c for x, y in layout.corners(desk.footprint()))
+    assert back == pytest.approx(layout.GAP, abs=1e-6)  # its back on the inner face of the wall
+    _no_overlaps(plan)
+    # a piece put by hand near the angled wall turns to it; the rotation is kept in the JSON
+    t = (side.a + side.b) / 2 + 1.3
+    x, y = side.point(t, 0.4)
+    room = h.floors[0].room("despacho")
+    h2, _ = run(h, {"action": "add_furniture", "type": "bookshelf", "room": "despacho",
+                    "x": round(x - room.x, 3), "y": round(y - room.y, 3)})
+    mine = h2.floors[0].room("despacho").furniture[-1]
+    assert mine.rotation == side.rotation and h2.to_dict()["floors"][0]["rooms"][-1]["furniture"][-1]["rotation"] == side.rotation
+    h2.validate()
+    # turned 90 degrees more: it would stand with its side to the wall and stick out of the room
+    with pytest.raises(ValueError, match="does not fit"):
+        run(h2, {"action": "move_furniture", "item": mine.id, "room": "despacho", "rotation": mine.rotation + 90})
+
+
+def test_doors_and_windows_of_angled_walls_keep_their_free_space():
+    h, changes = run(polygon_house(), {"action": "auto_furnish"})
+    plan = layout.furnish(h).plan("cocina")
+    zone, sill, side, _ = plan.windows[0]
+    assert side == "e3" and not layout.is_rect(zone)  # the window front of the cut corner: turned
+    for p in plan.pieces:
+        if p.height > sill + 0.01:
+            assert not layout.overlap(p.footprint(), zone), p.id
+    for zone, _, _ in plan.doors:
+        assert not any(layout.overlap(p.footprint(), zone) for p in plan.pieces)
+    fridge = plan.piece("fridge", *plan.sides["e3"].centre((plan.sides["e3"].a + plan.sides["e3"].b) / 2, 0.7),
+                        plan.sides["e3"].rotation)
+    assert plan.problem(fridge) == "it would stand in front of a window"
+
+
+def test_an_interior_door_on_an_angled_shared_wall():
+    h = House.simple(width=10, depth=8)
+    edits.create_wall(h, "main", start=[4, 0], end=[6, 8], name="estudio")  # an angled partition
+    edits.snap(h)
+    walls = h.floors[0].walls()
+    angled = [w for w in walls if not w.exterior]
+    assert len(angled) == 1 and abs(angled[0].start[0] - angled[0].end[0]) > 1
+    assert not any(d.wall == angled[0].id for d in h.floors[0].doors)
+    h2, _ = run(h, {"action": "auto_furnish"})
+    door = [d for d in h2.floors[0].doors if d.wall == angled[0].id]
+    assert len(door) == 1
+    interior = layout.furnish(h2)
+    for plan in interior.plans:  # its swing on both sides, nothing in it
+        assert any(s.startswith("e") for _, s, _ in plan.doors) or plan.doors
+        _no_overlaps(plan)
+        for zone, _, _ in plan.doors:
+            assert not any(layout.overlap(p.footprint(), zone) for p in plan.pieces)
+
+
+def test_reshaping_a_polygon_room_keeps_or_drops_its_pieces():
+    h, _ = run(polygon_house(), {"action": "auto_furnish"},
+               {"action": "clear_furniture", "room": "dormitorio"},
+               {"action": "add_furniture", "type": "plant", "room": "dormitorio", "x": 5.5, "y": 0.5},
+               {"action": "add_furniture", "type": "wardrobe", "room": "dormitorio", "x": 2.0, "y": 6.555,
+                "rotation": 180})
+    room = h.floors[0].room("dormitorio")
+    before = {p.id: (room.x + p.x, room.y + p.y) for p in room.furniture}
+    # the L made shorter from the west: its box moves, the pieces stay where they are in the world
+    room.set_polygon([(11, 0), (16, 0), (16, 3), (13, 3), (13, 7), (11, 7)])
+    edits.snap(h)
+    room = h.floors[0].room("dormitorio")
+    for p in room.furniture:
+        assert (room.x + p.x, room.y + p.y) == pytest.approx(before[p.id], abs=2e-3)
+    # its foot cut off and a corner cut: the plant, slid back into the box, would stand in the cut
+    # corner (its centre outside the room): it is dropped
+    room.set_polygon([(11, 0), (12, 0), (13, 1), (13, 7), (11, 7)])
+    edits.snap(h)
+    assert {p.id for p in h.floors[0].room("dormitorio").furniture} == {"wardrobe"}
+    h.validate()
+
+
+def test_any_rotation_is_a_number_of_degrees():
+    assert cat.rotation(-90) == 270 and cat.rotation(450) == 90 and isinstance(cat.rotation(90.0), int)
+    assert cat.rotation(26.56505117707799) == 26.565 and cat.rotation(359.9999) == 0
+    with pytest.raises(ValueError):
+        cat.rotation(float("nan"))
+    p = layout.Piece("r", 0, "desk", "desk", 0, 0, 30, 1.2, 0.6, 0.75)
+    assert len(p.footprint()) == 4 and not layout.is_rect(p.footprint())
+    assert layout.extent(1.2, 0.6, 90) == (0.6, 1.2)
+    assert layout.extent(1.0, 1.0, 45) == pytest.approx((2 ** 0.5, 2 ** 0.5))
+    assert layout.overlap(p.footprint(), (0.5, 0.0, 1.0, 0.1)) and not layout.overlap(p.footprint(), (0.7, 0.4, 1.0, 0.6))

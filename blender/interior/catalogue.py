@@ -13,6 +13,7 @@ stands against a wall. Sizes are metres; every piece can override width, depth a
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -175,11 +176,25 @@ KIND_TYPES: Dict[str, Tuple[str, ...]] = {
     "other": (),
 }
 
-#: A piece is turned this many degrees, counter-clockwise (0: its front faces north, +y).
+#: A piece is turned counter-clockwise (0: its front faces north, +y): any angle (against an
+#: angled wall of a polygon room it takes the angle of the wall); these are the right angles of
+#: the walls of a rectangle.
 ROTATIONS = (0, 90, 180, 270)
 #: Size limits of a piece (metres).
 MIN_SIZE, MAX_SIZE = 0.2, 6.0
 MAX_PIECES = 40
+
+
+def rotation(value):
+    """A rotation in degrees in [0, 360), to 0.001 degree (a whole number of degrees: an int,
+    so the JSON of the right angles stays 0, 90, 180, 270)."""
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError("a rotation is a number of degrees, not %r" % (value,))
+    v = round(v % 360.0, 3)
+    if v >= 360.0:
+        v = 0.0
+    return int(v) if v == int(v) else v
 
 
 def spec(type_: str) -> Spec:

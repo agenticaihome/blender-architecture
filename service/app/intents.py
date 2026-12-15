@@ -1016,7 +1016,7 @@ class RuleParser(Parser):
                          if (p.id == s["item"] or p.type == s["item"])
                          and ("room" not in command or p.room == command["room"])]
                 if found:
-                    command["rotation"] = (found[-1].rotation + int(turn)) % 360 // 90 * 90
+                    command["rotation"] = furniture_catalogue.rotation(found[-1].rotation + int(turn))
             return [command]
         if n == "delete_room":
             name, level = self.pick(s["room"], h, u, c)

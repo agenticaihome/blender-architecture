@@ -63,7 +63,7 @@ def _keep(h: House, f, r) -> layout.RoomPlan:
 def _piece_of(room, p: layout.Piece) -> Furniture:
     s = cat.TYPES[p.type]
     piece = Furniture(type=p.type, x=round(p.x - float(room.x), 3), y=round(p.y - float(room.y), 3),
-                      rotation=int(p.rotation), id=p.id, parent=p.parent or None)
+                      rotation=cat.rotation(p.rotation), id=p.id, parent=p.parent or None)
     for label, value, default in (("width", p.width, s.width), ("depth", p.depth, s.depth),
                                   ("height", p.height, s.height)):
         if abs(value - default) > 1e-6:
@@ -95,13 +95,12 @@ def _find(h: House, item: str, room: Optional[str], level: Optional[int]):
     return found[0][:4]
 
 
-def _rotation(value) -> Optional[int]:
+def _rotation(value):
+    """Degrees counter-clockwise, any angle (0, 90, 180, 270 against the walls of a rectangle;
+    the angle of an angled wall against it)."""
     if value is None:
         return None
-    r = int(round(float(value))) % 360
-    if r not in cat.ROTATIONS:
-        raise ValueError("a piece turns 0, 90, 180 or 270 degrees, not %s" % value)
-    return r
+    return cat.rotation(value)
 
 
 def _size(spec: cat.Spec, width, depth, height) -> Tuple[float, float, float]:
@@ -116,9 +115,11 @@ def _size(spec: cat.Spec, width, depth, height) -> Tuple[float, float, float]:
 
 
 def _nearest_side(plan: layout.RoomPlan, x: float, y: float) -> str:
-    x0, y0, x1, y1 = plan.interior
-    d = {"south": y - y0, "north": y1 - y, "west": x - x0, "east": x1 - x}
-    return min(layout.SIDES, key=lambda s: (d[s], layout.SIDES.index(s)))
+    if not plan.polygon:
+        x0, y0, x1, y1 = plan.interior
+        d = {"south": y - y0, "north": y1 - y, "west": x - x0, "east": x1 - x}
+        return min(layout.SIDES, key=lambda s: (d[s], layout.SIDES.index(s)))
+    return min(plan.names, key=lambda s: (round(plan.sides[s].distance(x, y), 9), plan.order(s)))
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +259,7 @@ def add_furniture(h: House, type: str, room: Optional[str] = None, level: Option
     if x is not None:
         wx, wy = float(r.x) + float(x), float(r.y) + float(y)
         if rot is None:
-            rot = layout.ROTATION[_nearest_side(plan, wx, wy)] if spec.wall else 0
+            rot = plan.sides[_nearest_side(plan, wx, wy)].rotation if spec.wall else 0
         piece = plan.piece(type, wx, wy, rot, size, auto=False)
         why = plan.problem(piece)
         if why:
@@ -268,7 +269,7 @@ def add_furniture(h: House, type: str, room: Optional[str] = None, level: Option
         if spec.wall:
             sides = layout.by_doors(plan)
             if rot is not None:
-                sides = [s for s in layout.SIDES if layout.ROTATION[s] == rot]
+                sides = [s for s in plan.names if abs(plan.sides[s].rotation - rot) < 1e-6]
             piece = layout.against(plan, type, sides, layout.centred(), size=size) or \
                 layout.against(plan, type, sides, layout.corner, size=size)
         if piece is None:
@@ -308,7 +309,7 @@ def move_furniture(h: House, item: str, room: Optional[str] = None, level: Optio
     own = next(p for p in r.furniture if p.id == piece.id)
     own.x, own.y, own.rotation = round(nx - float(r.x), 3), round(ny - float(r.y), 3), rot
     return "%s of %s at (%s, %s)%s" % (piece.id, r.name, _g(own.x), _g(own.y),
-                                       ", turned %d" % rot if rot != piece.rotation else "")
+                                       ", turned %s" % _g(rot) if rot != piece.rotation else "")
 
 
 def remove_furniture(h: House, item: str, room: Optional[str] = None,
@@ -346,10 +347,13 @@ def fit(h: House) -> None:
             kept = []
             for p in r.furniture:
                 w, d, _ = p.size()
-                fw, fd = (w, d) if int(p.rotation) % 180 == 0 else (d, w)
+                fw, fd = layout.extent(w, d, p.rotation)
                 if fw > float(r.width) + EPS or fd > float(r.depth) + EPS:
                     continue
                 p.x = round(min(float(r.width) - fw / 2, max(fw / 2, float(p.x))), 3)
                 p.y = round(min(float(r.depth) - fd / 2, max(fd / 2, float(p.y))), 3)
+                # a polygon room: its centre must be in the room (not in the cut-off corner)
+                if r.shape is not None and not r.contains(float(r.x) + p.x, float(r.y) + p.y):
+                    continue
                 kept.append(p)
             r.furniture = kept

@@ -488,7 +488,8 @@ export class Builder {
   // The room of a floor under a point, its plan (furniture.js planRoom: inside, door swings, windows).
   roomAt(level, x, y) {
     const f = M.floorAt(this.house, level);
-    const r = f && f.rooms.find((r) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.depth);
+    const r = f && f.rooms.find((r) => (r.points ? M.inside(r.points, x, y)
+                                                : x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.depth));
     if (!r) return null;
     return { floor: f, room: r, plan: F.planRoom(f, r, M.deriveWalls(f, M.baseZ(this.house, level))) };
   }
@@ -525,7 +526,7 @@ export class Builder {
   // R: turn the piece being dragged (preview), or the selected piece (a change), 90 degrees.
   async rotate() {
     if (this.drag && this.drag.mode === "piece") {
-      this.drag.rotation = (this.drag.rotation + 90) % 360;
+      this.drag.rotation = F.rotation(this.drag.rotation + 90);
       this.drag.turned = true;
       if (this.drag.last) this.move(this.drag.last);
       return;
@@ -534,7 +535,7 @@ export class Builder {
     if (!sel || sel.kind !== "piece" || this.busy) return;
     const piece = this.pieces.find((p) => p.id === sel.id && p.room === sel.room);
     if (!piece) return;
-    await this.commit([{ action: "move_furniture", item: piece.id, room: piece.room, level: piece.level, rotation: (piece.rotation + 90) % 360 }], { what: "turn " + piece.id });
+    await this.commit([{ action: "move_furniture", item: piece.id, room: piece.room, level: piece.level, rotation: F.rotation(piece.rotation + 90) }], { what: "turn " + piece.id });
   }
 
   // A piece from the palette of a room: the server puts it where it fits best.
@@ -757,7 +758,7 @@ export class Builder {
       if (r) box = [[r.x, r.y, z], [r.x + r.width, r.y + r.depth, z + (this.cutaway ? CUT : f.height)]];
     } else if (sel.kind === "piece") {
       const p = this.pieces.find((q) => q.id === sel.id && q.room === sel.room);
-      if (p) { const [a, b, c, d] = F.footprint(p); box = [[a, b, p.z || 0], [c, d, (p.z || 0) + p.height]]; }
+      if (p) { const [a, b, c, d] = F.bbox(F.footprint(p)); box = [[a, b, p.z || 0], [c, d, (p.z || 0) + p.height]]; }
     } else {
       const w = M.deriveWalls(f, z).find((x) => x.id === (sel.kind === "wall" ? sel.id : sel.wall));
       if (w) {
