@@ -1221,9 +1221,9 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 |---|---|
 | Addon Blender | ✅ panel N `AI GLADE` + 4 operadores |
 | HouseModel | ✅ `blender/model/` (Python puro, sin `bpy`) |
-| Rooms | ✅ rectangulares, las paredes se derivan de ellas |
+| Rooms | ✅ rectangulares o polígonos de lados rectos en cualquier ángulo (`docs/FREE_FORM.md`), las paredes se derivan de ellas |
 | Walls | ✅ una malla por pared, paredes compartidas deduplicadas |
-| Roof | ✅ dos aguas (gable) con pitch + overhang |
+| Roof | ✅ dos aguas (uno por ala), cuatro aguas o plano sobre cualquier planta (esqueleto recto), pitch + overhang |
 | Windows | ✅ hueco booleano + marco + cristal |
 | Doors | ✅ hueco booleano + jamba + hoja |
 
@@ -1469,7 +1469,10 @@ cottage) y se manda al soltar:
 | gesto | qué hace | orden estructurada |
 | --- | --- | --- |
 | arrastrar en el suelo | dibuja una habitación (se ajusta a las paredes que hay a 0,4 m, si no a una rejilla de 0,25 m; mínimo 1,5 m; se ven las medidas) | `create_room` |
-| arrastrar una pared | la mueve (y las habitaciones a los dos lados, como `modify_wall`) | `modify_wall` |
+| arrastrar una pared | la mueve (y las habitaciones a los dos lados, como `modify_wall`); una pared en ángulo, a lo largo de su normal | `modify_wall` |
+| herramienta **Polígono** + clic en cada esquina | una habitación de cualquier forma: cada lado en pasos de 15° y de 0,25 m (Mayús: libre), se ajusta a las esquinas que hay a 0,4 m; clic en la primera esquina, doble clic o Intro la cierra; Retroceso quita la última esquina, Esc cancela | `create_room {points}` |
+| herramienta **Tabique** + arrastrar a través de una habitación | una pared en cualquier ángulo (15°; Mayús: libre) que la parte en dos | `create_wall {start, end}` |
+| 2 aguas · 4 aguas · Plano | el tipo de tejado (sobre cualquier planta) | `modify_roof {type}` |
 | arrastrar el suelo de una habitación (⌂ oculta el tejado) | la mueve, ajustando sus lados a los de las demás | `move_room` |
 | herramienta Ventana / Puerta + clic en una pared | la pone ahí (se ve antes, al pasar el ratón) | `add_window` / `add_door` |
 | arrastrar una ventana o una puerta | la desliza por su pared | `remove_*` + `add_*` en un lote (un paso de deshacer) |
@@ -1742,16 +1745,16 @@ renderizan la casa cambiada y devuelven el PNG.
 
 | Herramienta | Argumentos | Qué hace |
 |---|---|---|
-| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth`, `side` | habitación rectangular nueva; sin `x`/`y`, adosada a un lado de su planta (`side`: `east` por defecto, `north`; con `south` / `west` toda la casa se desplaza para dejarle sitio); la planta de la casa crece para contenerla |
+| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth`, `side`, `points` | habitación rectangular nueva, o con `points` [[x, y]…] de cualquier forma (lados rectos, cualquier ángulo); sin `x`/`y`, adosada a un lado de su planta (`side`: `east` por defecto, `north`; con `south` / `west` toda la casa se desplaza para dejarle sitio); la planta de la casa crece para contenerla |
 | `delete_room` | `name`, `level` | quita una habitación (no la última de su planta) con los huecos de las paredes que desaparecen |
 | `resize_room` | `name`, `width`, `depth` o `width_delta`, `depth_delta`, `push`, `level` | nuevo tamaño (o tantos metros más / menos); la esquina suroeste se queda; con `push`, las habitaciones al este (ancho) o al norte (fondo) se desplazan con su pared en vez de estorbar |
 | `move_room` | `name`, `x`, `y` o `dx`, `dy`, `level` | mueve una habitación |
-| `create_wall` | `room`, `x` o `y`, `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva) |
+| `create_wall` | `room`, `x` o `y` (o `start` + `end`), `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva); con `start`/`end` en cualquier ángulo (la parte a la derecha de start → end es la nueva) |
 | `modify_wall` | `wall`, `offset`, `thickness`, `height` | mueve la pared (las habitaciones de los dos lados la siguen, y el resto de la pared recta de la que forma parte); grosor y altura son los de toda su planta |
-| `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (deben formar un rectángulo) |
+| `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (un rectángulo si lo forman, si no un polígono: p. ej. una L) |
 | `add_window`, `add_door` | `wall` o `room`, `position`, `width`, `height` (`sill`); ventanas: `size` (`small`, `medium`, `large`) y `count` | sin pared, en el tramo libre más largo de una pared exterior (de `room` si se da; la puerta, en la planta baja, o de esa habitación: al exterior si puede, si no a una vecina) |
 | `remove_window`, `remove_door` | `wall` o `room`, `position`; ventanas: `count` | el hueco de esa pared más cercano a `position`; de esa habitación, el último; sin pared ni habitación, el último |
-| `create_roof`, `modify_roof` | `type`, `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado; de momento solo a dos aguas |
+| `create_roof`, `modify_roof` | `type` (`gable`, `hip`, `flat`), `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado: a dos aguas (uno por ala), a cuatro aguas o plano, sobre cualquier planta |
 | `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
 | `add_tree` | `count`, `x`, `y`, `kind` | más árboles en el jardín (máx. 60); con `x`, `y` uno justo ahí (`terrain.trees`), sin ellos donde los pone la semilla |
 | `remove_tree` | `x`, `y`, `reach`, `count` | quita el árbol más cercano a (x, y) (a `reach` m, 1,5), o los `count` últimos |
@@ -1763,9 +1766,18 @@ Las paredes salen de las habitaciones (`Floor.walls`), así que las herramientas
 cambian habitaciones. Los huecos se quedan donde estaban: en el mismo punto si sigue habiendo
 una pared ahí (una habitación que crece o se parte no mueve sus ventanas), si no en la misma
 posición relativa de su pared (si la pared se movió); una ventana que queda dentro de la casa,
-o un hueco cuya pared desaparece, se quita y el cambio lo dice. Una planta que no es un
-rectángulo lleva un solo tejado a dos aguas sobre todo su rectángulo (los tejados en L o a
-cuatro aguas llegan después).
+o un hueco cuya pared desaparece, se quita y el cambio lo dice.
+
+**Paredes en cualquier ángulo y tejados sobre cualquier planta** (PR #22, `docs/FREE_FORM.md`):
+una habitación puede ser un polígono (`points`), sus lados en ángulo son paredes
+`L0_<habitación>:e<i>` con sus huecos como las demás; `modify_wall` mueve una pared en ángulo a
+lo largo de su normal (+ = a la derecha de start → end). El tejado sale del **esqueleto recto**
+del contorno de la casa (`blender/model/roofs.py`, Python puro): en una L hay un tejado en L
+(un dos aguas por ala que se cruzan en limahoyas, o a cuatro aguas), no un tejado grande sobre
+el rectángulo que lo envuelve. Un rectángulo a dos aguas sigue siendo exactamente el tejado de
+siempre. Blender, la vista web (el servidor manda las caras) y los estudios físicos (áreas de
+faldones, hastiales y su orientación) usan las mismas caras. La exportación a EnergyPlus aún
+solo admite habitaciones rectangulares (lo dice); las paredes curvas quedan fuera.
 
 Una casa por cliente: por stdio hay una; por HTTP cada sesión (`Mcp-Session-Id`) tiene la
 suya. Las rutas de los archivos son las de la máquina del servidor: en compose `/out/…` es
