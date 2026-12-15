@@ -33,7 +33,8 @@ export class Builder {
     this.env = null;
     this.tool = "build";
     this.roofShown = true;
-    this.level = 0;
+    this.level = 0;  // the floor that drawing and selection work on
+    this.view = null;  // the floor selector: null = the whole house (draw on the ground floor), or a level
     this.selection = null;
     this.drag = null;
     this.busy = false;
@@ -139,7 +140,7 @@ export class Builder {
   show(house, env = this.env, preview = false, roof = true) {
     const t0 = performance.now();
     restyle(this.mats, house.house.style);
-    const built = buildHouse(house, env, { roof: this.roofShown && roof });
+    const built = buildHouse(house, env, { roof: this.roofShown && roof, level: this.view });
     for (const child of [...this.group.children]) {
       child.geometry.dispose();
       this.group.remove(child);
@@ -150,8 +151,8 @@ export class Builder {
       geo.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
       geo.setAttribute("uv", new THREE.BufferAttribute(p.uvs, 2));
       const mesh = new THREE.Mesh(geo, this.mats[name]);
-      mesh.castShadow = !["ground", "pad", "path", "glass"].includes(name);
-      mesh.receiveShadow = name !== "glass";
+      mesh.castShadow = !["ground", "pad", "path", "glass", "ghost"].includes(name);
+      mesh.receiveShadow = !["glass", "ghost"].includes(name);
       this.group.add(mesh);
     }
     if (!preview || env !== this.shownEnv) this.plant(built.trees);
@@ -229,7 +230,9 @@ export class Builder {
     this.house = data.house;
     this.version = data.version;
     this.env = data.environment;
-    if (this.level >= this.house.floors.length) this.level = 0;
+    if (this.view !== null && !M.floorAt(this.house, this.view)) this.view = null;
+    this.level = this.view ?? 0;
+    this.root.dispatchEvent(new CustomEvent("view", { detail: this.view }));  // the floor buttons
     this.selection = this.selection && this.find(this.selection);
     if (!this.drag) this.show(this.house, this.env);
     this.outline();
@@ -295,7 +298,7 @@ export class Builder {
   pick(event) {
     if (!this.shown) return null;
     const { o, d } = this.ray(event);
-    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" && this.roofShown });
+    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" && this.roofShown, level: this.view });
   }
 
   // Where the ray meets the horizontal plane z.
@@ -353,7 +356,7 @@ export class Builder {
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true;
     if (drag.tool !== "build") return;
-    const p = this.onPlane(e, drag.mode === "draw" ? 0 : drag.z);
+    const p = this.onPlane(e, drag.mode === "draw" ? this.floorZ() : drag.z);
     let result = null;
     if (drag.mode === "draw" && p) {
       const rect = M.snapRect(drag.start, p, this.house, this.level);
@@ -361,7 +364,7 @@ export class Builder {
       result.problem = M.rectProblem(rect, this.house, this.level);
       result.rect = rect;
       result.text = `${M.g(rect.x1 - rect.x0)} × ${M.g(rect.y1 - rect.y0)} m`;
-      result.at = [(rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2, 0.05];
+      result.at = [(rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2, this.floorZ() + 0.05];
     } else if (drag.mode === "wall" && p) {
       const w = drag.hit.wall, axis = w.orient === "H" ? 1 : 0;
       const lines = M.edgeLines(this.house, w.level)[axis ? "ys" : "xs"].filter((v) => Math.abs(v - w.fixed) > 1e-6);
@@ -556,7 +559,7 @@ export class Builder {
     const r = result.rect;
     const geo = new THREE.PlaneGeometry(r.x1 - r.x0, r.y1 - r.y0).rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: result.problem ? 0xe0645a : 0x6fbf73, transparent: true, opacity: 0.35, depthWrite: false }));
-    mesh.position.copy(toThree([(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, 0.06]));
+    mesh.position.copy(toThree([(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, this.floorZ() + 0.06]));
     this.guideMesh = mesh;
     this.scene.add(mesh);
   }
@@ -596,6 +599,31 @@ export class Builder {
   pickAt(x, y) {
     const hit = this.pick({ clientX: x, clientY: y });
     return hit && { kind: hit.kind, wall: hit.wall && hit.wall.id, room: hit.room && hit.room.name, point: hit.point };
+  }
+
+  // The base of the floor being drawn on (0 = the ground).
+  floorZ() {
+    return this.house ? M.baseZ(this.house, this.level) : 0;
+  }
+
+  // The floor selector: null = the whole house (drawing on the ground floor), or one floor: its
+  // walls and rooms are in reach, the floors above are hidden, the ones below see-through.
+  setView(level) {
+    this.view = level === null || level === undefined ? null : Number(level);
+    this.level = this.view ?? 0;
+    this.cancel();
+    this.select(null);
+    if (this.house) this.show(this.house, this.env);
+    this.root.dispatchEvent(new CustomEvent("view", { detail: this.view }));
+    return this.view;
+  }
+
+  addFloor() {
+    const n = this.house ? this.house.floors.length : 1;
+    return this.commit([{ action: "modify_house", floors: n + 1 }], { what: "floor " + n }).then((ok) => {
+      if (ok) this.setView(n);
+      return ok;
+    });
   }
 
   setTool(tool) {

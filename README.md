@@ -1475,7 +1475,8 @@ cottage) y se manda al soltar:
 | arrastrar una ventana o una puerta | la desliza por su pared | `remove_*` + `add_*` en un lote (un paso de deshacer) |
 | arrastrar el tejado arriba / abajo | más o menos pendiente (10–60°) | `modify_roof` |
 | herramienta Árbol + clic en el jardín / en un árbol | un árbol justo ahí / lo quita | `add_tree {x, y}` / `remove_tree` |
-| Cottage · Medieval · Moderna | el estilo | `modify_house` |
+| Cottage · Medieval · Moderna · Fantasía | el estilo | `modify_house` |
+| Casa · P0 · P1 … · + | la planta en la que se dibuja y se elige: las de arriba se ocultan, las de abajo se ven transparentes (sin tejado); *Casa* = toda la casa, se dibuja en la planta baja; + añade una planta (copia la de arriba) | `create_room {level}` … / `modify_house {floors}` |
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
 | 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
@@ -1827,7 +1828,7 @@ El estilo (`style`) decide los colores y algunos detalles:
 | `medieval` | piedra (gris) | pizarra | entramado de madera | con cruz |
 | `modern` | revoco | gris oscuro | revoco | de un paño |
 | `scandinavian` | revoco | casi negras | revoco | con cruz |
-| `fantasy` | revoco | azules | entramado de madera | con cruz |
+| `fantasy` | revoco malva | azules | entramado de madera | con cruz, marcos verde azulado; puerta roja; tejado de 50° o más |
 
 El glTF del visor web se exporta con las piedras y las tejas sin subdividir
 (`Detail` 0) y cada material con su color medio (glTF no tiene texturas procedurales).

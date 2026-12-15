@@ -26,7 +26,10 @@ CHANGES = {
                                                    "with 2+ floors) and N bedrooms (1 to 8)."},
     "floor_height": dict(NUMBER, description="Height of each floor in metres (2.4 to 4.5)."),
     "roof_pitch": dict(NUMBER, description="Pitch of the gable roof in degrees (10 to 60)."),
-    "style": {"type": "string", "enum": ["cottage", "medieval", "modern"]},
+    "style": {"type": "string", "enum": ["cottage", "medieval", "modern", "fantasy"],
+              "description": "cottage / medieval: stone; modern: plaster, plain windows; fantasy: "
+                             "pastel render, blue tiles, red door, teal frames, a steep roof "
+                             "(at least 50 degrees)."},
     "stone_walls": {"type": "boolean"},
     "trees": {"type": "integer", "description": "Trees around the house (0 to 60)."},
     "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},

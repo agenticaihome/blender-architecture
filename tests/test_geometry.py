@@ -719,6 +719,47 @@ def test_timber_gables_in_cottage_style():
             assert ("AIG_BEAM" in names) == beams, (style, names)
 
 
+def test_fantasy_style_palette_and_shape():
+    """PR #22 review point 8: fantasy = pastel plaster, blue tiles, red door, teal frames, timber gables."""
+    reset_scene()
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    house.style = "fantasy"
+    house.stone_walls = False
+    generator.generate_house(house, environment=False)
+    names = {m.name for obj in bpy.data.objects for m in getattr(obj.data, "materials", [])}
+    for key in ("AIG_PLASTER_fantasy", "AIG_ROOF_fantasy", "AIG_WOOD_fantasy", "AIG_FRAME_fantasy"):
+        assert key in names, (key, sorted(names))
+    leaf = objects_of_type("door_leaf")[0]
+    assert leaf.data.materials[0].name == "AIG_WOOD_fantasy"
+    red = bpy.data.materials["AIG_WOOD_fantasy"].diffuse_color
+    assert red[0] > 3 * red[2], tuple(red)
+    assert objects_of_type("window_muntin")
+    for gable in objects_of_type("roof_gable"):
+        assert "AIG_BEAM" in [m.name for m in gable.data.materials]
+    # the other styles keep their materials (no suffix for plaster / wood)
+    reset_scene()
+    house.style = "modern"
+    generator.generate_house(house, environment=False)
+    names = {m.name for obj in bpy.data.objects for m in getattr(obj.data, "materials", [])}
+    assert "AIG_PLASTER" in names and not any(n.endswith("_fantasy") for n in names)
+
+
+def test_placed_trees_stand_where_the_model_says():
+    """PR #22 review point 5: terrain.trees -> the trees exactly there."""
+    from blender.model.house import Tree
+
+    reset_scene()
+    house = House.simple(width=10, depth=8)
+    house.terrain.trees = [Tree(-4.0, -5.0), Tree(15.5, 3.25, kind="tree_pine")]
+    house.tree_count = 2
+    generator.generate_house(house, environment=True)
+    veg = objects_of_type("vegetation")[0]
+    kinds = vegetation_mod.prop_kinds(veg)
+    trees = [(round(v.co.x, 3), round(v.co.y, 3)) for v, k in zip(veg.data.vertices, kinds)
+             if k.startswith("tree")]
+    assert sorted(trees) == [(-4.0, -5.0), (15.5, 3.25)], trees
+
+
 def test_every_material_is_procedural():
     stone_cottage()
     for key in ("STONE_BLOCK", "MORTAR", "WOOD", "FRAME", "BEAM", "ROOF", "PLASTER"):

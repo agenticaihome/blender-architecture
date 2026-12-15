@@ -56,6 +56,9 @@
   .tools .sep { width:1px; align-self:stretch; background:#e2d6c0; margin:2px 4px; }
   .tools button.style { min-width:0; font-size:12px; padding:6px 8px; }
   .tools button.style.on { background:#cfe0c3; }
+  .tools .levels { display:inline-flex; gap:2px; }
+  .tools button.level { min-width:0; font-size:12px; padding:6px 7px; }
+  .tools button.level.on { background:#cfe0c3; }
   .tip { position:absolute; left:12px; top:10px; background:rgba(255,252,246,.85); color:#5a4e3d; border-radius:8px; padding:5px 9px; font-size:12px; max-width:min(520px, 70%); pointer-events:none; }
   .tip b { color:#3d3326; }
   .dims { position:absolute; left:0; top:0; display:none; background:#3d3326; color:#fff; font:600 12px system-ui, sans-serif; padding:3px 8px; border-radius:10px; pointer-events:none; white-space:nowrap; z-index:3; }
@@ -111,8 +114,10 @@
         <button class="style" id="s-cottage" data-style="cottage">Cottage</button>
         <button class="style" id="s-medieval" data-style="medieval">Medieval</button>
         <button class="style" id="s-modern" data-style="modern">Moderna</button>
+        <button class="style" id="s-fantasy" data-style="fantasy">Fantasía</button>
         <i class="sep"></i>
         <button id="b-roof" class="on" title="mostrar u ocultar el tejado (sin tejado se llega a las habitaciones)"><span>⌂</span>Tejado</button>
+        <span class="levels" id="levels" title="planta en la que se dibuja y se elige (las de abajo se ven transparentes)"></span>
         <i class="sep"></i>
         <button id="b-undo" title="deshacer (Ctrl+Z)"><span>↶</span></button>
         <button id="b-redo" title="rehacer (Ctrl+Shift+Z)"><span>↷</span></button>
@@ -257,8 +262,29 @@ const builder = window.builder = new Builder(document.getElementById("design"), 
   onChange: (s) => {
     history(s.history);
     for (const b of document.querySelectorAll(".tools .style")) b.classList.toggle("on", builder.house && b.dataset.style === builder.house.house.style);
+    levels();
   },
 });
+// the floor selector: Casa (the whole house; drawing on the ground floor) · P0 · P1 … · + (a floor more)
+function levels() {
+  const box = document.getElementById("levels");
+  const n = builder.house ? builder.house.floors.length : 1;
+  const want = ["all", ...Array.from({ length: n }, (_, i) => String(i)), "add"].join(",");
+  if (box.dataset.n !== want) {
+    box.dataset.n = want;
+    box.innerHTML = "";
+    const button = (text, title, onclick, id) => {
+      const b = document.createElement("button");
+      b.className = "level"; b.textContent = text; b.title = title; b.onclick = onclick; b.id = id;
+      box.append(b);
+    };
+    button("Casa", "toda la casa (se dibuja en la planta baja)", () => builder.setView(null), "lv-all");
+    for (let i = 0; i < n; i++) button("P" + i, i ? `planta ${i}: dibujar y elegir aquí` : "planta baja", () => builder.setView(i), "lv-" + i);
+    if (n < 4) button("+", "una planta más (copia la de arriba) y dibujar en ella", () => builder.addFloor(), "lv-add");
+  }
+  for (const b of box.querySelectorAll(".level")) b.classList.toggle("on", b.id === "lv-" + (builder.view === null ? "all" : builder.view));
+}
+document.getElementById("design").addEventListener("view", levels);
 for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () => {
   builder.setTool(b.dataset.tool);
   for (const o of document.querySelectorAll(".tools [data-tool]")) o.classList.toggle("on", o === b);

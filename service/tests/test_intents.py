@@ -93,6 +93,8 @@ TABLE = [
     ("add a tree at 15.5 12", EN, [{"action": "add_tree", "count": 1, "x": 15.5, "y": 12.0}]),
     ("quita el árbol en 16, -3", ES, [{"action": "remove_tree", "x": 16.0, "y": -3.0}]),
     ("quita 2 árboles", ES, [{"action": "remove_tree", "count": 2}]),
+    ("estilo fantasía", ES, [{"action": "modify_house", "style": "fantasy"}]),
+    ("make it a fairy tale house", EN, [{"action": "modify_house", "style": "fantasy"}]),
     ("ejemplo medieval, añade una planta", ES,
      [{"action": "create_house", "example": "medieval_house", "floors": 3}]),
 ]

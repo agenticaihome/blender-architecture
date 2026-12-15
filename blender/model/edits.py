@@ -872,7 +872,11 @@ OPS = ("example", "new", "name", "floors", "width", "depth", "area", "rooms", "b
        "add_windows", "remove_windows")
 EXAMPLES = ["cottage", "medieval_house", "small_house"]
 STYLES = {"cottage": "cottage", "rustic": "cottage", "rustico": "cottage", "rustica": "cottage",
-          "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern"}
+          "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern",
+          "fantasy": "fantasy", "fantasia": "fantasy", "fantastica": "fantasy", "fantastico": "fantasy",
+          "fairy tale": "fantasy", "de cuento": "fantasy"}
+#: The roof of a fantasy house is at least this steep (degrees): set_style raises it.
+FANTASY_PITCH = 50.0
 MIN_ROOM = 2.6  # a room narrower than this has no room for a 1.4 m window
 MAX_FLOORS = 4
 LANGUAGES = ("en", "es")
@@ -1000,10 +1004,13 @@ def set_pitch(h, pitch):
 def set_style(h, style):
     style = STYLES.get(str(style).lower())
     if style is None:
-        raise ValueError("the styles are cottage, medieval and modern")
+        raise ValueError("the styles are cottage, medieval, modern and fantasy")
     if style == h.style:
         return None
     h.style = style
+    if style == "fantasy" and float(h.roof.pitch) < FANTASY_PITCH:
+        h.roof.pitch = FANTASY_PITCH  # its shape: a steep roof (undo brings the old pitch back)
+        return "style fantasy (roof %g°)" % FANTASY_PITCH
     return "style " + h.style
 
 

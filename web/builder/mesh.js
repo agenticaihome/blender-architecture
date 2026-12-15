@@ -11,7 +11,7 @@
 import { allWalls, bounds, baseZ, floors, openings, outward, roof, span, totalHeight } from "./model.js";
 
 export const MATERIALS = ["plaster", "stone", "trim", "timber", "floor", "roof", "ridge", "glass", "frame", "door",
-                          "plinth", "ground", "pad", "path", "pathstone"];
+                          "plinth", "ground", "pad", "path", "pathstone", "ghost"];
 
 class Parts {
   constructor() {
@@ -116,27 +116,34 @@ export function look(house) {
 
 // The whole house: {parts: {material: {positions, normals, uvs}}, trees: [...], box: [[min], [max]]}.
 // ``env`` is the "environment" of the server (path, trees, pad); ``options.ground`` false = no
-// ground, ``options.roof`` false = no roof (the rooms seen from above).
+// ground, ``options.roof`` false = no roof (the rooms seen from above). ``options.level``: one
+// floor (the floor selector of the view): the floors above it are not built, the ones below are
+// "ghost" (one see-through material, no details), and there is no roof.
 export function buildHouse(house, env = null, options = {}) {
   const P = new Parts();
   const L = look(house);
-  const walls = allWalls(house);
+  const only = options.level ?? null;
+  const above = (level) => only !== null && level > only;
+  const ghost = (level) => only !== null && level < only;
+  const walls = allWalls(house).filter((w) => !above(w.level));
   for (const w of walls) {
     const n = w.exterior ? outward(w) : [0, 0];
     w.dir = w.orient === "H" ? (n[1] || 1) : (n[0] || 1);
   }
   // floors: one slab per room, the ground floor a little over the ground
   for (const f of floors(house)) {
+    if (above(f.level)) continue;
     const z = baseZ(house, f.level);
     for (const r of f.rooms) {
       const [x0, y0, x1, y1] = bounds(r);
-      P.box("floor", [x0, y0, z - (f.level ? 0.2 : 0.25)], [x1, y1, z + 0.02]);
+      P.box(ghost(f.level) ? "ghost" : "floor", [x0, y0, z - (f.level ? 0.2 : 0.25)], [x1, y1, z + 0.02]);
     }
   }
   // walls, with the holes of their openings
   for (const w of walls) {
     const f = house.floors.find((fl) => fl.level === w.level);
     const t = w.thickness, h = t / 2, z0 = w.base, z1 = w.base + w.height;
+    if (ghost(w.level)) { P.wallBox("ghost", w, -h, w.length + h, -h, h, z0, z1); continue; }
     const mat = w.exterior ? L.wall : "plaster";
     const ops = openings(f).filter((op) => op.wall === w.id)
       .map((op) => ({ op, s: span(op, w.length) })).sort((a, b) => a.s[0] - b.s[0]);
@@ -156,7 +163,7 @@ export function buildHouse(house, env = null, options = {}) {
     P.wallBox(mat, w, u, w.length + h, -h, h, z0, z1);
     plinth(u === -h ? -h - 0.03 : u, w.length + h + 0.03);
   }
-  if (house.floors.length && options.roof !== false) roofOf(P, L, house);  // off: see inside
+  if (house.floors.length && options.roof !== false && only === null) roofOf(P, L, house);  // off: see inside
   if (options.ground !== false) ground(P, house, env);
   const rf = house.floors.length ? roof(house) : null;
   const top = rf ? rf.eave + rf.rise + rf.thickness : totalHeight(house);

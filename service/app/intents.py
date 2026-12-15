@@ -864,8 +864,10 @@ class RuleParser(Parser):
         height = value_after(c, r"floor height|ceiling|altura de planta|altura")
         if height:
             ops["floor_height"] = height
-        m = c.take(r"\b(?:style|estilo)\s*[:=]?\s*(cottage|rustic|rustico|rustica|medieval|modern|moderno|moderna)\b") \
-            or c.take(r"\b(medieval|modern|moderno|moderna|rustic|rustico|rustica|de campo|campestre)\b")
+        m = c.take(r"\b(?:style|estilo)\s*[:=]?\s*(cottage|rustic|rustico|rustica|medieval|modern|moderno|moderna|"
+                   r"fantasy|fantasia|fantastica|fantastico)\b") \
+            or c.take(r"\b(medieval|modern|moderno|moderna|rustic|rustico|rustica|de campo|campestre|"
+                      r"fantasy|fantasia|fantastica|fantastico|de cuento|fairy tale)\b")
         if m:
             ops["style"] = STYLES[m.group(1)]
         m = c.take(r"\b(?:stone walls?|muros? de piedra|paredes de piedra)\s*[:=]?\s*(on|off|yes|no|si)?\b")

@@ -28,8 +28,16 @@ WOOD_COLORS = {
 }
 
 
+#: Painted wood per style: (dark, light) of the door leaves (WOOD) and the frames (FRAME).
+STYLE_COLORS = {
+    # fantasy: a red door and teal window frames
+    "fantasy": {"WOOD": ((0.26, 0.035, 0.03, 1.0), (0.48, 0.08, 0.06, 1.0)),
+                "FRAME": ((0.02, 0.15, 0.14, 1.0), (0.05, 0.30, 0.27, 1.0))},
+}
+
+
 def build(mat, key: str = "WOOD", style: Optional[str] = None) -> None:
-    dark, light = WOOD_COLORS.get(key, WOOD_COLORS["WOOD"])
+    dark, light = STYLE_COLORS.get(style or "", {}).get(key) or WOOD_COLORS.get(key, WOOD_COLORS["WOOD"])
     g = nd.Graph(mat.node_tree)
     coords = g.out(g.node("ShaderNodeTexCoord"), "Object")
     attribute = lambda name: g.out(  # noqa: E731

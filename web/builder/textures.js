@@ -11,6 +11,8 @@ export const PALETTES = {
              frame: "#f6f1e8", door: "#6e9277", floor: "#be9166", plinth: "#aaa091" },
   medieval: { plaster: "#e7dccb", stone: "#c2b7a4", trim: "#d8cebd", timber: "#5d4532", roof: "#6d727b", ridge: "#585c65",
               frame: "#5d4532", door: "#6c4b31", floor: "#9f7952", plinth: "#9f9686" },
+  fantasy: { plaster: "#ead3e4", stone: "#c9c1d2", trim: "#f4ead9", timber: "#5a3b56", roof: "#4469b4", ridge: "#30508e",
+             frame: "#2f8079", door: "#b8423c", floor: "#b98b62", plinth: "#9d94ab" },
   modern: { plaster: "#f5f4f0", stone: "#d2ccc1", trim: "#e9e7e2", timber: "#c9a47c", roof: "#4b5158", ridge: "#3c4146",
             frame: "#30353a", door: "#c9a47c", floor: "#d8c5a7", plinth: "#8f9398" },
 };
@@ -132,6 +134,9 @@ export function materials() {
   out.frame = new THREE.MeshStandardMaterial({ roughness: 0.7 });
   out.glass = new THREE.MeshStandardMaterial({ color: NATURE.glass, roughness: 0.08, metalness: 0.1, transparent: true,
                                               opacity: 0.55, depthWrite: false });
+  // the floors under the one being drawn (the floor selector): see-through
+  out.ghost = new THREE.MeshStandardMaterial({ color: "#9fb4c8", roughness: 0.9, transparent: true, opacity: 0.28,
+                                              depthWrite: false });
   for (const k of ["ground", "pad", "path", "pathstone"]) out[k].color.set(NATURE[k]);
   return out;
 }

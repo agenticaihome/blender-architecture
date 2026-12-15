@@ -133,3 +133,14 @@ def test_terrain_change_keeps_trees():
     h, _ = run(cottage(), edits.add_tree, x=16.5, y=-3.25)
     h2, _ = run(h, edits.create_terrain, relief=2.0)
     assert h2.terrain.trees == h.terrain.trees
+
+
+def test_fantasy_style():
+    h, text = run(cottage(), edits.set_style, "fantasía".replace("í", "i"))
+    assert h.style == "fantasy" and h.roof.pitch >= edits.FANTASY_PITCH and "fantasy" in text
+    steep = cottage()
+    steep.roof.pitch = 55
+    h2, _ = run(steep, edits.set_style, "fantasy")
+    assert h2.roof.pitch == 55  # never flatter
+    with pytest.raises(ValueError, match="fantasy"):
+        edits.set_style(cottage(), "baroque")

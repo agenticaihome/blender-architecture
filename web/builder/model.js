@@ -418,8 +418,11 @@ export function wallBox(w) {
 }
 
 // What the ray hits first: {kind: "wall" | "door" | "window" | "roof" | "room" | "ground", t, point, ...}.
-export function pick(house, o, d, walls = null, { roofOn = true } = {}) {
-  walls = walls || allWalls(house);
+// ``level`` (the floor selector): only that floor's walls and rooms, no roof, and "ground" is its
+// floor plane (z = the base of the floor): where a new room of that floor is drawn.
+export function pick(house, o, d, walls = null, { roofOn = true, level = null } = {}) {
+  walls = (walls || allWalls(house)).filter((w) => level === null || w.level === level);
+  if (level !== null) roofOn = false;
   let best = null;
   const take = (hit) => { if (hit && (best === null || hit.t < best.t)) best = hit; };
   const at = (t) => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
@@ -436,6 +439,7 @@ export function pick(house, o, d, walls = null, { roofOn = true } = {}) {
     else take({ kind: "wall", t, point: p, wall: w, u, z });
   }
   for (const f of house.floors) {
+    if (level !== null && f.level !== level) continue;
     const z = baseZ(house, f.level);
     for (const r of f.rooms) {
       const [x0, y0, x1, y1] = bounds(r);
@@ -449,8 +453,9 @@ export function pick(house, o, d, walls = null, { roofOn = true } = {}) {
     if (t !== null) take({ kind: "roof", t, point: at(t) });
   }
   if (Math.abs(d[2]) > 1e-9) {
-    const t = -o[2] / d[2];
-    if (t > 0) take({ kind: "ground", t: t + 1e-3, point: at(t) });  // under a floor at z=0, the floor wins
+    const z0 = level === null ? 0 : baseZ(house, level);
+    const t = (z0 - o[2]) / d[2];
+    if (t > 0) take({ kind: "ground", t: t + 1e-3, point: at(t), level: level ?? 0 });  // under a floor, the floor wins
   }
   return best;
 }
