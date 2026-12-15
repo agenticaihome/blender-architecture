@@ -1502,6 +1502,16 @@ GET /api/house?since=<versión> cada 1,5 s ──▶ lo que cambiaron un agente,
   al este / norte para que vuelva a empezar en (0, 0) (`edits.shift_to_origin`, lo mismo que
   ya hacía `create_room(side="west")`), y la vista mueve la cámara lo mismo, así que no se nota.
   Vale también para los agentes (`create_room` con `x < 0`).
+* **La casa del editor al empezar = un paso de deshacer.** Antes de cada herramienta, orden de
+  la caja o gesto de la vista, el servidor MCP pregunta al Blender del editor qué casa tiene
+  (`HouseSession.from_editor` en `mcp/server.py`). Si no es la que le mandó (la casa con la que
+  abrió el editor, p. ej. el cottage de `EDITOR_HOUSE`, o una que el usuario cargó o cambió en
+  Blender: panel del add-on, *Load JSON*), la adopta con la orden `set_house_json`, que entra en
+  el historial como **un paso de deshacer** más. Por eso, la primera vez que se toca la casa
+  (al cargar la página o en la primera orden), el historial puede tener ya un paso
+  `set_house_json` antes del primer cambio, y deshacerlo vuelve a la casa de la sesión de antes
+  (`House.simple` si era nueva). Es a propósito (revisado en el PR #22): nada de lo que cambió
+  Blender se pierde sin poder deshacerlo.
 * Los árboles, el camino y la explanada salen de `blender/environment/layout.py` (el servidor
   manda dónde están), así que son los mismos que en Blender. El árbol de un clic va donde el
   jardín lo pone (el modelo no guarda la posición de cada árbol).

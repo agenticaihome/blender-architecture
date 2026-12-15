@@ -121,7 +121,13 @@ class HouseSession:
 
         ``settle``: first wait (seconds) for a house another session just sent to reach the
         editor; without it, a change right after an agent's tool would not see that tool's house
-        (the editor still shows the one before) and would undo it."""
+        (the editor still shows the one before) and would undo it.
+
+        Design decision (reviewed in PR #22, documented in the README, "La casa del editor al
+        empezar"): the adoption is a normal ``set_house_json`` command, so it is ONE undo step
+        of its own. The first time a session touches the house (page load, first tool), the
+        history may already hold that step before the first real change; undoing it goes back
+        to the session's previous house. Nothing Blender changed is lost without an undo."""
         if self.editor is None:
             return False
         if settle:
