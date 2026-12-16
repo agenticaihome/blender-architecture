@@ -719,6 +719,120 @@ def test_timber_gables_in_cottage_style():
             assert ("AIG_BEAM" in names) == beams, (style, names)
 
 
+def test_fantasy_style_palette_and_shape():
+    """PR #22 review point 8: fantasy = pastel plaster, blue tiles, red door, teal frames, timber gables."""
+    reset_scene()
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    house.style = "fantasy"
+    house.stone_walls = False
+    generator.generate_house(house, environment=False)
+    names = {m.name for m in bpy.data.materials}  # the tiles' material is on the GN modifier
+    for key in ("AIG_PLASTER_fantasy", "AIG_ROOF_fantasy", "AIG_WOOD_fantasy", "AIG_FRAME_fantasy"):
+        assert key in names, (key, sorted(names))
+    leaf = objects_of_type("door_leaf")[0]
+    assert leaf.data.materials[0].name == "AIG_WOOD_fantasy"
+    red = bpy.data.materials["AIG_WOOD_fantasy"].diffuse_color
+    assert red[0] > 3 * red[2], tuple(red)
+    assert objects_of_type("window_muntin")
+    for gable in objects_of_type("roof_gable"):
+        assert "AIG_BEAM" in [m.name for m in gable.data.materials]
+    # the other styles keep their materials (no suffix for plaster / wood)
+    reset_scene()
+    house.style = "modern"
+    generator.generate_house(house, environment=False)
+    names = {m.name for obj in bpy.data.objects for m in getattr(obj.data, "materials", []) if m}
+    assert "AIG_PLASTER" in names and not any(n.endswith("_fantasy") for n in names), sorted(names)
+
+
+def test_placed_trees_stand_where_the_model_says():
+    """PR #22 review point 5: terrain.trees -> the trees exactly there."""
+    from blender.model.house import Tree
+
+    reset_scene()
+    house = House.simple(width=10, depth=8)
+    house.terrain.trees = [Tree(-4.0, -5.0), Tree(15.5, 3.25, kind="tree_pine")]
+    house.tree_count = 2
+    generator.generate_house(house, environment=True)
+    veg = objects_of_type("vegetation")[0]
+    kinds = vegetation_mod.prop_kinds(veg)
+    trees = [(round(v.co.x, 3), round(v.co.y, 3)) for v, k in zip(veg.data.vertices, kinds)
+             if k.startswith("tree")]
+    assert sorted(trees) == [(-4.0, -5.0), (15.5, 3.25)], trees
+
+
+def _bay_house(roof="gable"):
+    from blender.model import edits
+
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    edits.create_room(house, name="mirador", points=[[12, 0], [14, 1.5], [14, 4.5], [12, 6]])
+    edits.add_window(house, wall="L0_mirador:e0", position=0.5, size="small")
+    edits.modify_roof(house, type=roof)
+    edits.snap(house)
+    house.validate()
+    return house
+
+
+def test_polygon_room_walls_floor_and_corner_posts():
+    """PR #22 review point 2: an angled wall is one wall object along its edge, the room's floor
+    is its polygon, the angled joints are closed by posts, the window is cut in the angled wall."""
+    reset_scene()
+    house = _bay_house()
+    generator.generate_house(house, environment=False)
+    walls = {o["aig_wall_id"]: o for o in objects_of_type("wall")}
+    e0 = walls["L0_mirador:e0"]
+    approx(e0["aig_length"], 2.5)
+    assert abs(e0.matrix_world.to_euler().z - math.atan2(1.5, 2.0)) < 1e-4
+    floor = next(o for o in objects_of_type("floor") if o["aig_room"] == "mirador")
+    approx(floor["aig_area"], 9.0)
+    lo, hi = world_bounds(floor)
+    approx(lo.x, 12.0, 1e-3)
+    approx(hi.x, 14.0, 1e-3)
+    assert len(objects_of_type("wall_corner")) >= 3
+    assert len([o for o in objects_of_type("window_glass") if o.get("aig_wall_id") == "L0_mirador:e0"]) == 1
+
+
+def test_any_roof_over_a_polygon_plan():
+    """PR #22 review point 6: gable per wing / hip / flat over a non-rectangular plan."""
+    from blender.model import roofs
+
+    for kind in ("gable", "hip", "flat"):
+        reset_scene()
+        house = _bay_house(kind)
+        geo = roofs.geometry(house)
+        assert not geo.legacy
+        generator.generate_house(house, environment=False)
+        slabs = objects_of_type("roof_slab")
+        gables = objects_of_type("roof_gable")
+        assert len(slabs) == len(geo.slopes), (kind, len(slabs))
+        assert len(gables) == len(geo.gables), kind
+        if kind == "hip":
+            assert not gables
+        if kind == "gable":
+            assert gables
+        if kind == "flat":
+            assert len(slabs) == 1 and not gables
+        else:  # tiles on every plane, clipped to it
+            assert all(any(m.type == "NODES" for m in s.modifiers) for s in slabs), kind
+        top = max(world_bounds(o)[1].z for o in slabs)
+        assert abs(top - geo.top) < 0.6, (kind, top, geo.top)
+
+
+def test_l_shaped_plan_gets_an_l_roof():
+    """An L plan: a hip roof with one face per outline edge (6), no big box roof."""
+    from blender.model import edits, roofs
+
+    reset_scene()
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    wall = next(w["id"] for w in edits.walls(house) if set(w["rooms"]) == {"dormitorio", "salon"})
+    edits.delete_room(house, "cocina")
+    edits.modify_roof(house, type="hip")
+    house.validate()
+    geo = roofs.geometry(house)
+    assert len(geo.outline) == 6 and len(geo.slopes) == 6, (geo.outline, wall)
+    generator.generate_house(house, environment=False)
+    assert len(objects_of_type("roof_slab")) == 6
+
+
 def test_every_material_is_procedural():
     stone_cottage()
     for key in ("STONE_BLOCK", "MORTAR", "WOOD", "FRAME", "BEAM", "ROOF", "PLASTER"):

@@ -128,3 +128,61 @@ def build_walls(
             )
         )
     return objects
+
+
+def _hull(points):
+    """2D convex hull (counter-clockwise), monotone chain."""
+    pts = sorted(set((round(x, 6), round(y, 6)) for x, y in points))
+    if len(pts) <= 2:
+        return pts
+
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1])
+                                     - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+
+    lower, upper = half(pts), half(reversed(pts))
+    return lower[:-1] + upper[:-1]
+
+
+def corner_posts(floor, walls, base_z: float = 0.0, coll=None, material: str = "STONE",
+                 style: Optional[str] = None) -> List["bpy.types.Object"]:
+    """Fill the joints where an angled wall meets another (polygon rooms, docs/FREE_FORM.md):
+    walls are boxes as long as their centre line, so two walls meeting at an angle that is
+    not 90 degrees leave a wedge open; a post (the hull of the wall ends) closes it. Corners
+    of axis-aligned walls are left as they always were."""
+    coll = coll or common.get_subcollection("Walls")
+    ends = {}
+    for w in walls:
+        for p in (w.start, w.end):
+            ends.setdefault((round(p[0], 4), round(p[1], 4)), []).append(w)
+    out = []
+    for (px, py), meeting in sorted(ends.items()):
+        if len(meeting) < 2:
+            continue
+        angled = any(abs(w.start[0] - w.end[0]) > 1e-6 and abs(w.start[1] - w.end[1]) > 1e-6 for w in meeting)
+        if not angled:
+            continue
+        pts = []
+        for w in meeting:
+            length = w.length or 1.0
+            nx, ny = -(w.end[1] - w.start[1]) / length, (w.end[0] - w.start[0]) / length
+            half = float(w.thickness) / 2.0
+            pts += [(px + nx * half, py + ny * half), (px - nx * half, py - ny * half)]
+        hull = _hull(pts)
+        if len(hull) < 3:
+            continue
+        height = max(float(w.height) for w in meeting)
+        bm = common.polygon_prism_bmesh(hull, 0.0, height, origin=(px, py))
+        obj = common.new_mesh_object("AIG_corner_%s_%s" % (meeting[0].id, len(out)), bm, coll)
+        obj.location = (px, py, base_z)
+        palette.assign(obj, material, style)
+        common.shade_flat(obj)
+        obj["aig_type"] = "wall_corner"
+        obj["aig_wall_id"] = meeting[0].id
+        out.append(obj)
+    return out

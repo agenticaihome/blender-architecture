@@ -2,8 +2,9 @@
 
 One port (Python standard library only) gives the browser:
 
-    GET  /                     the page (web/index.html): the Blender window of the editor, full
-                               page, with a panel of the renders and exports in ./out
+    GET  /                     the page (web/index.html): the 3D view to build the house with the
+                               mouse (web/builder/), the Blender window of the editor one click
+                               away, the command box and a panel of the renders and exports in ./out
     GET  /novnc/<path>         the noVNC of the editor: its files from NOVNC_DIR (the novnc
                                package, /usr/share/novnc; else proxied from websockify) and, with
                                Upgrade: websocket, the VNC stream of websockify (EDITOR_NOVNC,
@@ -16,6 +17,15 @@ One port (Python standard library only) gives the browser:
                                with $HUMAN_TOKEN): the rule parser (interpret), then the commands
                                (execute_commands) on the house of the active MCP session, which
                                the editor's Blender rebuilds
+    GET  /builder/<file>       the 3D view of the page (web/builder/: plain ES modules) and
+    GET  /vendor/<file>        its library (three.js, web/vendor/three/), gzipped
+    GET  /api/house?since=v    the 3D view: the house of the active MCP session (POST /human
+                               {"builder"}), its walls, path and trees, and its version; with
+                               since = that version only {"same": true} (the view polls it)
+    POST /api/build            the 3D view: {"commands": [structured commands]} made with the
+                               mouse, or {"undo": 1} / {"redo": 1}: run by the MCP server's
+                               executor on that house (one undo step each); the answer is the
+                               canonical house, or why it was refused
     GET  /api/status           the live link of the editor's Blender (EDITOR_ADDR, blender/live.py)
                                and whether the MCP server (MCP_ADDR) is up
     GET  /api/files            the newest folders of ./out with their files (PNG, MP4, glTF, ...)
@@ -25,6 +35,7 @@ One port (Python standard library only) gives the browser:
         OUT_DIR=./out WEB_PORT=8080 python3 web/gateway.py
 """
 
+import gzip
 import html
 import json
 import logging
@@ -37,7 +48,7 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -51,6 +62,8 @@ SHOWN = (".png", ".mp4", ".glb", ".blend", ".json", ".idf", ".epw", ".csv", ".ht
 FOLDERS = 30
 #: Headers of one hop that a proxy does not pass on.
 HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "trailer"}
+#: The files of web/builder/ and web/vendor/ read so far: (path, mtime, size) -> (raw, gzipped).
+STATIC = {}
 log = logging.getLogger("web")
 
 
@@ -82,8 +95,8 @@ def mcp_status():
         return {"ok": False, "url": url, "error": str(error)}
 
 
-def command(body):
-    """The command box -> the MCP server (POST /human): (HTTP status, answer)."""
+def command(body, timeout=900):
+    """The command box (and the 3D view) -> the MCP server (POST /human): (HTTP status, answer)."""
     address, token = env("MCP_ADDR"), env("HUMAN_TOKEN")
     if not address or not token:
         return 503, {"error": "the command box needs MCP_ADDR and HUMAN_TOKEN"}
@@ -92,7 +105,7 @@ def command(body):
                                      headers={"Content-Type": "application/json", "X-Human-Token": token})
     try:
         # a sentence may ask for a render ("render"): a draft takes seconds, a high one minutes
-        with urllib.request.urlopen(request, timeout=900) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return 200, json.loads(response.read())
     except urllib.error.HTTPError as problem:
         try:
@@ -156,6 +169,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             with open(os.path.join(HERE, "index.html"), "rb") as handle:
                 return self.reply(200, handle.read(), "text/html; charset=utf-8")
+        if path.startswith(("/builder/", "/vendor/")):
+            return self.static(path)
+        if path == "/api/house":  # the 3D view: the canonical house, or "same" for its version
+            since = parse_qs(urlsplit(self.path).query).get("since", [None])[0]
+            status, answer = command({"builder": {"since": since} if since else {}}, timeout=30)
+            return self.reply(status, answer)
         if path == "/editor":  # the page of PR #20: Blender is the page now
             return self.reply(301, b"", headers=[("Location", "/")])
         if path == "/novnc" or path.startswith("/novnc/"):
@@ -174,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path != "/api/command":
+        if path not in ("/api/command", "/api/build"):
             return self.reply(404, {"error": "not found"})
         # only this page: a page of another site cannot send JSON here without a CORS preflight
         # (which gets no answer), and its Origin is not this host
@@ -190,8 +209,38 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "a JSON object: {\"text\"} or {\"undo\": 1} or {\"redo\": 1}"})
         if not isinstance(body, dict):
             return self.reply(400, {"error": "a JSON object"})
+        if path == "/api/build":  # the 3D view: structured commands made with the mouse, undo, redo
+            status, answer = command({"builder": {k: body[k] for k in ("commands", "undo", "redo", "since")
+                                                  if k in body}}, timeout=120)
+            return self.reply(status, answer)
         status, answer = command({k: body[k] for k in ("text", "undo", "redo") if k in body})
         self.reply(status, answer)
+
+    # -- the 3D view (web/builder/) and its libraries (web/vendor/) -----------------------------
+
+    def static(self, path):
+        """A file of web/builder/ or web/vendor/ (three.js): cached, gzipped once in memory."""
+        root = os.path.realpath(HERE)
+        target = os.path.realpath(os.path.join(root, unquote(path).lstrip("/")))
+        allowed = tuple(os.path.join(root, d) + os.sep for d in ("builder", "vendor"))
+        if not target.startswith(allowed) or not os.path.isfile(target) or os.sep + "tests" + os.sep in target:
+            return self.reply(404, {"error": "not found"})
+        mime = self.mime(target)
+        if mime.startswith("text/") or mime == "application/javascript":
+            mime += "; charset=utf-8"
+        stat = os.stat(target)
+        key = (target, stat.st_mtime_ns, stat.st_size)
+        body = STATIC.get(key)
+        if body is None:
+            with open(target, "rb") as handle:
+                raw = handle.read()
+            body = STATIC[key] = (raw, gzip.compress(raw, 6))
+        headers = [("Vary", "Accept-Encoding")]
+        # web/builder/ changes with the code (dev/reload.py does not restart for it): revalidate
+        cache = "max-age=86400" if "/vendor/" in target else "no-cache"
+        if "gzip" in self.headers.get("Accept-Encoding", ""):
+            return self.reply(200, body[1], mime, headers + [("Content-Encoding", "gzip")], cache=cache)
+        self.reply(200, body[0], mime, headers, cache=cache)
 
     # -- noVNC of the editor -------------------------------------------------------------------
 
@@ -316,6 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             return "text/plain; charset=utf-8"
         if name.endswith((".js", ".mjs")):  # a module script needs a JavaScript type
             return "application/javascript"
+        if name.endswith(".css"):
+            return "text/css"
         return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 

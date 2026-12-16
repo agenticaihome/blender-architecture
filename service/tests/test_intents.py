@@ -89,6 +89,12 @@ TABLE = [
        "rocks": 10},
       {"action": "add_vegetation", "grass": False, "rocks": 20}]),
     ("añade 2 árboles", ES, [{"action": "add_tree", "count": 2}]),
+    ("pon un árbol en (16, -3)", ES, [{"action": "add_tree", "count": 1, "x": 16.0, "y": -3.0}]),
+    ("add a tree at 15.5 12", EN, [{"action": "add_tree", "count": 1, "x": 15.5, "y": 12.0}]),
+    ("quita el árbol en 16, -3", ES, [{"action": "remove_tree", "x": 16.0, "y": -3.0}]),
+    ("quita 2 árboles", ES, [{"action": "remove_tree", "count": 2}]),
+    ("estilo fantasía", ES, [{"action": "modify_house", "style": "fantasy"}]),
+    ("make it a fairy tale house", EN, [{"action": "modify_house", "style": "fantasy"}]),
     ("ejemplo medieval, añade una planta", ES,
      [{"action": "create_house", "example": "medieval_house", "floors": 3}]),
 ]
@@ -160,7 +166,10 @@ def test_other_wishes_and_whole_messages():
     u = understand('{"action": "add_door", "room": "cocina"}', EN)
     assert u.commands == [{"action": "add_door", "room": "cocina"}]
     u = understand("flat roof please", EN)
-    assert "gable" in u.notes[0][0]
+    assert u.commands == [{"action": "modify_roof", "type": "flat"}]
+    assert understand("tejado a cuatro aguas", ES).commands == [{"action": "modify_roof", "type": "hip"}]
+    assert understand("pon un tejado plano", ES).commands == [{"action": "modify_roof", "type": "flat"}]
+    assert understand("haz un tejado con torre", ES).notes
 
 
 def test_understanding_to_dict_is_json():

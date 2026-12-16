@@ -32,6 +32,7 @@ def build_window(
     coll: Optional["bpy.types.Collection"] = None,
     lintel: bool = False,
     muntins: bool = True,
+    style: Optional[str] = None,
 ) -> List["bpy.types.Object"]:
     coll = coll or common.get_subcollection("Openings")
     matrix = common.wall_matrix(wall)
@@ -58,7 +59,7 @@ def build_window(
             coll,
         )
         obj.matrix_world = matrix @ obj.matrix_world
-        palette.assign(obj, "FRAME")
+        palette.assign(obj, "FRAME", style)
         common.shade_flat(obj)
         obj["aig_type"] = "window_frame"
         obj["aig_wall_id"] = wall.id
@@ -92,7 +93,7 @@ def build_window(
         bpy.data.meshes.remove(bars)
         cross = common.new_mesh_object(f"AIG_window_{wall.id}_muntins", bm, coll)
         cross.matrix_world = matrix @ cross.matrix_world
-        palette.assign(cross, "FRAME")
+        palette.assign(cross, "FRAME", style)
         common.shade_flat(cross)
         wood.tag_pieces(cross.data, [0.5] * len(cross.data.polygons),
                         [i < 6 for i in range(len(cross.data.polygons))])

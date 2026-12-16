@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>blender-architecture</title>
-<!-- The web of the humans: the Blender window of the editor (noVNC, proxied by web/gateway.py
-     on /novnc/) as the whole page, a command box (a sentence in Spanish or English -> the rule
-     parser -> structured commands, POST api/command; only its last two answers stay) and a
-     panel with the renders and exports in ./out. The agents change the same house with the MCP
-     tools: each change is rebuilt in this Blender (blender/live.py), and what is changed here is
-     what the next tool starts from. -->
+<!-- The web of the humans. Two views of the same house:
+     "Diseñar" (default): a light 3D view in the browser (three.js, web/builder/) to build the house
+     with the mouse at the frame rate of the browser; each gesture becomes structured commands run
+     by the MCP server's executor (POST api/build), and the house it answers is drawn again.
+     "Blender": the Blender window of the editor (noVNC, proxied by web/gateway.py on /novnc/),
+     which rebuilds every change through the live link (renders, animation, Home Builder).
+     A command box (a sentence in Spanish or English -> the rule parser -> structured commands,
+     POST api/command; only its last two answers stay) and a panel with the renders and exports in
+     ./out. The agents change the same house with the MCP tools: the 3D view and Blender follow. -->
 <style>
   * { box-sizing: border-box; }
   html, body { height:100%; margin:0; font:14px/1.4 system-ui, sans-serif; background:#2b2b2b; color:#ddd; }
@@ -37,6 +40,35 @@
   .run img, .run video { width:100%; display:block; border-radius:3px; background:#111; margin-bottom:4px; }
   .run .links a { color:#9bc4ff; font-size:12px; margin-right:10px; }
   .hint { color:#888; font-size:12px; }
+  /* the two views: the 3D view (Diseñar) and Blender */
+  .tabs { display:flex; gap:2px; background:#111; border-radius:6px; padding:2px; flex:none; }
+  .tabs button { background:none; border:0; color:#bbb; padding:3px 10px; border-radius:4px; font:12px system-ui, sans-serif; cursor:pointer; }
+  .tabs button.on { background:#3b4a5e; color:#fff; }
+  #design { position:absolute; inset:0; overflow:hidden; background:#cfe3ef; touch-action:none; }
+  #design canvas.gl { display:block; width:100%; height:100%; }
+  #main:not(.blender) #vnc, #main:not(.blender) #off { display:none !important; }
+  #main.blender #design { display:none; }
+  .tools { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); display:flex; gap:6px; align-items:center; background:rgba(255,252,246,.92); border-radius:14px; padding:6px 8px; box-shadow:0 4px 18px rgba(60,50,30,.22); color:#43392c; }
+  .tools button { border:0; background:none; border-radius:10px; padding:5px 9px; font:13px system-ui, sans-serif; color:#43392c; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:1px; min-width:52px; }
+  .tools button span { font-size:18px; line-height:1.1; }
+  .tools button.on { background:#f0d9a8; }
+  .tools button:hover { background:#f5e7c8; }
+  .tools .sep { width:1px; align-self:stretch; background:#e2d6c0; margin:2px 4px; }
+  .tools button.style { min-width:0; font-size:12px; padding:6px 8px; }
+  .tools button.style.on { background:#cfe0c3; }
+  .tools .levels { display:inline-flex; gap:2px; }
+  .tools button.rooftype { min-width:0; font-size:12px; padding:6px 7px; }
+  .tools button.rooftype.on { background:#cfe0c3; }
+  .tools button.level { min-width:0; font-size:12px; padding:6px 7px; }
+  .tools button.level.on { background:#cfe0c3; }
+  .tip { position:absolute; left:12px; top:10px; background:rgba(255,252,246,.85); color:#5a4e3d; border-radius:8px; padding:5px 9px; font-size:12px; max-width:min(520px, 70%); pointer-events:none; }
+  .tip b { color:#3d3326; }
+  .dims { position:absolute; left:0; top:0; display:none; background:#3d3326; color:#fff; font:600 12px system-ui, sans-serif; padding:3px 8px; border-radius:10px; pointer-events:none; white-space:nowrap; z-index:3; }
+  .dims.bad { background:#b8473d; }
+  .toast { position:absolute; right:12px; top:10px; max-width:min(420px, 60%); background:rgba(255,252,246,.95); color:#43392c; border-left:4px solid #6fae5f; border-radius:8px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px rgba(60,50,30,.2); opacity:0; transition:opacity .25s; pointer-events:none; }
+  .toast.show { opacity:1; } .toast.err { border-left-color:#c55; }
+  .sel { position:absolute; left:12px; bottom:16px; background:rgba(255,252,246,.92); color:#43392c; border-radius:10px; padding:5px 10px; font-size:12px; display:none; gap:8px; align-items:center; box-shadow:0 2px 10px rgba(60,50,30,.18); }
+  .sel button { border:0; background:#f3d6cf; color:#8c3328; border-radius:6px; padding:2px 8px; cursor:pointer; font:12px system-ui, sans-serif; }
   /* the command box: one line in the header, its last answers over the top of Blender */
   #cmd { display:flex; gap:4px; align-items:center; flex:0 1 520px; min-width:220px; }
   #cmd.hidden { display:none; }
@@ -56,6 +88,7 @@
 <body>
 <header>
   <h1>blender-architecture</h1>
+  <span class="tabs" role="tablist"><button id="tab-design" class="on" title="construir la casa con el ratón (vista 3D en el navegador)">Diseñar</button><button id="tab-blender" title="el Blender del editor (noVNC): render, animación, Home Builder">Blender</button></span>
   <span class="st" title="el enlace en vivo del Blender del editor (blender/live.py)"><span id="bdot" class="dot"></span><span id="blender">Blender…</span></span>
   <span class="st" id="mcpst"><span id="mdot" class="dot unknown"></span><span id="mcp">MCP…</span></span>
   <form id="cmd" autocomplete="off" title="Una orden en español o en inglés: el analizador de reglas la convierte en comandos y el Blender de abajo se reconstruye">
@@ -72,6 +105,35 @@
 </header>
 <div id="main">
   <div id="view">
+    <div id="design">
+      <div class="tip" id="tip"><b>Arrastra</b> en el suelo: una habitación · una <b>pared</b>: moverla · el <b>suelo</b> de una habitación: moverla · el <b>tejado</b>: su pendiente (⌂ lo oculta) · <b>clic</b>: elegir, Supr borra · <b>Polígono</b> / <b>Tabique</b>: paredes en cualquier ángulo · botón derecho: girar · rueda: zoom</div>
+      <div class="tools" id="tools">
+        <button id="t-build" class="on" data-tool="build" title="arrastrar: dibujar y mover"><span>✥</span>Construir</button>
+        <button id="t-window" data-tool="window" title="clic en una pared exterior"><span>▦</span>Ventana</button>
+        <button id="t-door" data-tool="door" title="clic en una pared"><span>▯</span>Puerta</button>
+        <button id="t-poly" data-tool="poly" title="una habitación de cualquier forma: clic en cada esquina (ángulos de 15°; Mayús: libre), clic en la primera esquina, doble clic o Intro para cerrar; Retroceso quita la última"><span>⬠</span>Polígono</button>
+        <button id="t-cut" data-tool="cut" title="arrastrar a través de una habitación: una pared en cualquier ángulo (15°; Mayús: libre) que la parte en dos"><span>╱</span>Tabique</button>
+        <button id="t-tree" data-tool="tree" title="clic en el jardín: un árbol justo ahí; clic en un árbol: quitarlo"><span>♣</span>Árbol</button>
+        <i class="sep"></i>
+        <button class="style" id="s-cottage" data-style="cottage">Cottage</button>
+        <button class="style" id="s-medieval" data-style="medieval">Medieval</button>
+        <button class="style" id="s-modern" data-style="modern">Moderna</button>
+        <button class="style" id="s-fantasy" data-style="fantasy">Fantasía</button>
+        <i class="sep"></i>
+        <button id="b-roof" class="on" title="mostrar u ocultar el tejado (sin tejado se llega a las habitaciones)"><span>⌂</span>Tejado</button>
+        <button class="rooftype" data-roof="gable" title="tejado a dos aguas (uno por ala)">2 aguas</button>
+        <button class="rooftype" data-roof="hip" title="tejado a cuatro aguas (todos los aleros en pendiente)">4 aguas</button>
+        <button class="rooftype" data-roof="flat" title="tejado plano">Plano</button>
+        <span class="levels" id="levels" title="planta en la que se dibuja y se elige (las de abajo se ven transparentes)"></span>
+        <i class="sep"></i>
+        <button id="b-undo" title="deshacer (Ctrl+Z)"><span>↶</span></button>
+        <button id="b-redo" title="rehacer (Ctrl+Shift+Z)"><span>↷</span></button>
+        <i class="sep"></i>
+        <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
+      </div>
+      <div class="sel" id="sel"><span id="seltext"></span><button id="seldel" title="Supr">Borrar</button></div>
+      <div class="toast" id="toast"></div>
+    </div>
     <iframe id="vnc" title="Blender" allow="clipboard-read; clipboard-write"></iframe>
     <div id="answers" aria-live="polite"></div>
     <div id="off"><div>El editor no está en marcha.<br><br><code>docker compose --profile editor up</code><br><br><span id="why" class="hint"></span></div></div>
@@ -81,11 +143,13 @@
     <div id="runs"><p class="hint">Todavía no hay ficheros: los agentes los crean con las herramientas MCP render_house, animate_house, export_house y export_energyplus.</p></div>
   </aside>
 </div>
-<script>
+<script type="importmap">{"imports": {"three": "./vendor/three/three.module.js"}}</script>
+<script type="module">
+import { Builder } from "./builder/app.js";
 // noVNC of the editor through the gateway (same host and port as this page)
 const vnc = "novnc/vnc.html?autoconnect=1&reconnect=1&resize=remote&show_dot=1&path=novnc/websockify";
 document.getElementById("full").href = vnc;
-let editorUp = null;
+let editorUp = null, blenderOpen = false;
 
 async function status() {
   let r;
@@ -97,7 +161,7 @@ async function status() {
     editorUp = !!ed.ok;
     document.getElementById("off").style.display = editorUp ? "none" : "flex";
     document.getElementById("why").textContent = editorUp ? "" : (ed.error || "");
-    if (editorUp) document.getElementById("vnc").src = vnc;
+    if (editorUp && blenderOpen) document.getElementById("vnc").src = vnc;
   }
   const m = document.getElementById("mdot");
   m.classList.toggle("on", mcp.ok === true); m.classList.toggle("unknown", mcp.ok === null);
@@ -173,7 +237,7 @@ async function send(body) {
     const a = await r.json();
     show(a); history(a.history);
     if (!a.error && !a.question && body.text) input.value = "";
-    status();
+    status(); builder.refresh();
   } catch (e) {
     show({text: body.text, error: "sin respuesta del servidor: " + e});
   } finally {
@@ -189,7 +253,97 @@ async function refreshHistory() {
   try { const r = await fetch("api/command", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); if (r.ok) history((await r.json()).history); } catch (e) {}
 }
 
-status(); files(); refreshHistory();
+// the 3D view (web/builder/): the default view
+const toast = document.getElementById("toast");
+let toastTimer = null;
+function say(a) {
+  const text = a.error ? "✗ " + a.error : (a.changes || []).length ? "✓ " + a.changes.join(" · ") : "";
+  if (!text || a.quiet) return;
+  toast.textContent = text;
+  toast.className = "toast show" + (a.error ? " err" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), a.error ? 6000 : 3000);
+}
+const builder = window.builder = new Builder(document.getElementById("design"), {
+  say,
+  onChange: (s) => {
+    history(s.history);
+    for (const b of document.querySelectorAll(".tools .style")) b.classList.toggle("on", builder.house && b.dataset.style === builder.house.house.style);
+    for (const b of document.querySelectorAll(".tools .rooftype")) b.classList.toggle("on", builder.house && b.dataset.roof === builder.house.roof.type);
+    levels();
+  },
+});
+// the floor selector: Casa (the whole house; drawing on the ground floor) · P0 · P1 … · + (a floor more)
+function levels() {
+  const box = document.getElementById("levels");
+  const n = builder.house ? builder.house.floors.length : 1;
+  const want = ["all", ...Array.from({ length: n }, (_, i) => String(i)), "add"].join(",");
+  if (box.dataset.n !== want) {
+    box.dataset.n = want;
+    box.innerHTML = "";
+    const button = (text, title, onclick, id) => {
+      const b = document.createElement("button");
+      b.className = "level"; b.textContent = text; b.title = title; b.onclick = onclick; b.id = id;
+      box.append(b);
+    };
+    button("Casa", "toda la casa (se dibuja en la planta baja)", () => builder.setView(null), "lv-all");
+    for (let i = 0; i < n; i++) button("P" + i, i ? `planta ${i}: dibujar y elegir aquí` : "planta baja", () => builder.setView(i), "lv-" + i);
+    if (n < 4) button("+", "una planta más (copia la de arriba) y dibujar en ella", () => builder.addFloor(), "lv-add");
+  }
+  for (const b of box.querySelectorAll(".level")) b.classList.toggle("on", b.id === "lv-" + (builder.view === null ? "all" : builder.view));
+}
+document.getElementById("design").addEventListener("view", levels);
+for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () => {
+  builder.setTool(b.dataset.tool);
+  for (const o of document.querySelectorAll(".tools [data-tool]")) o.classList.toggle("on", o === b);
+};
+for (const b of document.querySelectorAll(".tools .style")) b.onclick = () => builder.setStyle(b.dataset.style);
+for (const b of document.querySelectorAll(".tools .rooftype")) b.onclick = () => builder.setRoofType(b.dataset.roof);
+document.getElementById("b-roof").onclick = (e) => e.currentTarget.classList.toggle("on", builder.toggleRoof());
+document.getElementById("b-undo").onclick = () => builder.undo();
+// Render: the sentence "render borrador" of the command box (the MCP server renders a draft in Blender);
+// the panel of the files opens on it
+document.getElementById("b-render").onclick = async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  say({ changes: ["render en Blender…"] });
+  try { await send({ text: "render borrador" }); } finally { button.disabled = false; }
+  await files();
+  if (!open) document.getElementById("toggle").click();
+};
+document.getElementById("b-redo").onclick = () => builder.redo();
+const selBox = document.getElementById("sel");
+document.getElementById("design").addEventListener("selection", (e) => {
+  const s = e.detail;
+  selBox.style.display = s ? "flex" : "none";
+  if (!s) return;
+  const f = builder.house.floors.find((x) => x.level === s.level);
+  const r = s.kind === "room" && f.rooms.find((x) => x.name === s.name);
+  document.getElementById("seltext").textContent = s.kind === "room" ? `${s.name} · ${+r.width.toFixed(2)} × ${+r.depth.toFixed(2)} m`
+    : s.kind === "wall" ? `pared ${s.id} · arrástrala para moverla` : `${s.kind === "window" ? "ventana" : "puerta"} en ${s.wall} · arrástrala por la pared`;
+  document.getElementById("seldel").style.display = s.kind === "wall" ? "none" : "";
+});
+document.getElementById("seldel").onclick = () => builder.remove();
+function tab(blender) {
+  blenderOpen = blenderOpen || blender;
+  document.getElementById("main").classList.toggle("blender", blender);
+  document.getElementById("tab-design").classList.toggle("on", !blender);
+  document.getElementById("tab-blender").classList.toggle("on", blender);
+  const frame = document.getElementById("vnc");
+  if (blender && editorUp && !frame.src.includes("vnc.html")) frame.src = vnc;
+  if (!blender) builder.resize();
+}
+document.getElementById("tab-design").onclick = () => tab(false);
+document.getElementById("tab-blender").onclick = () => tab(true);
+if (location.hash === "#blender") tab(true);
+// #bench: frames per second of this browser turning around the house (shown and in the title)
+if (location.hash === "#bench") builder.refresh().then(() => setTimeout(async () => {
+  const r = await builder.bench(5000);
+  document.title = `bench ${r.fps} fps`;
+  say({ changes: [`bench ${r.fps} fps (${builder.renderer.domElement.width}×${builder.renderer.domElement.height})`] });
+}, 1500));
+
+status(); files(); refreshHistory(); builder.refresh().then(() => builder.poll());
 setInterval(status, 3000); setInterval(files, 4000); setInterval(refreshHistory, 5000);
 </script>
 </body>

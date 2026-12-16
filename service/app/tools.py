@@ -26,7 +26,10 @@ CHANGES = {
                                                    "with 2+ floors) and N bedrooms (1 to 8)."},
     "floor_height": dict(NUMBER, description="Height of each floor in metres (2.4 to 4.5)."),
     "roof_pitch": dict(NUMBER, description="Pitch of the gable roof in degrees (10 to 60)."),
-    "style": {"type": "string", "enum": ["cottage", "medieval", "modern"]},
+    "style": {"type": "string", "enum": ["cottage", "medieval", "modern", "fantasy"],
+              "description": "cottage / medieval: stone; modern: plaster, plain windows; fantasy: "
+                             "pastel render, blue tiles, red door, teal frames, a steep roof "
+                             "(at least 50 degrees)."},
     "stone_walls": {"type": "boolean"},
     "trees": {"type": "integer", "description": "Trees around the house (0 to 60)."},
     "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},
@@ -240,6 +243,12 @@ def _tool(name, title, description, properties, required=()):
             "outputSchema": HOUSE_OUT}
 
 
+POINT = {"type": "array", "items": NUMBER, "minItems": 2, "maxItems": 2, "description": "[x, y], metres."}
+POINTS = {"type": "array", "items": POINT, "minItems": 3, "maxItems": 40,
+          "description": "Corners [[x, y], ...] of a room of any shape (straight walls, any angle; "
+                         "instead of x, y, width, depth). A rectangle is stored as one."}
+ROOF_TYPE = {"type": "string", "enum": ["gable", "hip", "flat"],
+             "description": "gable: two slopes per wing, gables at the ends; hip: every eave slopes; flat."}
 ELEMENT = {"type": "string", "enum": list(construction.ELEMENTS),
            "description": "exterior_wall (default), interior_wall, roof, ground_floor or "
                           "intermediate_floor."}
@@ -262,17 +271,21 @@ MODEL_TOOLS = [
           "undo brings it back.", {}),
     # rooms
     _tool("create_room", "Create a room",
-          "A new rectangular room. Without x and y it is built on to the east side of its floor. "
-          "The footprint of the house grows to hold it; the new room must not overlap another.",
+          "A new rectangular room, or with points a room of any shape with straight walls at any "
+          "angle (its corners [[x, y], ...]). Without x and y it is built on to the east side of its floor. "
+          "The footprint of the house grows to hold it; the new room must not overlap another. "
+          "A room west or south of the house (x or y < 0) moves the whole house east / north so "
+          "that it starts at (0, 0) again.",
           {"name": dict(ROOM, description="Name: a letter, then letters, digits, _ or - "
                                           "(default room_N)."),
-           "level": LEVEL, "x": dict(NUMBER, description="West side, metres (>= 0)."),
-           "y": dict(NUMBER, description="South side, metres (>= 0)."),
+           "level": LEVEL, "x": dict(NUMBER, description="West side, metres (< 0: the house moves east)."),
+           "y": dict(NUMBER, description="South side, metres (< 0: the house moves north)."),
            "width": dict(NUMBER, description="Along X, metres (1.5 to 40, default 4)."),
            "depth": dict(NUMBER, description="Along Y, metres (1.5 to 40, default 3)."),
            "side": {"type": "string", "enum": list(edits.SIDES),
                     "description": "Without x and y: the side of the floor it is built on to "
-                                   "(default east). south / west move the house to make room."}}),
+                                   "(default east). south / west move the house to make room."},
+           "points": POINTS}),
     _tool("delete_room", "Delete a room",
           "Remove a room (not the last one of its floor), with the doors and windows of the walls "
           "that go with it.", {"name": ROOM, "level": LEVEL}, ["name"]),
@@ -284,14 +297,16 @@ MODEL_TOOLS = [
            "width_delta": NUMBER, "depth_delta": NUMBER,
            "push": {"type": "boolean", "default": False}}, ["name"]),
     _tool("move_room", "Move a room",
-          "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls.",
+          "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls. "
+          "West or south of (0, 0), the whole house moves so that it starts at (0, 0) again.",
           {"name": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER},
           ["name"]),
     # walls
     _tool("create_wall", "Create a wall",
-          "A wall across a room, at x (it runs south-north) or at y (west-east): the room is split "
-          "in two and the part east / north of the wall is a new room.",
-          {"room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER,
+          "A wall across a room, at x (it runs south-north) or at y (west-east), or along the "
+          "straight line through start and end (any angle): the room is split in two and the part "
+          "east / north of the wall (with start/end: on the right of start -> end) is a new room.",
+          {"room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "start": POINT, "end": POINT,
            "name": dict(ROOM, description="Name of the new room (default <room>_2).")}, ["room"]),
     _tool("modify_wall", "Modify a wall",
           "offset: move the wall that many metres (+ = east for a south-north wall, north for a "
@@ -331,11 +346,12 @@ MODEL_TOOLS = [
           {"wall": WALL, "room": ROOM, "level": LEVEL, "position": POSITION}),
     # roof
     _tool("create_roof", "Create the roof",
-          "A new roof over the whole house, with the default values for what is not given. Only "
-          "gable roofs exist yet (README section 12).",
-          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
-    _tool("modify_roof", "Modify the roof", "Change some values of the roof.",
-          dict({"type": {"type": "string", "enum": ["gable"]}}, **ROOF)),
+          "A new roof over the whole house, with the default values for what is not given: gable "
+          "(a gable per wing; the classic one on a rectangle), hip or flat, over any plan "
+          "(the straight skeleton of the outline, docs/FREE_FORM.md).",
+          dict({"type": ROOF_TYPE}, **ROOF)),
+    _tool("modify_roof", "Modify the roof", "Change some values of the roof (its type too).",
+          dict({"type": ROOF_TYPE}, **ROOF)),
     # environment
     _tool("create_terrain", "Create the terrain",
           "A new terrain (README section 14), with the default values for what is not given: "
@@ -347,8 +363,23 @@ MODEL_TOOLS = [
            "rocks": {"type": "integer", "description": "0 to 500."},
            "garden": dict(NUMBER, description="Garden around the house, metres (0 to 30).")}),
     _tool("add_tree", "Add trees",
-          "More trees in the garden (at most 60); where they stand comes from the seed.",
-          {"count": {"type": "integer", "minimum": 1, "default": 1}}),
+          "More trees in the garden (at most 60). With x and y (metres, house coordinates like "
+          "the rooms) one tree exactly there: the trees become placed trees (terrain.trees; the "
+          "automatic ones stay where they were). Without x and y, where the garden puts them "
+          "(the seed).",
+          {"count": {"type": "integer", "minimum": 1, "default": 1},
+           "x": dict(NUMBER, description="East, metres (with y: one tree exactly there)."),
+           "y": dict(NUMBER, description="North, metres."),
+           "kind": {"type": "string", "enum": ["tree_round", "tree_round_b", "tree_pine"]}}),
+    _tool("remove_tree", "Remove a tree",
+          "Take away the tree nearest to (x, y), within reach metres (default 1.5); without x "
+          "and y, the last count trees.",
+          {"x": NUMBER, "y": NUMBER, "reach": NUMBER,
+           "count": {"type": "integer", "minimum": 1, "default": 1}}),
+    _tool("move_tree", "Move a tree",
+          "Move the tree nearest to (x, y) (within reach metres) to (to_x, to_y).",
+          {"x": NUMBER, "y": NUMBER, "to_x": NUMBER, "to_y": NUMBER, "reach": NUMBER},
+          ["x", "y", "to_x", "to_y"]),
     _tool("add_vegetation", "Add vegetation",
           "Grass and flowers on or off, and how many rocks and trees (what is not given stays).",
           {"grass": {"type": "boolean"}, "rocks": {"type": "integer"},

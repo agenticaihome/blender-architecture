@@ -60,12 +60,29 @@ def test_create_room_builds_on_to_the_east_and_grows_the_footprint():
     assert room(h, "porch") == (0, 10, 5, 2) and h.depth == 12
 
 
+def test_a_room_west_or_south_of_the_house_moves_the_house():
+    """x or y < 0 (a room drawn in the 3D view west / south of the house): every room of every
+    floor moves east / north so that the house starts at (0, 0) again; openings stay put."""
+    before = openings(cottage())
+    h, text = run(cottage(), edits.create_room, name="porch", x=-3, y=-2, width=3, depth=4)
+    assert room(h, "porch") == (0, 0, 3, 4) and room(h, "salon") == (3, 2, 7, 6)
+    assert (h.width, h.depth) == (15, 12) and "removed" not in text
+    assert openings(h) == sorted((k, x + 3, y + 2) for k, x, y in before)
+    # moving a room past (0, 0) and dragging the west wall out do the same
+    h, _ = run(cottage(), edits.move_room, name="dormitorio", dx=-2)
+    assert room(h, "dormitorio") == (0, 6, 12, 4) and room(h, "salon")[0] == 2 and h.width == 14
+    h, _ = run(cottage(), edits.modify_wall, wall="L0_dormitorio:west", offset=-1.5)
+    assert room(h, "dormitorio") == (0, 6, 13.5, 4) and room(h, "salon") == (0, 0, 8.5, 6)
+    assert edits.shift_to_origin(h) == (0.0, 0.0)
+    with pytest.raises(ValueError, match="at most 40"):
+        run(cottage(), edits.create_room, name="far", x=-30, y=0, width=4, depth=3)
+
+
 @pytest.mark.parametrize("kwargs,message", [
     (dict(name="shed", x=1, y=1), "overlap"),
     (dict(name="salon"), "already has a room"),
     (dict(name="a:b"), "room name"),
     (dict(width=0.5), "1.5 to 40"),
-    (dict(x=-5, y=0), "0 or more"),
     (dict(x=38, y=0), "at most 40"),
     (dict(level=3), "no floor 3"),
 ])
@@ -130,10 +147,13 @@ def test_wall_errors(operation, args, message):
         run(cottage(), operation, *args)
     with pytest.raises(ValueError, match="1.5 m on each side"):
         run(cottage(), edits.create_wall, "salon", x=6.5)
-    # dormitorio (12 m) and salon (7 m) do not make a rectangle
+    # dormitorio (12 m) and salon (7 m) do not make a rectangle: since polygon rooms
+    # (docs/FREE_FORM.md) they make an L-shaped room
     wall = next(w["id"] for w in edits.walls(cottage()) if set(w["rooms"]) == {"dormitorio", "salon"})
-    with pytest.raises(ValueError, match="rectangle"):
-        run(cottage(), edits.delete_wall, wall)
+    h, _ = run(cottage(), edits.delete_wall, wall)
+    assert sorted(r.name for r in h.floor(0).rooms) == ["cocina", "dormitorio"]
+    merged = h.floor(0).room("dormitorio")
+    assert merged.is_polygon and len(merged.points) == 6 and abs(merged.area - (48 + 42)) < 1e-6
 
 
 def test_modify_wall_moves_the_rooms_on_both_sides_and_sets_its_floor():
@@ -189,7 +209,8 @@ def test_roof():
     h, text = run(h, edits.modify_roof, overhang=0.9, ridge_axis="y")
     assert text == "gable roof, pitch 45, overhang 0.9 m, ridge y"
     assert run(h, edits.modify_roof, pitch=45)[1] is None
-    for kwargs, message in ((dict(type="hip"), "only gable"), (dict(pitch=80), "10 to 60"),
+    assert run(h, edits.modify_roof, type="hip")[0].roof.type == "hip"  # any roof (FREE_FORM.md)
+    for kwargs, message in ((dict(type="tower"), "the roofs are"), (dict(pitch=80), "10 to 60"),
                             (dict(overhang=3), "0 to 2")):
         with pytest.raises(ValueError, match=message):
             run(h, edits.create_roof, **kwargs)

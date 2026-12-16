@@ -134,6 +134,24 @@ def make_box(
     return new_mesh_object(name, box_bmesh(size, centre), coll)
 
 
+def polygon_prism_bmesh(points: Sequence[Tuple[float, float]], z0: float, z1: float,
+                        origin: Sequence[float] = (0.0, 0.0)) -> "bmesh.types.BMesh":
+    """A closed vertical prism over a (counter-clockwise, maybe concave) polygon, from z0 to z1,
+    in coordinates relative to ``origin`` (polygon rooms: docs/FREE_FORM.md)."""
+    bm = bmesh.new()
+    ox, oy = origin[0], origin[1]
+    bottom = [bm.verts.new((x - ox, y - oy, z0)) for x, y in points]
+    top = [bm.verts.new((x - ox, y - oy, z1)) for x, y in points]
+    bm.faces.new(list(reversed(bottom)))
+    bm.faces.new(top)
+    n = len(points)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((bottom[i], bottom[j], top[j], top[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
 def prism_bmesh(
     profile: Sequence[Tuple[float, float]],
     extrude: float,
@@ -287,14 +305,9 @@ def outward_axis(wall, floor) -> Tuple[float, float, float]:
     """
     if not wall.rooms:
         return (0.0, -1.0, 0.0)
-    try:
-        rx, ry = floor.room(wall.rooms[0]).centre
-    except KeyError:
-        return (0.0, -1.0, 0.0)
-    cx, cy = wall.centre
+    nx, ny = floor.outward(wall)  # any room shape (polygon rooms: docs/FREE_FORM.md)
     left = (-math.sin(wall.angle), math.cos(wall.angle))
-    side = (rx - cx) * left[0] + (ry - cy) * left[1]
-    return (0.0, -1.0 if side > 0 else 1.0, 0.0)
+    return (0.0, 1.0 if nx * left[0] + ny * left[1] > 0 else -1.0, 0.0)
 
 
 def wall_local_to_world(wall, local: Sequence[float]) -> Vector:

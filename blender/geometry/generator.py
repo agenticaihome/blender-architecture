@@ -103,7 +103,12 @@ def generate_house(
         tag(slabs, timeline.floor_target(storey.level), storey.level)
         created["floors"].extend(slabs)
 
-        for w in storey.walls(base_z=base_z):
+        storey_walls = storey.walls(base_z=base_z)
+        for post in wall_mod.corner_posts(storey, storey_walls, base_z=base_z, coll=walls_coll,
+                                          material=wall_material, style=style):
+            tag([post], timeline.wall_target(post["aig_wall_id"]), storey.level)
+            created["walls"].append(post)
+        for w in storey_walls:
             openings = storey.openings_for(w.id)
             created["walls"].append(
                 wall_mod.build_wall(
@@ -120,13 +125,14 @@ def generate_house(
             tag(created["walls"][-1:], timeline.wall_target(w.id), storey.level)
             for opening in openings:
                 if opening.kind == "door":
-                    parts = door.build_door(w, opening, coll=openings_coll, lintel=lintels)
+                    parts = door.build_door(w, opening, coll=openings_coll, lintel=lintels,
+                                            style=style)
                 else:
                     from . import window as window_mod
 
                     parts = window_mod.build_window(
                         w, opening, coll=openings_coll, lintel=lintels,
-                        muntins=style not in PLAIN_WINDOW_STYLES,
+                        muntins=style not in PLAIN_WINDOW_STYLES, style=style,
                     )
                 tag(parts, timeline.opening_target(storey.level, index[id(opening)]),
                     storey.level)

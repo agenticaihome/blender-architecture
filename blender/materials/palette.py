@@ -79,26 +79,35 @@ def _set_input(node: "bpy.types.Node", name: str, value) -> bool:
     return True
 
 
+#: Plaster colour per style (linear RGBA); the others use PALETTE["PLASTER"].
+PLASTER_COLORS = {
+    # fantasy: a pastel mauve render, the cottages of the fairy tales
+    "fantasy": (0.70, 0.55, 0.64, 1.0),
+}
+
+
 def _styled(key: str, style: Optional[str]) -> Optional[str]:
     """The style suffix of ``key``, or None when the style uses the default colours."""
-    from . import roof, stone
+    from . import roof, stone, wood
 
     table = {"STONE": stone.STONE_COLORS, "STONE_BLOCK": stone.STONE_COLORS,
-             "ROOF": roof.TILE_COLORS, "ROOF_RIDGE": roof.TILE_COLORS}.get(key)
+             "ROOF": roof.TILE_COLORS, "ROOF_RIDGE": roof.TILE_COLORS,
+             "PLASTER": PLASTER_COLORS, "WOOD": wood.STYLE_COLORS, "FRAME": wood.STYLE_COLORS}.get(key)
     if table is None or not style or style == "default" or style not in table:
         return None
     return style
 
 
-def _build_plaster(mat) -> None:
+def _build_plaster(mat, style: Optional[str] = None) -> None:
     from . import nodes as nd
 
     g = nd.Graph(mat.node_tree)
     coords = g.out(g.node("ShaderNodeTexCoord"), "Object")
     broad = g.node("ShaderNodeTexNoise", Vector=coords, Scale=1.6, Detail=3.0)
     fine = g.node("ShaderNodeTexNoise", Vector=coords, Scale=38.0, Detail=2.0)
+    base = PLASTER_COLORS.get(style or "", PALETTE["PLASTER"].color)
     color = g.mix_color(g.math("MULTIPLY", g.out(broad, "Factor"), 0.22),
-                        PALETTE["PLASTER"].color, (0.55, 0.48, 0.36, 1.0), "OVERLAY")
+                        base, (0.55, 0.48, 0.36, 1.0), "OVERLAY")
     nd.principled(g, color, roughness=0.95,
                   normal=nd.bump(g, g.out(fine, "Factor"), strength=0.12, distance=0.005))
 
@@ -119,12 +128,12 @@ def _build(mat, key: str, style: Optional[str]) -> bool:
         "STONE": lambda: stone.build_masonry(mat, style),
         "STONE_BLOCK": lambda: stone.build_block(mat, style),
         "MORTAR": lambda: stone.build_mortar(mat, style),
-        "WOOD": lambda: wood.build(mat, "WOOD"),
-        "FRAME": lambda: wood.build(mat, "FRAME"),
+        "WOOD": lambda: wood.build(mat, "WOOD", style),
+        "FRAME": lambda: wood.build(mat, "FRAME", style),
         "BEAM": lambda: wood.build(mat, "BEAM"),
         "ROOF": lambda: roof.build(mat, style),
         "ROOF_RIDGE": lambda: roof.build(mat, style, ridge=True),
-        "PLASTER": lambda: _build_plaster(mat),
+        "PLASTER": lambda: _build_plaster(mat, style),
     }
     builder = builders.get(key)
     if builder is None:
@@ -136,7 +145,7 @@ def _build(mat, key: str, style: Optional[str]) -> bool:
 
 def _flat_color(spec: MaterialSpec, style: Optional[str]):
     """The average colour of a procedural material (its stones, tiles...)."""
-    from . import roof, stone
+    from . import roof, stone, wood
 
     if spec.key in ("STONE", "STONE_BLOCK"):
         return stone.colors(style)[1]
@@ -144,6 +153,10 @@ def _flat_color(spec: MaterialSpec, style: Optional[str]):
         return roof.colors(style)[1]
     if spec.key == "MORTAR":
         return stone.MORTAR_COLOR
+    if spec.key == "PLASTER" and style in PLASTER_COLORS:
+        return PLASTER_COLORS[style]
+    if spec.key in ("WOOD", "FRAME") and style in wood.STYLE_COLORS:
+        return wood.STYLE_COLORS[style][spec.key][1]
     return spec.color
 
 

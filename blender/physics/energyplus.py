@@ -139,6 +139,10 @@ def idf(h, weather_name: Optional[str] = None) -> str:
     """The EnergyPlus input file of the house (see the module docstring)."""
     from ..model import construction as C
 
+    polygons = [r.name for f in h.floors for r in f.rooms if r.is_polygon]
+    if polygons:  # the IDF geometry is made of boxes (docs/FREE_FORM.md: a later step)
+        raise ValueError("the EnergyPlus export handles rectangular rooms only (polygon rooms: %s); "
+                         "the monthly energy study handles any shape" % ", ".join(polygons))
     c, site = C.effective(h), C.effective_site(h)
     env = envelope(h)
     zone_code = env.zone

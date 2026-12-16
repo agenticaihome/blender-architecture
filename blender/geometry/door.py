@@ -33,6 +33,7 @@ def build_door(
     opening,
     coll: Optional["bpy.types.Collection"] = None,
     lintel: bool = False,
+    style: Optional[str] = None,
 ) -> List["bpy.types.Object"]:
     coll = coll or common.get_subcollection("Openings")
     matrix = common.wall_matrix(wall)
@@ -56,7 +57,7 @@ def build_door(
             coll,
         )
         obj.matrix_world = matrix @ obj.matrix_world
-        palette.assign(obj, "FRAME")
+        palette.assign(obj, "FRAME", style)
         common.shade_flat(obj)
         obj["aig_type"] = "door_frame"
         obj["aig_wall_id"] = wall.id
@@ -70,7 +71,7 @@ def build_door(
         seed=wall.id,
     )
     leaf.matrix_world = matrix @ leaf.matrix_world
-    palette.assign(leaf, "WOOD")
+    palette.assign(leaf, "WOOD", style)
     leaf["aig_type"] = "door_leaf"
     leaf["aig_wall_id"] = wall.id
     objects.append(leaf)

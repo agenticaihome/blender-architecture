@@ -30,12 +30,17 @@ def build_room_floor(
     """One flat slab per room, sitting just under ``base_z``."""
     coll = coll or common.get_subcollection("Floors")
     cx, cy = room.centre
-    obj = common.make_box(
-        f"AIG_floor_{room.name}",
-        (float(room.width), float(room.depth), SLAB),
-        (cx, cy, base_z + LIFT - SLAB / 2.0),
-        coll,
-    )
+    if getattr(room, "is_polygon", False):  # a polygon room: its own outline (docs/FREE_FORM.md)
+        bm = common.polygon_prism_bmesh(room.points, -SLAB / 2.0, SLAB / 2.0, origin=(cx, cy))
+        obj = common.new_mesh_object(f"AIG_floor_{room.name}", bm, coll)
+        obj.location = (cx, cy, base_z + LIFT - SLAB / 2.0)
+    else:
+        obj = common.make_box(
+            f"AIG_floor_{room.name}",
+            (float(room.width), float(room.depth), SLAB),
+            (cx, cy, base_z + LIFT - SLAB / 2.0),
+            coll,
+        )
     palette.assign(obj, material)
     common.shade_flat(obj)
     obj["aig_type"] = "floor"

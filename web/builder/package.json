@@ -1,0 +1,5 @@
+{
+  "//": "plain ES modules of the 3D view (the browser loads them as modules; this tells node so too, for web/tests/builder.test.mjs)",
+  "type": "module",
+  "private": true
+}

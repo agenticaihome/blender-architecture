@@ -27,7 +27,8 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from .house import EPS, Door, Floor, House, Roof, Room, Terrain, Window
+from . import geom2d
+from .house import EPS, Door, Floor, House, Roof, Room, Terrain, Tree, ValidationError, Window
 from . import construction
 # the changes of the construction and the site are tools too (blender/model/construction.py)
 from .construction import (set_assembly, set_insulation, set_site, set_structure,  # noqa: F401
@@ -100,11 +101,18 @@ def walls(h: House) -> List[Dict]:
 
 
 def _line(wall) -> Tuple[str, float, float, float]:
-    """(orientation, fixed coordinate, lo, hi) of a derived wall."""
+    """(orientation, fixed coordinate, lo, hi) of a derived wall: "H" / "V" for the axis-aligned
+    ones (fixed y / x), "A<angle>" for an angled one (fixed = the offset of its line, lo / hi
+    along its direction)."""
     (x0, y0), (x1, y1) = wall.start, wall.end
     if abs(y1 - y0) < EPS:
         return "H", y0, min(x0, x1), max(x0, x1)
-    return "V", x0, min(y0, y1), max(y0, y1)
+    if abs(x1 - x0) < EPS:
+        return "V", x0, min(y0, y1), max(y0, y1)
+    theta = math.atan2(y1 - y0, x1 - x0) % math.pi
+    dx, dy = math.cos(theta), math.sin(theta)
+    a, b = dx * x0 + dy * y0, dx * x1 + dy * y1
+    return "A%.4f" % theta, -dy * x0 + dx * y0, min(a, b), max(a, b)
 
 
 def _anchors(h: House) -> Dict[int, Tuple[str, Tuple[str, float, float]]]:
@@ -175,13 +183,32 @@ def _note(text: str, removed: List[str]) -> str:
     return text
 
 
+def shift_to_origin(h: House) -> Tuple[float, float]:
+    """The house starts at (0, 0): when a room starts west or south of it (a room drawn or moved
+    there), every room of every floor moves east / north by the same amount, as
+    ``create_room(side="west")`` does. Doors and windows stay on their walls (the wall ids and
+    their relative positions do not change). Return the (dx, dy) it moved."""
+    x0 = min(float(r.x) for f in h.floors for r in f.rooms)
+    y0 = min(float(r.y) for f in h.floors for r in f.rooms)
+    dx, dy = (-x0 if x0 < -EPS else 0.0), (-y0 if y0 < -EPS else 0.0)
+    if dx or dy:
+        for f in h.floors:
+            for r in f.rooms:
+                r.x, r.y = float(r.x) + dx, float(r.y) + dy
+        _shift_trees(h, dx, dy)
+        h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
+    return dx, dy
+
+
+def _shift_trees(h: House, dx: float, dy: float) -> None:
+    """Trees placed by hand stay where they are on the ground when the house coordinates move."""
+    for tree in h.terrain.trees or []:
+        tree.x, tree.y = float(tree.x) + dx, float(tree.y) + dy
+
+
 def _fit_footprint(h: House) -> None:
-    """Rooms start at (0, 0); the declared footprint grows to hold them all."""
-    for f in h.floors:
-        for r in f.rooms:
-            if float(r.x) < -EPS or float(r.y) < -EPS:
-                raise ValueError("room %r would start at (%s, %s): the house starts at (0, 0), "
-                                 "so x and y are 0 or more" % (r.name, g(r.x), g(r.y)))
+    """Rooms start at (0, 0) (shift_to_origin); the declared footprint grows to hold them all."""
+    shift_to_origin(h)
     x1 = max(float(r.x) + float(r.width) for f in h.floors for r in f.rooms)
     y1 = max(float(r.y) + float(r.depth) for f in h.floors for r in f.rooms)
     if x1 > MAX_SIDE + EPS or y1 > MAX_SIDE + EPS:
@@ -212,12 +239,33 @@ def _clear_of(f: Floor, room: Room) -> None:
 SIDES = ("east", "north", "south", "west")
 
 
+def _polygon_room(name: str, points) -> Room:
+    """A room from corners [[x, y], ...] (any winding), checked (docs/FREE_FORM.md)."""
+    try:
+        pts = [(float(p[0]), float(p[1])) for p in points]
+    except (TypeError, ValueError, IndexError):
+        raise ValueError("points is a list of [x, y] corners") from None
+    if not 3 <= len(pts) <= 40:
+        raise ValueError("a room has 3 to 40 corners")
+    room = Room(name=name)
+    try:
+        room.set_polygon(pts)
+        room.validate()
+    except ValidationError as error:
+        raise ValueError(str(error)) from None
+    if room.width > MAX_SIDE + EPS or room.depth > MAX_SIDE + EPS:
+        raise ValueError("a room side is at most %g m" % MAX_SIDE)
+    return room
+
+
 def create_room(h: House, name: Optional[str] = None, level: int = 0, x: Optional[float] = None,
                 y: Optional[float] = None, width: float = 4.0, depth: float = 3.0,
-                side: Optional[str] = None) -> str:
+                side: Optional[str] = None, points: Optional[List] = None) -> str:
     """A new rectangular room. Without x/y it is built on to one side of the floor: east
     (default, flush with the south wall), north (flush with the west wall), or south / west:
-    then the whole house moves north / east to make room (the house starts at (0, 0))."""
+    then the whole house moves north / east to make room (the house starts at (0, 0)).
+    ``points`` [[x, y], ...]: a room of any shape with straight walls at any angle (its corners,
+    instead of x, y, width, depth)."""
     f = floor_at(h, level)
     if name is None:
         n = len(f.rooms) + 1
@@ -228,6 +276,15 @@ def create_room(h: House, name: Optional[str] = None, level: int = 0, x: Optiona
         raise ValueError("a room name is a letter, then up to 39 letters, digits, _ or -")
     if any(r.name == name for r in f.rooms):
         raise ValueError("floor %d already has a room %r" % (f.level, name))
+    if points is not None:
+        if side is not None or x is not None or y is not None:
+            raise ValueError("give points, or x and y (or a side), not both")
+        room = _polygon_room(name, points)
+        _clear_of(f, room)
+        removed = _with_openings(h, lambda: f.rooms.append(room))
+        _fit_footprint(h)
+        shape = "%d corners" % len(room.points) if room.is_polygon else "%s x %s m" % (g(room.width), g(room.depth))
+        return _note("room %s (%s, %s m2) on floor %d" % (name, shape, g(room.area), f.level), removed)
     width, depth = _side(width, "the width of a room"), _side(depth, "the depth of a room")
     if side is not None and side not in SIDES:
         raise ValueError("side is %s, not %s" % (", ".join(SIDES), side))
@@ -241,6 +298,7 @@ def create_room(h: House, name: Optional[str] = None, level: int = 0, x: Optiona
             for other in h.floors:
                 for r in other.rooms:
                     r.x, r.y = float(r.x) + dx, float(r.y) + dy
+            _shift_trees(h, dx, dy)
             h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
     room = Room(name=name, x=float(x or 0.0), y=float(y or 0.0), width=width, depth=depth)
     _clear_of(f, room)
@@ -282,6 +340,9 @@ def resize_room(h: House, name: str, width: Optional[float] = None, depth: Optio
         (abs(dx) > EPS and float(r.x) >= x1 - EPS) or (abs(dy) > EPS and float(r.y) >= y1 - EPS))]
 
     def change():
+        if room.is_polygon:  # the polygon is scaled to its new box, from its south-west corner
+            fx, fy = width / float(room.width), depth / float(room.depth)
+            room.shape = [(px * fx, py * fy) for px, py in room.shape]
         room.width, room.depth = width, depth
         for r in pushed:
             if abs(dx) > EPS and float(r.x) >= x1 - EPS:
@@ -323,20 +384,54 @@ def move_room(h: House, name: str, x: Optional[float] = None, y: Optional[float]
 
 
 def create_wall(h: House, room: str, x: Optional[float] = None, y: Optional[float] = None,
-                name: Optional[str] = None, level: Optional[int] = None) -> str:
-    """A wall across ``room``: at ``x`` (runs north-south) or ``y`` (runs east-west).
+                name: Optional[str] = None, level: Optional[int] = None,
+                start: Optional[List[float]] = None, end: Optional[List[float]] = None) -> str:
+    """A wall across ``room``: at ``x`` (runs north-south) or ``y`` (runs east-west), or along
+    the straight line through ``start`` and ``end`` ([x, y], any angle: the line must cut the
+    room in two).
 
-    The room is split in two; the new part (east or north of the wall) is ``name``.
+    The room is split in two; the new part (east or north of the wall; with start/end, the part
+    on the right of start -> end) is ``name``.
     """
-    if (x is None) == (y is None):
-        raise ValueError("give x (a wall from south to north) or y (from west to east)")
     f, r = find_room(h, room, level)
-    x0, y0, x1, y1 = r.bounds
     name = name or "%s_2" % r.name
     if not NAME.fullmatch(str(name)):
         raise ValueError("a room name is a letter, then up to 39 letters, digits, _ or -")
     if any(o.name == name for o in f.rooms):
         raise ValueError("floor %d already has a room %r" % (f.level, name))
+    if start is not None or end is not None:
+        if start is None or end is None or x is not None or y is not None:
+            raise ValueError("give start and end (or x, or y)")
+        try:
+            a, b = (float(start[0]), float(start[1])), (float(end[0]), float(end[1]))
+        except (TypeError, ValueError, IndexError):
+            raise ValueError("start and end are [x, y] points") from None
+        parts = geom2d.split(r.points, a, b)
+        if parts is None:
+            raise ValueError("the line from (%s, %s) to (%s, %s) does not cut room %s in two"
+                             % (g(a[0]), g(a[1]), g(b[0]), g(b[1]), r.name))
+        left, right = parts
+        for part in parts:
+            if geom2d.area(part) < max(Room.MIN_AREA, MIN_ROOM_SIDE ** 2) - EPS:
+                raise ValueError("the wall would leave a part of %s m2 (at least %g m2)"
+                                 % (g(geom2d.area(part)), max(Room.MIN_AREA, MIN_ROOM_SIDE ** 2)))
+        new = _polygon_room(name, right)
+        kept = _polygon_room(r.name, left)
+
+        def change_line():
+            r.x, r.y, r.width, r.depth, r.shape = kept.x, kept.y, kept.width, kept.depth, kept.shape
+            f.rooms.append(new)
+
+        removed = _with_openings(h, change_line)
+        return _note("wall across %s from (%s, %s) to (%s, %s) (new room %s)"
+                     % (room, g(a[0]), g(a[1]), g(b[0]), g(b[1]), name), removed)
+    if (x is None) == (y is None):
+        raise ValueError("give x (a wall from south to north), y (from west to east), or start and end")
+    if r.is_polygon:  # a straight cut through a polygon room
+        x0, y0, x1, y1 = r.bounds
+        line = ((float(x), y0 - 1.0), (float(x), y1 + 1.0)) if x is not None else ((x1 + 1.0, float(y)), (x0 - 1.0, float(y)))
+        return create_wall(h, room, name=name, level=f.level, start=list(line[0]), end=list(line[1]))
+    x0, y0, x1, y1 = r.bounds
     at, lo, hi = (float(x), x0, x1) if x is not None else (float(y), y0, y1)
     if not lo + MIN_ROOM_SIDE - EPS <= at <= hi - MIN_ROOM_SIDE + EPS:
         raise ValueError("the wall must leave %g m on each side: %s is %s between %s and %s"
@@ -368,13 +463,22 @@ def delete_wall(h: House, wall: str) -> str:
     bx0, by0, bx1, by1 = b.bounds
     same_x = abs(ax0 - bx0) < EPS and abs(ax1 - bx1) < EPS
     same_y = abs(ay0 - by0) < EPS and abs(ay1 - by1) < EPS
-    if not (same_x or same_y):
-        raise ValueError("rooms %s and %s do not make a rectangle together, so the wall "
-                         "between them cannot go" % (a.name, b.name))
+    merged = None
+    if not (a.is_polygon or b.is_polygon) and (same_x or same_y):
+        pass  # two rectangles that make a rectangle: as always
+    else:  # any shapes (docs/FREE_FORM.md): the union of the two rooms, if it is one room
+        loops = geom2d.outline([a.points, b.points])
+        if len(loops) != 1 or geom2d.area(loops[0]) <= 0:
+            raise ValueError("rooms %s and %s do not make one room together, so the wall "
+                             "between them cannot go" % (a.name, b.name))
+        merged = _polygon_room(a.name, loops[0])
 
     def change():
-        a.x, a.y = min(ax0, bx0), min(ay0, by0)
-        a.width, a.depth = max(ax1, bx1) - a.x, max(ay1, by1) - a.y
+        if merged is not None:
+            a.x, a.y, a.width, a.depth, a.shape = merged.x, merged.y, merged.width, merged.depth, merged.shape
+        else:
+            a.x, a.y = min(ax0, bx0), min(ay0, by0)
+            a.width, a.depth = max(ax1, bx1) - a.x, max(ay1, by1) - a.y
         f.rooms.remove(b)
         # the openings of the wall that goes have nowhere to stay
         f.doors[:] = [d for d in f.doors if d.wall != wall]
@@ -394,7 +498,9 @@ def modify_wall(h: House, wall: str, offset: Optional[float] = None,
     model has one of each per floor)."""
     f, w = find_wall(h, wall)
     done = []
-    if offset:
+    if offset and (_line(w)[0] not in ("H", "V") or any(r.is_polygon for r in f.rooms)):
+        done.append(_move_line(h, f, w, float(offset)))
+    elif offset:
         orient, fixed, lo, hi = _line(w)
         offset = float(offset)
         # every room edge on the straight line of the wall that touches it (and so on):
@@ -467,6 +573,69 @@ def modify_wall(h: House, wall: str, offset: Optional[float] = None,
             f.height = height
             done.append("floor %d %s m high" % (f.level, g(height)))
     return "; ".join(done) or None
+
+
+def _move_line(h: House, f: Floor, w, offset: float) -> str:
+    """modify_wall with polygon rooms or an angled wall (docs/FREE_FORM.md): the room corners on
+    the straight line of the wall, along the stretch of it that the moved wall is part of, move
+    ``offset`` metres along the wall's normal (+ = east of a south -> north wall, north of a
+    west -> east one, the right of start -> end for an angled one). Rectangles stay rectangles."""
+    orient, fixed, lo, hi = _line(w)
+    (x0, y0), (x1, y1) = w.start, w.end
+    length = math.hypot(x1 - x0, y1 - y0)
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length
+    if orient == "H":
+        normal = (0.0, 1.0)
+    elif orient == "V":
+        normal = (1.0, 0.0)
+    else:
+        normal = (uy, -ux)  # the right of start -> end
+
+    def on_line(p) -> Optional[float]:
+        """u along the wall's direction if p is on its line."""
+        if abs((p[0] - x0) * -uy + (p[1] - y0) * ux) > 1e-5:
+            return None
+        return (p[0] - x0) * ux + (p[1] - y0) * uy
+
+    # the room edges on the line, grown along it while they touch (as for rectangles)
+    edges = []
+    for r in f.rooms:
+        pts = r.points
+        for i in range(len(pts)):
+            p, q = pts[i], pts[(i + 1) % len(pts)]
+            up, uq = on_line(p), on_line(q)
+            if up is not None and uq is not None:
+                edges.append((r, i, (i + 1) % len(pts), min(up, uq), max(up, uq)))
+    a, b = 0.0, length
+    moved, grown = [], True
+    while grown:
+        grown = False
+        for item in edges:
+            if item not in moved and min(item[4], b) - max(item[3], a) >= -EPS:
+                moved.append(item)
+                a, b, grown = min(a, item[3]), max(b, item[4]), True
+    corners: Dict[str, set] = {}
+    for r, i, j, _, _ in moved:
+        corners.setdefault(r.name, set()).update((i, j))
+    rooms = {r.name: r for r, *_ in moved}
+
+    def change():
+        for name, idx in corners.items():
+            r = rooms[name]
+            pts = [(px + normal[0] * offset, py + normal[1] * offset) if k in idx else (px, py)
+                   for k, (px, py) in enumerate(r.points)]
+            moved_room = _polygon_room(r.name, pts)
+            if not moved_room.is_polygon and min(moved_room.width, moved_room.depth) < MIN_ROOM_SIDE - EPS:
+                raise ValueError("room %s would be %s x %s m (at least %g m a side)"
+                                 % (r.name, g(moved_room.width), g(moved_room.depth), MIN_ROOM_SIDE))
+            r.x, r.y, r.width, r.depth, r.shape = (moved_room.x, moved_room.y, moved_room.width,
+                                                   moved_room.depth, moved_room.shape)
+
+    removed = _with_openings(h, change)
+    for r in rooms.values():
+        _clear_of(f, r)
+    _fit_footprint(h)
+    return _note("moved wall %s %s m" % (w.id, g(offset)), removed)
 
 
 # ---------------------------------------------------------------------------
@@ -652,9 +821,10 @@ def _roof_text(roof: Roof) -> str:
 
 def create_roof(h: House, type: str = "gable", pitch: float = 35.0, overhang: float = 0.5,
                 thickness: float = 0.15, ridge_axis: str = "auto") -> str:
-    """A new roof over the whole house (only gable roofs exist yet: README section 12)."""
+    """A new roof over the whole house: gable (a gable per wing; the classic one on a rectangle),
+    hip or flat, over any plan (blender/model/roofs.py)."""
     if type not in Roof.SUPPORTED:
-        raise ValueError("only %s roofs exist yet, not %s" % (", ".join(Roof.SUPPORTED), type))
+        raise ValueError("the roofs are %s, not %s" % (", ".join(Roof.SUPPORTED), type))
     values = _roof_values(pitch, overhang, thickness, ridge_axis)
     h.roof = Roof(type=type, material=h.roof.material, **values)
     return _roof_text(h.roof)
@@ -663,7 +833,7 @@ def create_roof(h: House, type: str = "gable", pitch: float = 35.0, overhang: fl
 def modify_roof(h: House, type: Optional[str] = None, pitch=None, overhang=None, thickness=None,
                 ridge_axis=None) -> Optional[str]:
     if type is not None and type not in Roof.SUPPORTED:
-        raise ValueError("only %s roofs exist yet, not %s" % (", ".join(Roof.SUPPORTED), type))
+        raise ValueError("the roofs are %s, not %s" % (", ".join(Roof.SUPPORTED), type))
     values = _roof_values(pitch, overhang, thickness, ridge_axis)
     if type is not None:
         values["type"] = type
@@ -685,7 +855,8 @@ def create_terrain(h: House, size: float = 50.0, resolution: int = 64, relief: f
                    garden: Optional[float] = None) -> str:
     """A new terrain (README section 14); ``garden`` is the margin of trees and grass."""
     terrain = Terrain(size=float(size), resolution=int(resolution), relief=float(relief),
-                      path=bool(path), grass=bool(grass), rocks=int(rocks))
+                      path=bool(path), grass=bool(grass), rocks=int(rocks),
+                      trees=h.terrain.trees)  # trees placed by hand stay
     terrain.validate()
     if garden is not None:
         if not 0 <= float(garden) <= 30:
@@ -697,15 +868,118 @@ def create_terrain(h: House, size: float = 50.0, resolution: int = 64, relief: f
         int(rocks))
 
 
-def add_tree(h: House, count: int = 1) -> str:
-    """More trees in the garden (where they stand comes from the seed)."""
+def _layout(h: House):
+    from ..environment import layout  # pure Python; imported late (it reads the model)
+    return layout.Layout(h)
+
+
+def _materialise_trees(h: House) -> List[Tree]:
+    """The automatic trees become trees placed by hand, where they stand now (so that adding,
+    moving or removing one tree does not move the others)."""
+    if h.terrain.trees is None:
+        h.terrain.trees = [Tree(x=round(t["x"], 3), y=round(t["y"], 3), kind=t["kind"],
+                                scale=round(t["scale"], 3)) for t in _layout(h).trees()]
+    return h.terrain.trees
+
+
+def _tree_place(h: House, x: float, y: float) -> Tuple[float, float]:
+    x, y = float(x), float(y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError("a tree needs a finite x and y")
+    lay = _layout(h)
+    if lay.inside_house(x, y, margin=0.5):
+        raise ValueError("a tree cannot stand on the house (%s, %s)" % (g(x), g(y)))
+    if max(abs(x - lay.centre[0]), abs(y - lay.centre[1])) > lay.half:
+        raise ValueError("(%s, %s) is outside the terrain (%s m around the house)"
+                         % (g(x), g(y), g(2 * lay.half)))
+    return round(x, 3), round(y, 3)
+
+
+def add_tree(h: House, count: int = 1, x: Optional[float] = None, y: Optional[float] = None,
+             kind: Optional[str] = None) -> str:
+    """More trees in the garden. With ``x`` and ``y`` (house coordinates, metres) one tree exactly
+    there: the trees become a list of placed trees (``terrain.trees``; the automatic ones stay
+    where they were). Without them, where the garden puts them (the seed)."""
     count = int(count)
     if count < 1:
         raise ValueError("add 1 or more trees")
     if int(h.tree_count) + count > MAX_TREES:
         raise ValueError("the garden has %d trees; at most %d" % (int(h.tree_count), MAX_TREES))
+    if (x is None) != (y is None):
+        raise ValueError("give both x and y (or neither)")
+    if kind is not None and kind not in Tree.KINDS:
+        raise ValueError("a tree is %s, not %r" % (", ".join(Tree.KINDS), kind))
+    if x is not None:
+        if count != 1:
+            raise ValueError("one tree at a time at a place (x, y)")
+        x, y = _tree_place(h, x, y)
+        _materialise_trees(h).append(Tree(x=x, y=y, kind=kind))
+        h.tree_count = len(h.terrain.trees)
+        return "a tree at (%s, %s); %d trees" % (g(x), g(y), h.tree_count)
+    if h.terrain.trees is not None:  # placed trees: the new ones where the garden has room
+        taken = [(float(t.x), float(t.y)) for t in h.terrain.trees]
+        for t in _layout(h).auto_trees(count, taken):
+            h.terrain.trees.append(Tree(x=round(t["x"], 3), y=round(t["y"], 3), kind=kind or t["kind"],
+                                        scale=round(t["scale"], 3)))
+        h.tree_count = len(h.terrain.trees)
+        return "%d trees" % h.tree_count
     h.tree_count = int(h.tree_count) + count
     return "%d trees" % h.tree_count
+
+
+def _nearest_tree(h: House, x: float, y: float, reach: float) -> int:
+    trees = _materialise_trees(h)
+    if not trees:
+        raise ValueError("there are no trees")
+    best = min(range(len(trees)), key=lambda i: math.hypot(trees[i].x - x, trees[i].y - y))
+    d = math.hypot(trees[best].x - float(x), trees[best].y - float(y))
+    if d > reach:
+        raise ValueError("no tree within %s m of (%s, %s) (the nearest is %s m away)"
+                         % (g(reach), g(x), g(y), g(d)))
+    return best
+
+
+def remove_tree(h: House, x: Optional[float] = None, y: Optional[float] = None,
+                reach: float = 1.5, count: int = 1) -> str:
+    """Take away the tree nearest to (x, y) (within ``reach`` metres), or, without x and y, the
+    last ``count`` trees."""
+    if (x is None) != (y is None):
+        raise ValueError("give both x and y (or neither)")
+    if x is None:
+        count = int(count)
+        if not 1 <= count <= int(h.tree_count):
+            raise ValueError("the garden has %d trees" % int(h.tree_count))
+        if h.terrain.trees is None:
+            h.tree_count = int(h.tree_count) - count
+        else:
+            del h.terrain.trees[len(h.terrain.trees) - count:]
+            h.tree_count = len(h.terrain.trees)
+        return "%d trees" % h.tree_count
+    index = _nearest_tree(h, float(x), float(y), float(reach))
+    tree = h.terrain.trees.pop(index)
+    h.tree_count = len(h.terrain.trees)
+    return "tree at (%s, %s) removed; %d trees" % (g(tree.x), g(tree.y), h.tree_count)
+
+
+def move_tree(h: House, x: float, y: float, to_x: float, to_y: float, reach: float = 1.5) -> str:
+    """Move the tree nearest to (x, y) to (to_x, to_y)."""
+    index = _nearest_tree(h, float(x), float(y), float(reach))
+    tx, ty = _tree_place(h, to_x, to_y)
+    tree = h.terrain.trees[index]
+    tree.x, tree.y = tx, ty
+    return "tree moved to (%s, %s)" % (g(tx), g(ty))
+
+
+def set_tree_count(h: House, n: int) -> None:
+    """``n`` trees: placed trees are kept (the first n, or more where the garden has room)."""
+    n = int(n)
+    if h.terrain.trees is None:
+        h.tree_count = n
+    elif n < len(h.terrain.trees):
+        del h.terrain.trees[n:]
+    elif n > len(h.terrain.trees):
+        add_tree(h, n - len(h.terrain.trees))
+    h.tree_count = n if h.terrain.trees is None else len(h.terrain.trees)
 
 
 def add_vegetation(h: House, grass: Optional[bool] = None, rocks: Optional[int] = None,
@@ -725,7 +999,7 @@ def add_vegetation(h: House, grass: Optional[bool] = None, rocks: Optional[int] 
         if not 0 <= int(trees) <= MAX_TREES:
             raise ValueError("0 to %d trees" % MAX_TREES)
         if int(trees) != int(h.tree_count):
-            h.tree_count = int(trees)
+            set_tree_count(h, int(trees))
             done.append("%d trees" % int(trees))
     return ", ".join(done) or None
 
@@ -748,7 +1022,11 @@ OPS = ("example", "new", "name", "floors", "width", "depth", "area", "rooms", "b
        "add_windows", "remove_windows")
 EXAMPLES = ["cottage", "medieval_house", "small_house"]
 STYLES = {"cottage": "cottage", "rustic": "cottage", "rustico": "cottage", "rustica": "cottage",
-          "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern"}
+          "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern",
+          "fantasy": "fantasy", "fantasia": "fantasy", "fantastica": "fantasy", "fantastico": "fantasy",
+          "fairy tale": "fantasy", "de cuento": "fantasy"}
+#: The roof of a fantasy house is at least this steep (degrees): set_style raises it.
+FANTASY_PITCH = 50.0
 MIN_ROOM = 2.6  # a room narrower than this has no room for a 1.4 m window
 MAX_FLOORS = 4
 LANGUAGES = ("en", "es")
@@ -876,10 +1154,13 @@ def set_pitch(h, pitch):
 def set_style(h, style):
     style = STYLES.get(str(style).lower())
     if style is None:
-        raise ValueError("the styles are cottage, medieval and modern")
+        raise ValueError("the styles are cottage, medieval, modern and fantasy")
     if style == h.style:
         return None
     h.style = style
+    if style == "fantasy" and float(h.roof.pitch) < FANTASY_PITCH:
+        h.roof.pitch = FANTASY_PITCH  # its shape: a steep roof (undo brings the old pitch back)
+        return "style fantasy (roof %g°)" % FANTASY_PITCH
     return "style " + h.style
 
 
@@ -895,7 +1176,7 @@ def set_trees(h, n):
     n = int(n)
     if not 0 <= n <= 60:
         raise ValueError("0 to 60 trees")
-    h.tree_count = n
+    set_tree_count(h, n)
     return "%d trees" % n
 
 
@@ -909,6 +1190,9 @@ def snap(h, grid=1000.0):
     rounding of `to_dict` (5 decimals) cannot make them overlap by 0.00001 m."""
     for f in h.floors:
         for r in f.rooms:
+            if r.is_polygon:  # every corner on the grid
+                r.set_polygon([(round(px * grid) / grid, round(py * grid) / grid) for px, py in r.points])
+                continue
             x0, y0 = round(float(r.x) * grid) / grid, round(float(r.y) * grid) / grid
             x1 = round((float(r.x) + float(r.width)) * grid) / grid
             y1 = round((float(r.y) + float(r.depth)) * grid) / grid
@@ -937,7 +1221,8 @@ def set_floors(h, n):
         floor = Floor(level=level, height=top.height, wall_thickness=top.wall_thickness,
                       interior_wall_thickness=top.interior_wall_thickness,
                       rooms=[Room(name=r.name if top.level else "upper_%s" % r.name, x=r.x, y=r.y,
-                                  width=r.width, depth=r.depth) for r in top.rooms])
+                                  width=r.width, depth=r.depth,
+                                  shape=None if r.shape is None else list(r.shape)) for r in top.rooms])
         names = {r.name: floor.rooms[i].name for i, r in enumerate(top.rooms)}
         for w in top.windows:
             wall = rename(w.wall)

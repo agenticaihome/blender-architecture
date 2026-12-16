@@ -26,6 +26,7 @@ Renders go to WORK_DIR (docker-compose.yml: ./out/mcp/<date-time>/render-NNN/).
 
 import argparse
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -45,6 +46,8 @@ for path in (os.path.join(REPO, "service"), REPO):
 
 from app import commands, intents, tools  # noqa: E402
 from blender import live  # noqa: E402
+from blender.environment import layout  # noqa: E402
+from blender.model import roofs  # noqa: E402  (pure Python: the roof of any plan)  (pure Python: where the path and trees are)
 from blender.model import House, construction, edits  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
@@ -60,6 +63,8 @@ TOOLS, TOOL = tools.TOOLS, tools.TOOL
 #: Seconds without a request after which an MCP session over HTTP is released (0: never), so a
 #: client that died without DELETE /mcp does not keep the instance.
 SESSION_TIMEOUT = float(os.environ.get("MCP_SESSION_TIMEOUT") or 600)
+#: Seconds a change waits for a house another session sent to reach the editor (from_editor).
+SETTLE = 5.0
 #: The wishes of a sentence that the command box of the web leaves to the agents' tools.
 AGENT_ONLY = ("animate", "study", "export", "json")
 
@@ -110,12 +115,24 @@ class HouseSession:
         if self.editor is not None:
             self.editor.push(value.to_dict())
 
-    def from_editor(self):
+    def from_editor(self, settle=0.0):
         """Adopt the house of the live editor when it is not the one we sent (the house it opened
         with, or the user changed it in Blender: the add-on panel, Load JSON): one undo step,
-        before a tool reads or changes the house. Return True if the house changed."""
+        before a tool reads or changes the house. Return True if the house changed.
+
+        ``settle``: first wait (seconds) for a house another session just sent to reach the
+        editor; without it, a change right after an agent's tool would not see that tool's house
+        (the editor still shows the one before) and would undo it.
+
+        Design decision (reviewed in PR #22, documented in the README, "La casa del editor al
+        empezar"): the adoption is a normal ``set_house_json`` command, so it is ONE undo step
+        of its own. The first time a session touches the house (page load, first tool), the
+        history may already hold that step before the first real change; undoing it goes back
+        to the session's previous house. Nothing Blender changed is lost without an undo."""
         if self.editor is None:
             return False
+        if settle:
+            self.editor.settle(settle)
         theirs = self.editor.pull(mine=self._house.to_dict())
         if theirs is None:
             return False
@@ -156,7 +173,7 @@ class HouseSession:
         check_arguments(tool, arguments)
         with self.lock:
             try:
-                self.from_editor()  # the house of the live editor, if it changed
+                self.from_editor(settle=SETTLE)  # the house of the live editor, if it changed
                 data = getattr(self, "tool_" + name)(**arguments)
             except commands.CommandError as error:
                 raise ToolError(error.text()) from error
@@ -176,7 +193,7 @@ class HouseSession:
         refused or not understood sentence: the answer says why ("error", "question")."""
         with self.lock:
             if text or undo or redo:  # (nothing: only the state, for the undo/redo buttons)
-                self.from_editor()
+                self.from_editor(settle=SETTLE)
             out = {"text": text or "", "commands": [], "changes": [], "question": None,
                    "error": None, "notes": []}
             lang = intents.language(text or "")
@@ -223,6 +240,60 @@ class HouseSession:
             out.update(language=("en", "es")[lang], summary=self.summary(),
                        history=self.history.state())
             return out
+
+    def builder(self, batch=None, undo=0, redo=0, since=None, wait=True):
+        """The 3D view of the web (web/builder/): what the mouse made, as structured commands
+        (the same executor and history as the tools and the command box: validated, all or
+        nothing, one undo step named ``web: <action>``), or undo/redo, or nothing (a poll).
+
+        The house of the live editor is taken first (a change made in Blender reaches the
+        view). The answer has the canonical house (``house``, ``walls``, ``environment``) and
+        its ``version``; with ``since`` equal to that version only ``same: true``. A refused
+        batch answers ``error`` (why) and the house as it stays. A poll (``wait`` False) does
+        not wait for a tool that is running (a render): ``busy: true``."""
+        if not self.lock.acquire(timeout=-1 if wait else 0.3):
+            return {"busy": True, "error": None, "changes": []}
+        try:
+            out = {"changes": [], "error": None}
+            try:
+                self.from_editor(settle=SETTLE if (batch or undo or redo) else 0)
+                if batch:
+                    out["changes"] = self.execute(batch, who="web: ")
+                for steps, move, word in ((undo, self.undo_steps, "undo"), (redo, self.redo_steps, "redo")):
+                    if steps:
+                        names = move(steps)
+                        if not names:
+                            out["error"] = "there is nothing to %s" % word
+                        out["changes"].append("%s: %s" % ({"undo": "undone", "redo": "redone"}[word],
+                                                         ", ".join(names)) if names else "")
+            except commands.CommandError as error:
+                out["error"] = error.text()
+            out["changes"] = [c for c in out["changes"] if c]
+            out.update(self.view(since))
+            return out
+        finally:
+            self.lock.release()
+
+    def view(self, since=None):
+        """The house for the 3D view: its version (a hash of its JSON) and, unless the client
+        has that version, the house, its walls and where the environment puts the path and
+        the trees (blender/environment/layout.py, the same as in Blender)."""
+        house = self.house.to_dict()
+        version = hashlib.sha1(live.canonical(house).encode()).hexdigest()[:16]
+        data = {"version": version, "history": self.history.state(), "summary": self.summary()}
+        if since == version:
+            data["same"] = True
+            return data
+        ground = layout.Layout(self.house)
+        data.update(house=house, walls=edits.walls(self.house), environment={
+            "trees": [{k: round(float(t[k]), 3) if k != "kind" else t[k]
+                       for k in ("kind", "x", "y", "scale", "rotation")} for t in ground.trees()],
+            "path": [[round(x, 3), round(y, 3)] for x, y in ground.path],
+            "pad": [round(v, 3) for v in ground.pad], "garden": round(ground.garden, 3),
+            # the roof of any plan (straight skeleton, blender/model/roofs.py): the view draws
+            # these faces instead of computing a roof itself
+            "roof": roofs.geometry(self.house).to_dict()})
+        return data
 
     def state(self, changes=None):
         data = {"summary": self.summary(), "house": self.house.to_dict(),
@@ -560,6 +631,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "the command box needs $HUMAN_TOKEN (web/gateway.py sends it)"})
         if not isinstance(body, dict):
             return self.reply(400, {"error": "a JSON object: {\"text\"} or {\"undo\": 1} or {\"redo\": 1}"})
+        builder = body.get("builder")  # the 3D view: {"builder": {"commands", "undo", "redo", "since"}}
+        if builder is not None:
+            return self.do_builder(builder)
         text = body.get("text")
         try:
             undo, redo = int(body.get("undo") or 0), int(body.get("redo") or 0)
@@ -567,18 +641,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "undo and redo are numbers of steps"})
         if text is not None and (not isinstance(text, str) or len(text) > 2000):
             return self.reply(400, {"error": "text is a sentence (2000 characters at most)"})
+        house, sid = self.active()
+        out = house.command((text or "").strip() or None, undo=max(0, undo), redo=max(0, redo))
+        out["agent"] = sid is not None  # the house of an agent's session, or the humans' own
+        self.reply(200, out)
+
+    def active(self):
+        """(HouseSession, session id or None): the house of the active agent session, else the
+        humans' own house."""
         with self.lock:
             self.expire()
             sid = next(iter(self.sessions), None)
             if sid is not None:
-                house = self.sessions[sid]
-            else:
-                cls = type(self)
-                if cls.human is None:
-                    cls.human = self.make_house()
-                house = cls.human
-        out = house.command((text or "").strip() or None, undo=max(0, undo), redo=max(0, redo))
-        out["agent"] = sid is not None  # the house of an agent's session, or the humans' own
+                return self.sessions[sid], sid
+            cls = type(self)
+            if cls.human is None:
+                cls.human = self.make_house()
+            return cls.human, None
+
+    def do_builder(self, body):
+        """The 3D view of the web page (web/builder/): HouseSession.builder on the active house."""
+        if not isinstance(body, dict):
+            return self.reply(400, {"error": "builder is an object: commands, undo, redo, since"})
+        batch, since = body.get("commands"), body.get("since")
+        if batch is not None and (not isinstance(batch, list) or len(batch) > 50):
+            return self.reply(400, {"error": "commands is a list of structured commands (50 at most)"})
+        try:
+            undo, redo = int(body.get("undo") or 0), int(body.get("redo") or 0)
+        except (TypeError, ValueError):
+            return self.reply(400, {"error": "undo and redo are numbers of steps"})
+        if since is not None and not isinstance(since, str):
+            return self.reply(400, {"error": "since is a version string"})
+        house, sid = self.active()
+        changing = bool(batch) or undo > 0 or redo > 0
+        out = house.builder(batch or None, undo=max(0, undo), redo=max(0, redo), since=since,
+                            wait=changing)
+        out["agent"] = sid is not None
         self.reply(200, out)
 
 

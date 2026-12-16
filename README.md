@@ -831,6 +831,12 @@ Herramientas:
 
 El objetivo es ocultar progresivamente la complejidad de Blender.
 
+Hecho (diciembre de 2026) **en la web, no dentro de Blender**: Blender por noVNC va a ~10
+imágenes/s en la CPU, poco para construir arrastrando, así que la web abre en **Diseñar**, una
+vista 3D ligera en el navegador (three.js) con estas herramientas (habitación, pared, puerta,
+ventana, tejado, árbol, estilo) y Blender sigue siendo el motor (enlace en vivo, render,
+animación, Home Builder). Ver [La web: Diseñar](#la-web-diseñar-la-casa-con-el-ratón).
+
 ---
 
 # 23. Fase 14 — Sistema de estilos
@@ -937,11 +943,13 @@ addon dentro de ese Blender; los agentes usan el MCP. Cada punto se hace en el a
 página) y se ve igual en un Blender de escritorio con el addon.
 
 * [ ] Custom Blender UI (el panel AI GLADE del addon en el editor de la web)
-* [ ] Drag & drop walls (operadores modales del addon en el Blender de la web)
-* [ ] Visual room creation (ídem)
+* [x] Drag & drop walls → en la vista **Diseñar** de la web (three.js), no en Blender: arrastrar
+  una pared la mueve (`modify_wall`); ventanas y puertas con un clic y se deslizan por la pared
+* [x] Visual room creation → ídem: arrastrar en el suelo dibuja una habitación (`create_room`)
 * [x] ~~AI chat panel~~ → la **caja de órdenes** de la web: una frase en español o inglés →
   `interpret` → `execute_commands` en la casa abierta, con deshacer / rehacer; no es un chat
-* [ ] Style selector (en el panel del addon; ya se puede decir "estilo medieval" en la caja de órdenes)
+* [x] Style selector → botones Cottage · Medieval · Moderna de la vista **Diseñar** (y "estilo
+  medieval" en la caja de órdenes); en el panel del addon sigue pendiente
 
 ---
 
@@ -1213,9 +1221,9 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 |---|---|
 | Addon Blender | ✅ panel N `AI GLADE` + 4 operadores |
 | HouseModel | ✅ `blender/model/` (Python puro, sin `bpy`) |
-| Rooms | ✅ rectangulares, las paredes se derivan de ellas |
+| Rooms | ✅ rectangulares o polígonos de lados rectos en cualquier ángulo (`docs/FREE_FORM.md`), las paredes se derivan de ellas |
 | Walls | ✅ una malla por pared, paredes compartidas deduplicadas |
-| Roof | ✅ dos aguas (gable) con pitch + overhang |
+| Roof | ✅ dos aguas (uno por ala), cuatro aguas o plano sobre cualquier planta (esqueleto recto), pitch + overhang |
 | Windows | ✅ hueco booleano + marco + cristal |
 | Doors | ✅ hueco booleano + jamba + hoja |
 
@@ -1363,9 +1371,12 @@ agente  ── cliente MCP ── servidor MCP (:8765/mcp, o stdio) ── servi
                                 └──────────── cada casa nueva ────────────────────────────────────┘
 ```
 
-* **Personas: la web.** La página es Blender entero en el navegador (la interfaz completa,
-  con el addon AI GLADE y Home Builder 5), una **caja de órdenes** (una frase → las órdenes
-  del analizador de reglas) y un panel con los render, vídeos y exportaciones de `./out`. Lo
+* **Personas: la web.** La página abre en **Diseñar**: una vista 3D en el navegador (three.js)
+  donde la casa se construye con el ratón a la velocidad del navegador; cada gesto son órdenes
+  estructuradas del mismo ejecutor que usa el MCP. A un clic, la pestaña **Blender**: Blender
+  entero en el navegador (la interfaz completa, con el addon AI GLADE y Home Builder 5). Y una
+  **caja de órdenes** (una frase → las órdenes del analizador de reglas) y un panel con los
+  render, vídeos y exportaciones de `./out`. Lo
   que cambian los agentes se reconstruye en ese Blender; lo que una persona cambia ahí (caja de
   órdenes, panel AI GLADE, *Load JSON*) es lo que la siguiente herramienta toma.
 * **Agentes: el servidor MCP.** Todas las operaciones de la casa son herramientas MCP:
@@ -1438,6 +1449,89 @@ construye encima de la del servicio con `additional_contexts: service:celaut`).
 Blender solo publica binarios Linux x86_64, así que en un Mac con Apple Silicon la imagen
 corre emulada (más lenta).
 
+### La web: Diseñar (la casa con el ratón)
+
+```bash
+docker compose --profile editor up
+# abre http://localhost:8080 (Diseñar; la pestaña Blender al lado, o http://localhost:8080/#blender)
+```
+
+![Diseñar: arrastrar en el suelo dibuja una habitación; las paredes suben bajo el ratón](docs/preview_web_builder.png)
+
+![arrastrar una habitación, una ventana con un clic, mover una pared](docs/preview_web_builder.gif)
+
+La página abre en **Diseñar**: la casa en 3D en el navegador (three.js 0.187, en
+`web/vendor/three/`, sin CDN), con un aspecto propio (colores suaves, hiladas de piedra, filas de
+tejas, tablas de madera pintadas en un `<canvas>`, sombras suaves). Todo con el ratón, sin
+menús; cada gesto se ve al instante (la casa se vuelve a mallar en cada imagen, ~1,5 ms el
+cottage) y se manda al soltar:
+
+| gesto | qué hace | orden estructurada |
+| --- | --- | --- |
+| arrastrar en el suelo | dibuja una habitación (se ajusta a las paredes que hay a 0,4 m, si no a una rejilla de 0,25 m; mínimo 1,5 m; se ven las medidas) | `create_room` |
+| arrastrar una pared | la mueve (y las habitaciones a los dos lados, como `modify_wall`); una pared en ángulo, a lo largo de su normal | `modify_wall` |
+| herramienta **Polígono** + clic en cada esquina | una habitación de cualquier forma: cada lado en pasos de 15° y de 0,25 m (Mayús: libre), se ajusta a las esquinas que hay a 0,4 m; clic en la primera esquina, doble clic o Intro la cierra; Retroceso quita la última esquina, Esc cancela | `create_room {points}` |
+| herramienta **Tabique** + arrastrar a través de una habitación | una pared en cualquier ángulo (15°; Mayús: libre) que la parte en dos | `create_wall {start, end}` |
+| 2 aguas · 4 aguas · Plano | el tipo de tejado (sobre cualquier planta) | `modify_roof {type}` |
+| arrastrar el suelo de una habitación (⌂ oculta el tejado) | la mueve, ajustando sus lados a los de las demás | `move_room` |
+| herramienta Ventana / Puerta + clic en una pared | la pone ahí (se ve antes, al pasar el ratón) | `add_window` / `add_door` |
+| arrastrar una ventana o una puerta | la desliza por su pared | `remove_*` + `add_*` en un lote (un paso de deshacer) |
+| arrastrar el tejado arriba / abajo | más o menos pendiente (10–60°) | `modify_roof` |
+| herramienta Árbol + clic en el jardín / en un árbol | un árbol justo ahí / lo quita | `add_tree {x, y}` / `remove_tree` |
+| Cottage · Medieval · Moderna · Fantasía | el estilo | `modify_house` |
+| Casa · P0 · P1 … · + | la planta en la que se dibuja y se elige: las de arriba se ocultan, las de abajo se ven transparentes (sin tejado); *Casa* = toda la casa, se dibuja en la planta baja; + añade una planta (copia la de arriba) | `create_room {level}` … / `modify_house {floors}` |
+| clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
+| ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
+| 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
+| botón derecho / central / rueda | girar / desplazar / zoom | — |
+
+```text
+gesto ──▶ vista previa (web/builder/model.js: una copia de la casa cambiada como la cambiará el
+          servidor, mallada por web/builder/mesh.js en cada imagen)
+soltar ──▶ POST /api/build {commands} ──▶ web/gateway.py ──▶ servidor MCP POST /human {"builder"}
+           ──▶ el ejecutor de siempre (validado, todo o nada, un paso de deshacer "web: <acción>")
+       ◀── la casa canónica (la vista la dibuja), o por qué no (la vista vuelve atrás y lo dice)
+           y el Blender del editor la reconstruye por el enlace en vivo, como con cualquier herramienta
+GET /api/house?since=<versión> cada 1,5 s ──▶ lo que cambiaron un agente, la caja de órdenes o Blender
+```
+
+* **Sin lógica de casa duplicada**: el navegador solo propone órdenes estructuradas; las
+  valida y ejecuta `service/app/commands.py` sobre `blender/model/edits.py`, con el mismo
+  historial que las herramientas MCP y la caja de órdenes (deshacer en la vista puede deshacer
+  el cambio de un agente). Lo que el navegador sabe de la casa (`web/builder/model.js`) es
+  leerla: las paredes derivadas de las habitaciones como `Floor.walls` (los tests comparan con
+  Python: `web/tests/fixtures/houses.json`), el tejado, el ajuste y las vistas previas.
+* **Al oeste o al sur de la casa**: el modelo empieza en (0, 0). Una habitación dibujada (o
+  movida, o una pared arrastrada) al oeste o al sur ya no se rechaza: toda la casa se desplaza
+  al este / norte para que vuelva a empezar en (0, 0) (`edits.shift_to_origin`, lo mismo que
+  ya hacía `create_room(side="west")`), y la vista mueve la cámara lo mismo, así que no se nota.
+  Vale también para los agentes (`create_room` con `x < 0`).
+* **La casa del editor al empezar = un paso de deshacer.** Antes de cada herramienta, orden de
+  la caja o gesto de la vista, el servidor MCP pregunta al Blender del editor qué casa tiene
+  (`HouseSession.from_editor` en `mcp/server.py`). Si no es la que le mandó (la casa con la que
+  abrió el editor, p. ej. el cottage de `EDITOR_HOUSE`, o una que el usuario cargó o cambió en
+  Blender: panel del add-on, *Load JSON*), la adopta con la orden `set_house_json`, que entra en
+  el historial como **un paso de deshacer** más. Por eso, la primera vez que se toca la casa
+  (al cargar la página o en la primera orden), el historial puede tener ya un paso
+  `set_house_json` antes del primer cambio, y deshacerlo vuelve a la casa de la sesión de antes
+  (`House.simple` si era nueva). Es a propósito (revisado en el PR #22): nada de lo que cambió
+  Blender se pierde sin poder deshacerlo.
+* Los árboles, el camino y la explanada salen de `blender/environment/layout.py` (el servidor
+  manda dónde están), así que son los mismos que en Blender. **Árboles con posición**: el clic
+  con la herramienta Árbol pone un árbol justo ahí (`add_tree {x, y}`); clic en un árbol lo
+  quita (`remove_tree`). El modelo guarda entonces la lista `terrain.trees: [{x, y, kind?, scale?}]`
+  (coordenadas de la casa, como las habitaciones) y Blender los pone ahí. Sin lista (las casas
+  de antes) siguen los `tree_count` árboles automáticos; el primer árbol puesto a mano convierte
+  los automáticos en la lista, donde estaban, así que no se mueve ninguno. Frases: "pon un
+  árbol en (16, -3)", "quita el árbol en 16, -3", "quita 2 árboles".
+* Velocidad: medida en Chromium sin pantalla con WebGL **en la CPU** (SwiftShader, sin GPU, en
+  el Alienware), es decir el mínimo: ~9–12 imágenes/s a 1600×900 girando la cámara sin parar,
+  y ~22 cuando la vista baja sola la resolución a la mitad (ver abajo). Con GPU, Edge sin pantalla en el Windows del mismo Alienware (RTX 3090,
+  D3D11): **60 imágenes/s** (el tope del vsync) a 1600×900 y a 1920×1080; la escena es pequeña
+  (unas decenas de mallas, sombras de 2048²). Si las imágenes tardan más de 40 ms (media) la vista baja la resolución,
+  hasta la mitad (`?adaptive=0` lo apaga). `http://localhost:8080/#bench` mide este navegador. De soltar el ratón a la casa canónica en la vista: ~30 ms; al
+  Blender del editor reconstruido: ~0,4–0,7 s más.
+
 ### La web: Blender en el navegador
 
 ```bash
@@ -1447,7 +1541,7 @@ docker compose --profile editor up
 
 ![la web con la caja de órdenes](docs/preview_command_box.png)
 
-Toda la página es la ventana de Blender. La barra de arriba dice si el enlace en vivo con ese
+La pestaña **Blender** es la ventana de Blender (noVNC se carga la primera vez que se abre). La barra de arriba dice si el enlace en vivo con ese
 Blender está conectado (y qué casa tiene), dónde está el servidor MCP de los agentes, tiene la
 **caja de órdenes** y abre el panel **Ficheros**: las carpetas más nuevas de `./out` con los PNG y los MP4 a la vista y
 enlaces a `house.json`, `.blend`, `.glb`, `.idf`… El botón se ilumina cuando llega un render
@@ -1479,6 +1573,9 @@ lo que cambió, o por qué se rechazó), que se cierran con ×.
 ```text
 navegador ── web/gateway.py :8080 ──┬── /            la página (web/index.html)
                                     ├── /novnc/…     noVNC: archivos del paquete novnc + el WebSocket ── websockify :6080 ── Xvnc :1 ── Blender GUI
+                                    ├── /builder/, /vendor/  la vista Diseñar (módulos ES) y three.js (gzip)
+                                    ├── /api/house   Diseñar: la casa canónica y su versión ── servidor MCP (POST /human {"builder"})
+                                    ├── /api/build   Diseñar: las órdenes de un gesto, deshacer, rehacer ── ídem
                                     ├── /api/command la caja de órdenes ── servidor MCP (POST /human) ── la casa de la sesión activa
                                     ├── /api/status  ping del enlace en vivo + ¿responde el MCP?
                                     ├── /api/files   carpetas de ./out con sus archivos
@@ -1559,7 +1656,7 @@ Una petición con la sesión ya liberada recibe 404 (el cliente empieza otra). L
 web no es una sesión: su [caja de órdenes](#la-web-blender-en-el-navegador) trabaja sobre la
 casa de la sesión activa.
 
-En resumen, 41 herramientas:
+En resumen, 43 herramientas:
 
 * **leer**: `get_house`, `get_construction`
 * **cambiar la casa** (validadas, todo o nada, con `render` opcional): `create_house`,
@@ -1648,18 +1745,20 @@ renderizan la casa cambiada y devuelven el PNG.
 
 | Herramienta | Argumentos | Qué hace |
 |---|---|---|
-| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth`, `side` | habitación rectangular nueva; sin `x`/`y`, adosada a un lado de su planta (`side`: `east` por defecto, `north`; con `south` / `west` toda la casa se desplaza para dejarle sitio); la planta de la casa crece para contenerla |
+| `create_room` | `name`, `level`, `x`, `y`, `width`, `depth`, `side`, `points` | habitación rectangular nueva, o con `points` [[x, y]…] de cualquier forma (lados rectos, cualquier ángulo); sin `x`/`y`, adosada a un lado de su planta (`side`: `east` por defecto, `north`; con `south` / `west` toda la casa se desplaza para dejarle sitio); la planta de la casa crece para contenerla |
 | `delete_room` | `name`, `level` | quita una habitación (no la última de su planta) con los huecos de las paredes que desaparecen |
 | `resize_room` | `name`, `width`, `depth` o `width_delta`, `depth_delta`, `push`, `level` | nuevo tamaño (o tantos metros más / menos); la esquina suroeste se queda; con `push`, las habitaciones al este (ancho) o al norte (fondo) se desplazan con su pared en vez de estorbar |
 | `move_room` | `name`, `x`, `y` o `dx`, `dy`, `level` | mueve una habitación |
-| `create_wall` | `room`, `x` o `y`, `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva) |
+| `create_wall` | `room`, `x` o `y` (o `start` + `end`), `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva); con `start`/`end` en cualquier ángulo (la parte a la derecha de start → end es la nueva) |
 | `modify_wall` | `wall`, `offset`, `thickness`, `height` | mueve la pared (las habitaciones de los dos lados la siguen, y el resto de la pared recta de la que forma parte); grosor y altura son los de toda su planta |
-| `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (deben formar un rectángulo) |
+| `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (un rectángulo si lo forman, si no un polígono: p. ej. una L) |
 | `add_window`, `add_door` | `wall` o `room`, `position`, `width`, `height` (`sill`); ventanas: `size` (`small`, `medium`, `large`) y `count` | sin pared, en el tramo libre más largo de una pared exterior (de `room` si se da; la puerta, en la planta baja, o de esa habitación: al exterior si puede, si no a una vecina) |
 | `remove_window`, `remove_door` | `wall` o `room`, `position`; ventanas: `count` | el hueco de esa pared más cercano a `position`; de esa habitación, el último; sin pared ni habitación, el último |
-| `create_roof`, `modify_roof` | `type`, `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado; de momento solo a dos aguas |
+| `create_roof`, `modify_roof` | `type` (`gable`, `hip`, `flat`), `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado: a dos aguas (uno por ala), a cuatro aguas o plano, sobre cualquier planta |
 | `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
-| `add_tree` | `count` | más árboles en el jardín (máx. 60; dónde, lo decide la semilla) |
+| `add_tree` | `count`, `x`, `y`, `kind` | más árboles en el jardín (máx. 60); con `x`, `y` uno justo ahí (`terrain.trees`), sin ellos donde los pone la semilla |
+| `remove_tree` | `x`, `y`, `reach`, `count` | quita el árbol más cercano a (x, y) (a `reach` m, 1,5), o los `count` últimos |
+| `move_tree` | `x`, `y`, `to_x`, `to_y` | mueve el árbol más cercano a (x, y) |
 | `add_vegetation` | `grass`, `rocks`, `trees` | hierba y flores sí o no, cuántas rocas y árboles |
 | `add_path` | `path` | el camino desde la puerta (`false` lo quita) |
 
@@ -1667,9 +1766,20 @@ Las paredes salen de las habitaciones (`Floor.walls`), así que las herramientas
 cambian habitaciones. Los huecos se quedan donde estaban: en el mismo punto si sigue habiendo
 una pared ahí (una habitación que crece o se parte no mueve sus ventanas), si no en la misma
 posición relativa de su pared (si la pared se movió); una ventana que queda dentro de la casa,
-o un hueco cuya pared desaparece, se quita y el cambio lo dice. Una planta que no es un
-rectángulo lleva un solo tejado a dos aguas sobre todo su rectángulo (los tejados en L o a
-cuatro aguas llegan después).
+o un hueco cuya pared desaparece, se quita y el cambio lo dice.
+
+![una planta en L con un mirador en ángulo, su tejado por alas y árboles puestos a mano](docs/preview_free_form.png)
+
+**Paredes en cualquier ángulo y tejados sobre cualquier planta** (PR #22, `docs/FREE_FORM.md`):
+una habitación puede ser un polígono (`points`), sus lados en ángulo son paredes
+`L0_<habitación>:e<i>` con sus huecos como las demás; `modify_wall` mueve una pared en ángulo a
+lo largo de su normal (+ = a la derecha de start → end). El tejado sale del **esqueleto recto**
+del contorno de la casa (`blender/model/roofs.py`, Python puro): en una L hay un tejado en L
+(un dos aguas por ala que se cruzan en limahoyas, o a cuatro aguas), no un tejado grande sobre
+el rectángulo que lo envuelve. Un rectángulo a dos aguas sigue siendo exactamente el tejado de
+siempre. Blender, la vista web (el servidor manda las caras) y los estudios físicos (áreas de
+faldones, hastiales y su orientación) usan las mismas caras. La exportación a EnergyPlus aún
+solo admite habitaciones rectangulares (lo dice); las paredes curvas quedan fuera.
 
 Una casa por cliente: por stdio hay una; por HTTP cada sesión (`Mcp-Session-Id`) tiene la
 suya. Las rutas de los archivos son las de la máquina del servidor: en compose `/out/…` es
@@ -1732,7 +1842,7 @@ El estilo (`style`) decide los colores y algunos detalles:
 | `medieval` | piedra (gris) | pizarra | entramado de madera | con cruz |
 | `modern` | revoco | gris oscuro | revoco | de un paño |
 | `scandinavian` | revoco | casi negras | revoco | con cruz |
-| `fantasy` | revoco | azules | entramado de madera | con cruz |
+| `fantasy` | revoco malva | azules | entramado de madera | con cruz, marcos verde azulado; puerta roja; tejado de 50° o más |
 
 El glTF del visor web se exporta con las piedras y las tejas sin subdividir
 (`Detail` 0) y cada material con su color medio (glTF no tiene texturas procedurales).

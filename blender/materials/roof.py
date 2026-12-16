@@ -69,6 +69,9 @@ def tile_group() -> "bpy.types.GeometryNodeTree":
     nd.add_input(tree, "Seed", "NodeSocketInt", 0)
     nd.add_input(tree, "Material", "NodeSocketMaterial")
     nd.add_input(tree, "Detail", "NodeSocketInt", 1, 0, 3)
+    # Clip: drop the tiles that are not over the slab (a triangle or a trapezoid of a hip roof,
+    # docs/FREE_FORM.md): a ray down from each tile must hit the slab
+    nd.add_input(tree, "Clip", "NodeSocketBool", False)
 
     g = nd.Graph(tree)
     inp = g.node("NodeGroupInput")
@@ -117,6 +120,16 @@ def tile_group() -> "bpy.types.GeometryNodeTree":
                          A=v, B=g.math("MULTIPLY", tile_l, 0.45)))
     drop = g.out(g.node("FunctionNodeBooleanMath", {"operation": "OR"}, Boolean=extra,
                         Boolean_001=above))
+    ray = g.node("GeometryNodeRaycast", Target__Geometry=g.out(inp, "Geometry"),
+                 Source__Position=g.vmath("ADD", g.out(g.node("GeometryNodeInputPosition")),
+                                          g.vmath("SCALE", get("Up"), scale=0.5)),
+                 Ray__Direction=g.vmath("SCALE", get("Up"), scale=-1.0), Ray__Length=1.5)
+    missed = g.out(g.node("FunctionNodeBooleanMath", {"operation": "NOT"},
+                          Boolean=g.out(ray, "Is Hit")))
+    off = g.out(g.node("FunctionNodeBooleanMath", {"operation": "AND"}, Boolean=get("Clip"),
+                       Boolean_001=missed))
+    drop = g.out(g.node("FunctionNodeBooleanMath", {"operation": "OR"}, Boolean=drop,
+                        Boolean_001=off))
     points = g.node("GeometryNodeDeleteGeometry", Geometry=g.out(points), Selection=drop)
     tint = g.random("FLOAT", 0.0, 1.0, g.math("ADD", seed, 3))
     points = g.node("GeometryNodeStoreNamedAttribute", {"data_type": "FLOAT", "domain": "POINT"},
@@ -157,6 +170,7 @@ def add_tiles(
     width: float,
     slope: float,
     seed: int = 0,
+    clip: bool = False,
 ) -> "bpy.types.Modifier":
     mod = obj.modifiers.new(name="AIG_Tiles", type="NODES")
     mod.node_group = tile_group()
@@ -167,4 +181,6 @@ def add_tiles(
     nd.set_modifier_input(mod, "Width", float(width))
     nd.set_modifier_input(mod, "Slope", float(slope))
     nd.set_modifier_input(mod, "Seed", int(seed))
+    if clip:
+        nd.set_modifier_input(mod, "Clip", True)
     return mod
