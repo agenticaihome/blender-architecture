@@ -1485,8 +1485,8 @@ cottage) y se manda al soltar:
 | 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
 | ▤ Interior | la vista en corte: sin tejado, las paredes cortadas a 1,15 m, la planta del selector Casa · P0 · P1 (Casa: la baja; las de abajo transparentes); se llega a los muebles | — |
 | 🛋 Amueblar | los muebles automáticos de toda la casa (o de la habitación elegida) y las puertas interiores que falten | `auto_furnish` |
-| arrastrar un mueble (vista Interior) | lo mueve: rejilla de 5 cm, la espalda se pega a la pared cercana y se gira hacia ella, rojo donde no cabe; a otra habitación también | `move_furniture` (otra habitación: `remove_furniture` + `add_furniture`) |
-| R / clic + Supr | gira 90° el mueble (al arrastrarlo o elegido) / lo borra; arrastrado junto a una pared inclinada se pone de espaldas a ella, con su ángulo | `move_furniture rotation` / `remove_furniture` |
+| arrastrar un mueble (vista Interior) | lo mueve: rejilla de 5 cm, la espalda se pega a la pared cercana y se gira hacia ella, rojo donde no cabe; con su grupo (la cama con sus mesitas: todo o nada); a otra habitación también (un mueble solo, no un grupo) | `move_furniture` (otra habitación: `remove_furniture` + `add_furniture`) |
+| R / clic + Supr | gira 90° el mueble con su grupo, alrededor de su centro (al arrastrarlo o elegido) / lo borra con su grupo; arrastrado junto a una pared inclinada se pone de espaldas a ella, con su ángulo | `move_furniture rotation` / `remove_furniture` |
 | clic en el suelo de una habitación (vista Interior) | su paleta: qué es (salón, cocina…), *+ mueble* de su tipo, *Amueblar* esa habitación, lo que no cabe | `set_room_kind` / `add_furniture` / `auto_furnish` |
 | botón derecho / central / rueda | girar / desplazar / zoom | — |
 
@@ -2137,8 +2137,9 @@ solo recurren al nombre si falta. Conserva las fórmulas, los límites y la clas
 previos de cada estudio; no cambia las casas sin `kind` ni añade muebles por defecto.
 Pendientes para PRs separados, sin bloquear #23: **estilo** de los muebles según la casa
 (medieval: madera oscura y bancos; moderna: lacado blanco; fantasía: su paleta), **escaleras**
-rectas/en L/en U/de caracol con hueco en el suelo superior y **movimiento de grupos**
-(la cama con sus mesitas). No están implementados aquí.
+rectas/en L/en U/de caracol con hueco en el suelo superior. No están implementados aquí. El
+**movimiento de grupos** (punto 6: la cama con sus mesitas) va en su propia rama
+`furniture-groups`, encima de #23 (ver *Grupos* abajo).
 
 * **Tipo de habitación** (`rooms[].kind`): `living`, `kitchen`, `dining`, `bedroom`,
   `bathroom`, `hall`, `garage`, `office`, `storage`, `porch` u `other` (sin muebles). Sin
@@ -2184,13 +2185,27 @@ rectas/en L/en U/de caracol con hueco en el suelo superior y **movimiento de gru
   donde están en la casa (sus x, y se recalculan) y se quita el que quedaría fuera; lo que no
   cabe se dice en `missing`. En la web el arrastre pega el mueble a la pared inclinada más
   cercana (y a una segunda en una esquina); en Blender se gira la malla con su ángulo.
+* **Grupos** (`parent`): un mueble va con su «padre» (las mesitas con su cama, la mesa baja
+  con su sofá, los sillones con esa mesa). El grupo de un mueble es él y los que tienen
+  `parent` = él, y los de estos (el sofá: su mesa baja y los sillones de la mesa:
+  `layout.group`). **Mover, girar o quitar** un mueble lo hace con todo su grupo: los demás
+  guardan su sitio respecto a él y giran alrededor de su centro (`layout.moved_group`); el
+  grupo entero tiene que caber (dentro de la habitación, sin pisar otro mueble ni su espacio
+  libre, fuera de puertas y ventanas; los del grupo no se estorban entre sí) o **no se mueve
+  nada** (`layout.group_problem`); es una sola orden, un solo paso de deshacer. Un mueble del
+  grupo movido solo (una mesita) se mueve solo, con los suyos; sigue en el grupo mientras
+  quede cerca de su padre (a ≤ 0,6 m, `GROUP_REACH`, `layout.stays_with`) y si se aleja deja
+  el grupo (`parent` se borra). En la web arrastrar la cama (o girarla con R) muestra y guarda
+  el grupo entero (`furniture.js` `moveInRoom`, lo mismo que Python); un grupo no se lleva a
+  otra habitación (un mueble solo sí). La distribución automática pone el grupo junto, como
+  antes. Al cambiar la habitación de tamaño (`fit`) cada mueble se ajusta por separado.
 
   ![un despacho con una pared inclinada: escritorio, sillón y estantería de espaldas a ella](docs/preview_interior_polygon.png)
 
 Herramientas (MCP y órdenes estructuradas): `set_room_kind`, `auto_furnish` (`room` o toda la
 casa), `clear_furniture`, `add_furniture` (sin `x`/`y`: donde mejor cabe; sin `room`: en la
 primera habitación de un tipo que lo tiene), `move_furniture` (`x`/`y` o `dx`/`dy`,
-`rotation`), `remove_furniture` (`item`: su id o su tipo). Las salidas traen `interior`: cada
+`rotation`; con su grupo), `remove_furniture` (`item`: su id o su tipo; con su grupo). Las salidas traen `interior`: cada
 mueble donde está (centro en la casa, giro, tamaño) y lo que no cupo. Frases:
 
 | frase | órdenes |
@@ -2201,7 +2216,7 @@ mueble donde está (centro en la casa, giro, tamaño) y lo que no cupo. Frases:
 | añade una cama al dormitorio · add a bed to the bedroom | `add_furniture type=bed room=dormitorio` |
 | pon dos sillones en el salón | 2 × `add_furniture type=armchair` |
 | quita el sofá · remove the sofa | `remove_furniture item=sofa` |
-| mueve la cama 50 cm al oeste · gira la cama | `move_furniture dx=-0.5` · `rotation` +90 |
+| mueve la cama 50 cm al oeste · gira la cama (con sus mesitas) | `move_furniture dx=-0.5` · `rotation` +90 |
 | el despacho es un dormitorio · the kitchen is a dining room | `set_room_kind kind=bedroom` |
 | vacía el salón · quita todos los muebles | `clear_furniture` |
 | render del interior | `render_house interior=true` |
