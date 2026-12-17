@@ -18,7 +18,7 @@ for path in (REPO, os.path.join(REPO, "service")):
 
 from blender.interior import catalogue as cat  # noqa: E402
 from blender.interior import layout, shapes  # noqa: E402
-from blender.model import Door, Floor, House, Room, Window, edits  # noqa: E402
+from blender.model import Door, Floor, Furniture, House, Room, Window, edits  # noqa: E402
 from service.app import commands  # noqa: E402
 
 EXAMPLES = os.path.join(REPO, "examples")
@@ -284,8 +284,14 @@ def test_move_furniture_by_id_or_type_and_turn_it():
 
 def test_move_furniture_refuses_a_place_where_it_does_not_fit():
     h = furnished("cottage")
-    with pytest.raises(commands.CommandError, match="does not fit there: it would overlap the nightstand"):
-        run(h, {"action": "move_furniture", "item": "bed", "dx": -1.0})
+    bed = next(p for p in layout.furnish(h).plan("dormitorio").pieces if p.type == "bed")
+    room = h.floors[0].room("dormitorio")
+    # a nightstand moved on its own (its bed stays): onto its bed
+    with pytest.raises(commands.CommandError, match="does not fit there: it would overlap the double bed"):
+        run(h, {"action": "move_furniture", "item": "nightstand", "room": "dormitorio",
+                "x": round(bed.x - room.x, 3), "y": round(bed.y - room.y, 3)})
+    with pytest.raises(commands.CommandError, match="double bed does not fit there"):
+        run(h, {"action": "move_furniture", "item": "bed", "dx": -30.0})
     with pytest.raises(commands.CommandError, match="inside the room"):
         run(h, {"action": "move_furniture", "item": "wardrobe", "dx": 2.0})
 
@@ -295,6 +301,148 @@ def test_companions_may_share_their_free_space_after_an_edit():
     h2, _ = run(h, {"action": "move_furniture", "item": "coffee_table", "room": "salon", "dx": 0.1})
     table = next(p for p in h2.floors[0].room("salon").furniture if p.id == "coffee_table")
     assert table.parent == "sofa"
+
+
+# -- groups: a piece and the pieces that go with it (parent) -----------------------------------
+
+
+def grouped():
+    """One room 7 x 6 (inside 0.125..6.875 x 0.125..5.875) placed by hand: a bed (footprint
+    1.7..3.3 x 1.5..3.5) with two nightstands, a small plant on the west nightstand (a
+    grandchild), and a wardrobe on its own (footprint 4.9..6.1 x 0.3..0.9, free space to 1.6)."""
+    h = one_room(7, 6, "other")
+    h.floors[0].rooms[0].furniture = [
+        Furniture(type="bed", id="bed", x=2.5, y=2.5),
+        Furniture(type="nightstand", id="nightstand", x=1.45, y=1.7, parent="bed"),
+        Furniture(type="nightstand", id="nightstand_2", x=3.55, y=1.7, parent="bed"),
+        Furniture(type="plant", id="plant", x=1.45, y=1.1, width=0.3, depth=0.3, height=0.3, parent="nightstand"),
+        Furniture(type="wardrobe", id="wardrobe", x=5.5, y=0.6),
+    ]
+    h.validate()
+    for p in layout.furnish(h).pieces():  # it is a valid room to begin with
+        assert layout.furnish(h).plans[0].problem(p) is None, p.id
+    return h
+
+
+def places(h):
+    return {p.id: (p.x, p.y, p.rotation, p.parent) for p in h.floors[0].rooms[0].furniture}
+
+
+def test_a_group_is_a_piece_its_children_and_theirs():
+    pieces = layout.furnish(grouped()).plans[0].pieces
+    assert [p.id for p in layout.group(pieces, "bed")] == ["bed", "nightstand", "nightstand_2", "plant"]
+    assert [p.id for p in layout.group(pieces, "nightstand")] == ["nightstand", "plant"]
+    assert [p.id for p in layout.group(pieces, "wardrobe")] == ["wardrobe"]
+    assert layout.group(pieces, "nope") == []
+    a, b = (layout.Piece("r", 0, i, "plant", 1, 1, 0, 0.3, 0.3, 0.3, parent=o) for i, o in (("a", "b"), ("b", "a")))
+    assert [p.id for p in layout.group([a, b], "a")] == ["a", "b"]  # a loop of parents ends
+
+
+def test_moving_a_piece_moves_its_group():
+    h = grouped()
+    h2, changes = run(h, {"action": "move_furniture", "item": "bed", "dx": 0.5, "dy": 0.3})
+    assert changes == [["bed of main at (3, 2.8) with its nightstand, nightstand, plant"]]  # one change: one undo
+    got = places(h2)
+    assert got["bed"][:2] == (3.0, 2.8)
+    assert got["nightstand"][:2] == pytest.approx((1.95, 2.0))
+    assert got["nightstand_2"][:2] == pytest.approx((4.05, 2.0))
+    assert got["plant"][:2] == pytest.approx((1.95, 1.4))
+    assert got["wardrobe"] == places(h)["wardrobe"]  # not in the group
+    assert [got[i][3] for i in ("nightstand", "nightstand_2", "plant")] == ["bed", "bed", "nightstand"]
+    # the parser's "mueve la cama 50 cm al oeste" is this same command (service/tests/test_intents.py)
+    h3, _ = run(h, {"action": "move_furniture", "item": "bed", "dx": -0.5, "dy": 0})
+    assert places(h3)["nightstand"][:2] == pytest.approx((0.95, 1.7))
+
+
+def test_turning_a_piece_turns_its_group_around_its_centre():
+    h = grouped()
+    h2, changes = run(h, {"action": "move_furniture", "item": "bed", "rotation": 90})
+    got = places(h2)
+    assert got["bed"] == (2.5, 2.5, 90, None)
+    # (-1.05, -0.8) from the bed's centre turned 90 degrees: (0.8, -1.05)
+    assert got["nightstand"][:3] == pytest.approx((3.3, 1.45, 90))
+    assert got["nightstand_2"][:3] == pytest.approx((3.3, 3.55, 90))
+    assert got["plant"][:3] == pytest.approx((3.9, 1.45, 90))
+    assert "turned 90" in changes[0][0]
+    # any angle: every piece of the group keeps its distance from the bed's centre
+    h3, _ = run(h, {"action": "move_furniture", "item": "bed", "rotation": 30})
+    got = places(h3)
+    assert {got[i][2] for i in ("bed", "nightstand", "nightstand_2", "plant")} == {30}
+    assert math.hypot(got["nightstand"][0] - 2.5, got["nightstand"][1] - 2.5) == pytest.approx(math.hypot(1.05, 0.8), abs=2e-3)
+
+
+def test_a_group_fits_as_a_whole_or_nothing_moves():
+    h = grouped()
+    # the bed itself fits at (4, 1.4); its east nightstand would stand on the wardrobe
+    plan = layout.furnish(h).plans[0]
+    bed = next(p for p in plan.pieces if p.id == "bed")
+    room = h.floors[0].rooms[0]
+    alone = layout.Piece(bed.room, bed.level, "bed", "bed", room.x + 4.0, room.y + 1.4, 0, bed.width, bed.depth,
+                         bed.height)
+    assert plan.problem(alone, skip=["nightstand", "nightstand_2", "plant"]) is None
+    with pytest.raises(commands.CommandError,
+                       match="the double bed does not fit there: its nightstand: it would overlap the wardrobe"):
+        run(h, {"action": "move_furniture", "item": "bed", "x": 4.0, "y": 1.4})
+    # all or nothing in the edit itself too (not only in the batch's copy)
+    before = places(h)
+    with pytest.raises(ValueError):
+        edits.move_furniture(h, "bed", x=4.0, y=1.4)
+    assert places(h) == before
+    # the west nightstand would leave the room
+    with pytest.raises(commands.CommandError, match="its nightstand: it does not fit inside the room"):
+        run(h, {"action": "move_furniture", "item": "bed", "x": 1.0, "y": 2.5})
+
+
+def test_a_child_moves_on_its_own_and_leaves_the_group_when_far():
+    h = grouped()
+    h2, changes = run(h, {"action": "move_furniture", "item": "nightstand", "dx": -0.1})
+    got = places(h2)
+    assert got["nightstand"] == (1.35, 1.7, 0, "bed")  # nudged: still with its bed
+    assert got["plant"][:2] == pytest.approx((1.35, 1.1))  # its own group goes with it
+    assert got["bed"] == places(h)["bed"] and got["nightstand_2"] == places(h)["nightstand_2"]
+    assert changes == [["nightstand of main at (1.35, 1.7) with its plant"]]
+    h3, changes = run(h, {"action": "move_furniture", "item": "nightstand", "x": 0.5, "y": 5.0})
+    got = places(h3)
+    assert got["nightstand"] == (0.5, 5.0, 0, None) and got["plant"][3] == "nightstand"
+    assert changes[0][0].endswith("; no longer with the double bed")
+    h4, _ = run(h3, {"action": "move_furniture", "item": "bed", "dx": 0.2})  # it stays where it is
+    assert places(h4)["nightstand"][:2] == (0.5, 5.0) and places(h4)["nightstand_2"][:2] == pytest.approx((3.75, 1.7))
+    # a child onto its parent (the parent is not in the child's group)
+    with pytest.raises(commands.CommandError, match="it would overlap the double bed"):
+        run(h, {"action": "move_furniture", "item": "nightstand", "x": 2.5, "y": 2.5})
+
+
+def test_removing_a_piece_removes_its_group():
+    h = grouped()
+    h2, changes = run(h, {"action": "remove_furniture", "item": "bed"})
+    assert list(places(h2)) == ["wardrobe"]
+    assert changes == [["removed the double bed of main with its nightstand, nightstand, plant"]]
+    h3, changes = run(h, {"action": "remove_furniture", "item": "nightstand"})  # a child: with its own
+    assert list(places(h3)) == ["bed", "nightstand_2", "wardrobe"]
+    h4, changes = run(h, {"action": "remove_furniture", "item": "wardrobe"})
+    assert changes == [["removed the wardrobe of main"]]
+
+
+def test_the_automatic_groups_move_together():
+    """The automatic layout of a bedroom: the nightstands go with the bed (layout.bedroom)."""
+    h = furnished("cottage")
+    plan = layout.furnish(h).plan("dormitorio")
+    bed = next(p for p in plan.pieces if p.type == "bed")
+    group = layout.group(plan.pieces, bed.id)
+    assert {p.type for p in group[1:]} == {"nightstand"}
+    for dx, dy, rotation in ((0.05, 0, None), (-0.05, 0, None), (0, 0.05, None), (0, -0.05, None),
+                             (0, 0, cat.rotation(bed.rotation + 180))):
+        moved = layout.moved_group(plan.pieces, bed, round(bed.x + dx, 4), round(bed.y + dy, 4),
+                                   bed.rotation if rotation is None else rotation)
+        if layout.group_problem(plan, moved) is None:  # one small move that fits: all of it moves
+            step = {"dx": dx, "dy": dy} if rotation is None else {"rotation": rotation}
+            h2, _ = run(h, dict({"action": "move_furniture", "item": bed.id, "room": "dormitorio"}, **step))
+            after = {p.id: p for p in layout.furnish(h2).plan("dormitorio").pieces}
+            for m in moved:
+                assert (after[m.id].x, after[m.id].y) == pytest.approx((m.x, m.y), abs=2e-3), m.id
+            break
+    else:
+        pytest.fail("the bed's group cannot move 5 cm anywhere")
 
 
 def test_remove_furniture_the_last_of_its_type_and_ambiguity():

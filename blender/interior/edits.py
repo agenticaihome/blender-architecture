@@ -9,7 +9,9 @@ changed), or raises ValueError with the reason.
   doors a room needs to be reached: a door to the neighbour it shares the longest wall with).
 * ``add_furniture`` / ``move_furniture`` / ``remove_furniture`` - one piece. The first edit of
   a room keeps its automatic pieces as its own list (``Room.furniture``), so the others stay
-  where they were; ``auto_furnish`` gives the room its automatic layout again.
+  where they were; ``auto_furnish`` gives the room its automatic layout again. Moving, turning
+  or removing a piece does the same to its group (layout.group: the pieces whose ``parent`` is
+  it, and theirs), all or nothing.
 * ``clear_furniture`` - an empty room, or no furniture in the house.
 """
 
@@ -287,7 +289,11 @@ def move_furniture(h: House, item: str, room: Optional[str] = None, level: Optio
                    dx: Optional[float] = None, dy: Optional[float] = None,
                    rotation: Optional[float] = None) -> Optional[str]:
     """Move a piece (its id, or its type) to (x, y) in its room (from the room's south-west
-    corner) or by (dx, dy) metres, and/or turn it to ``rotation`` degrees. It must fit there."""
+    corner) or by (dx, dy) metres, and/or turn it to ``rotation`` degrees. Its group goes with
+    it (layout.group: a bed's nightstands, a sofa's coffee table and armchairs), keeping their
+    places around it (turned around its centre). The whole group must fit there, or nothing
+    moves. A piece of a group moved on its own leaves the group when it ends up away from the
+    piece it goes with (layout.stays_with)."""
     f, r, _, _ = _find(h, item, room, level)
     plan = _keep(h, f, r)
     piece = next((p for p in plan.pieces if p.id == item), None) or \
@@ -301,27 +307,42 @@ def move_furniture(h: House, item: str, room: Optional[str] = None, level: Optio
     rot = piece.rotation if rot is None else rot
     if abs(nx - piece.x) < 1e-6 and abs(ny - piece.y) < 1e-6 and rot == piece.rotation:
         return None
-    moved = layout.Piece(piece.room, piece.level, piece.id, piece.type, round(nx, 4), round(ny, 4), rot,
-                         piece.width, piece.depth, piece.height, piece.z, False, piece.parent)
-    why = plan.problem(moved)
+    moved = layout.moved_group(plan.pieces, piece, round(nx, 4), round(ny, 4), rot)
+    why = layout.group_problem(plan, moved)
     if why:
         raise ValueError("the %s does not fit there: %s" % (cat.name(piece.type), why))
-    own = next(p for p in r.furniture if p.id == piece.id)
-    own.x, own.y, own.rotation = round(nx - float(r.x), 3), round(ny - float(r.y), 3), rot
-    return "%s of %s at (%s, %s)%s" % (piece.id, r.name, _g(own.x), _g(own.y),
+    own = {p.id: p for p in r.furniture}
+    head = own[piece.id]
+    head.x, head.y, head.rotation = round(nx - float(r.x), 3), round(ny - float(r.y), 3), rot
+    for m in moved[1:]:
+        o = own[m.id]
+        o.x, o.y, o.rotation = round(m.x - float(r.x), 3), round(m.y - float(r.y), 3), m.rotation
+    text = "%s of %s at (%s, %s)%s" % (piece.id, r.name, _g(head.x), _g(head.y),
                                        ", turned %s" % _g(rot) if rot != piece.rotation else "")
+    if len(moved) > 1:
+        text += " with its %s" % ", ".join(cat.name(m.type) for m in moved[1:])
+    if head.parent:
+        parent = next((p for p in plan.pieces if p.id == head.parent), None)
+        if parent is None or not layout.stays_with(parent, moved[0]):
+            head.parent = None
+            if parent is not None:
+                text += "; no longer with the %s" % cat.name(parent.type)
+    return text
 
 
 def remove_furniture(h: House, item: str, room: Optional[str] = None,
                      level: Optional[int] = None) -> str:
-    """Take a piece away (its id, or its type: the last one of that type in the room)."""
+    """Take a piece away (its id, or its type: the last one of that type in the room), with its
+    group (layout.group: a bed's nightstands, a sofa's coffee table and armchairs)."""
     f, r, _, piece = _find(h, item, room, level)
-    _keep(h, f, r)
-    r.furniture[:] = [p for p in r.furniture if p.id != piece.id]
-    for p in r.furniture:  # what went with it stays, on its own
-        if p.parent == piece.id:
-            p.parent = None
-    return "removed the %s of %s" % (cat.name(piece.type), r.name)
+    plan = _keep(h, f, r)
+    gone = layout.group(plan.pieces, piece.id)
+    ids = {p.id for p in gone}
+    r.furniture[:] = [p for p in r.furniture if p.id not in ids]
+    text = "removed the %s of %s" % (cat.name(piece.type), r.name)
+    if len(gone) > 1:
+        text += " with its %s" % ", ".join(cat.name(p.type) for p in gone[1:])
+    return text
 
 
 def _g(v: float) -> str:

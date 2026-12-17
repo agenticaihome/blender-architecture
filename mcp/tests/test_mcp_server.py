@@ -923,8 +923,23 @@ def test_the_interior_tools(session):
     added = call(session, "add_furniture", type="plant", room="dormitorio")["structuredContent"]
     room = next(r for r in added["house"]["floors"][0]["rooms"] if r["name"] == "dormitorio")
     assert room["furniture"][-1]["type"] == "plant"
-    refused = call(session, "move_furniture", item="bed", dx=-1)
-    assert refused["isError"] and "overlap" in refused["content"][0]["text"]
+    refused = call(session, "move_furniture", item="bed", dx=-30)
+    assert refused["isError"] and "does not fit inside the room" in refused["content"][0]["text"]
+    # the bed's group goes with it (its nightstands): one change, one step of undo
+    bed = next(p for p in rooms["dormitorio"]["pieces"] if p["type"] == "bed")
+    stands = {p["id"]: p for p in rooms["dormitorio"]["pieces"] if p.get("parent") == bed["id"]}
+    for dx, dy in ((0.05, 0), (-0.05, 0), (0, 0.05), (0, -0.05)):
+        moved = call(session, "move_furniture", item="bed", dx=dx, dy=dy)
+        if not moved["isError"]:
+            after = next(r for r in moved["structuredContent"]["interior"]["rooms"] if r["room"] == "dormitorio")
+            for p in after["pieces"]:
+                if p["id"] in stands:
+                    assert (p["x"], p["y"]) == pytest.approx((stands[p["id"]]["x"] + dx, stands[p["id"]]["y"] + dy), abs=2e-3)
+            assert "with its nightstand" in moved["structuredContent"]["changes"][0]
+            call(session, "undo", steps=1)
+            break
+    else:
+        pytest.fail("the bed's group cannot move 5 cm anywhere")
     kind = call(session, "set_room_kind", room="cocina", kind="dining")["structuredContent"]
     assert next(r for r in kind["interior"]["rooms"] if r["room"] == "cocina")["kind"] == "dining"
     gone = call(session, "remove_furniture", item="plant", room="dormitorio")["structuredContent"]

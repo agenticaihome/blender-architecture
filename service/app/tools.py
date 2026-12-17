@@ -495,12 +495,16 @@ MODEL_TOOLS = [
            "height": NUMBER}, ["type"]),
     _tool("move_furniture", "Move a piece of furniture",
           "Move a piece (item: its id, as bed or counter_2, or its type) to x, y in its room "
-          "(from the room's south-west corner) or by dx, dy metres, and/or turn it. It must fit "
-          "there.",
+          "(from the room's south-west corner) or by dx, dy metres, and/or turn it. Its group "
+          "goes with it, keeping its places around it (turned around its centre): a bed with "
+          "its nightstands, a sofa with its coffee table and armchairs. The whole group must "
+          "fit there, or nothing moves. A nightstand or an armchair moved on its own leaves "
+          "its group when it ends up away from its bed or table.",
           {"item": ITEM, "room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER,
            "dy": NUMBER, "rotation": ROTATION}, ["item"]),
     _tool("remove_furniture", "Remove a piece of furniture",
-          "Take a piece away (item: its id, or its type: the last of that type in the room).",
+          "Take a piece away (item: its id, or its type: the last of that type in the room), "
+          "with its group (a bed's nightstands, a sofa's coffee table and armchairs).",
           {"item": ITEM, "room": ROOM, "level": LEVEL}, ["item"]),
 ]
 _at = [t["name"] for t in TOOLS].index("create_house") + 1
