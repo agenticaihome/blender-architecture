@@ -2127,6 +2127,19 @@ docker compose run --rm blender pytest service/tests/test_intents.py service/tes
 
 `blender/interior/` es una capa propia (Python puro salvo las mallas), dentro del mismo modelo:
 
+**Decisiones de #23 (2026-12-16):** se enriquecerá el catálogo propio compartido por Blender
+y la vista web; **no** se integrarán armarios de Home Builder en esta capa (el addon sigue
+disponible en el editor). `create_house` **sigue sin muebles**: Amueblar / `auto_furnish` los
+activa explícitamente. #22 se fusionó el 2026-12-16 y ya no es un bloqueo para #23.
+
+Esta etapa incorpora el punto 5: luz y acústica usan `room.kind` cuando está indicado y
+solo recurren al nombre si falta. Conserva las fórmulas, los límites y la clasificación
+previos de cada estudio; no cambia las casas sin `kind` ni añade muebles por defecto.
+Pendientes para PRs separados, sin bloquear #23: **estilo** de los muebles según la casa
+(medieval: madera oscura y bancos; moderna: lacado blanco; fantasía: su paleta), **escaleras**
+rectas/en L/en U/de caracol con hueco en el suelo superior y **movimiento de grupos**
+(la cama con sus mesitas). No están implementados aquí.
+
 * **Tipo de habitación** (`rooms[].kind`): `living`, `kitchen`, `dining`, `bedroom`,
   `bathroom`, `hall`, `garage`, `office`, `storage`, `porch` u `other` (sin muebles). Sin
   `kind`, sale del nombre en español o inglés (`cocina_2`, `dormitorio`, `baño`, `despacho`,
@@ -2409,7 +2422,10 @@ tienen límites entre viviendas distintas (se dan como información).
   Por eso un SATE de EPS bajo un revoco fino pierde algún dB y un trasdosado de lana mineral
   gana. Por debajo de ~50 kg/m² la ley de masa se queda corta: se marca *ligero*.
 * **Fachada y cubierta de cada habitación protegida** (dormitorios y estancias; no cocinas,
-  baños, pasillos): `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
+  baños, pasillos): el uso viene de `room.kind`, con el nombre como respaldo solo si falta.
+  Se conserva la clasificación del estudio: `dining`, `office` y el uso genérico `other`
+  son estancias protegidas; `kitchen`, `bathroom`, `hall`, `garage`, `storage` y `porch` no.
+  `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
   transmisiones indirectas ni forma de fachada), con el R_A,tr de muro (R_A − 4), ventanas
   (sencillo 24, doble 28, bajo emisivo 29, triple 31 dBA) y puertas (20) combinado por áreas.
   Límite de la **tabla 2.1** según el ruido exterior `Ld` del emplazamiento (`set_site ld`; sin
@@ -2449,7 +2465,10 @@ viviendas, así que la referencia son las recomendaciones habituales.
   superficies y `R` su reflectancia media según el acabado interior (yeso pintado claro 0,7,
   baldosa 0,4, madera 0,3–0,4, vidrio 0,1…).
 * **Mínimos** de BS 8206-2: cocinas 2 %, estancias 1,5 %, dormitorios 1 % (baños, pasillos,
-  trasteros: ninguno; el tipo sale del nombre de la habitación). UNE-EN 17037 (que sustituyó a
+  trasteros, garajes y porches: ninguno). El uso viene de `room.kind`, con el nombre como
+  respaldo solo si falta; se conserva el mínimo de estancia para `dining`, `office` y el
+  uso genérico `other` (no tener muebles automáticos no exime de estos estudios).
+  UNE-EN 17037 (que sustituyó a
   BS 8206-2) pide una iluminancia en una parte de la habitación y de las horas de luz que
   depende del clima del lugar; el factor medio es su primera aproximación habitual. La
   iluminancia media con 10 000 lx fuera se da como orientación.
