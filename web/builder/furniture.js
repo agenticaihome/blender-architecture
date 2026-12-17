@@ -494,6 +494,64 @@ export function problem(plan, p, others = []) {
   return null;
 }
 
+// -- groups (layout.group / moved_group / group_problem / stays_with) --------------------------------
+
+// A piece moved on its own stays in its parent's group while its footprint is this near the parent's.
+export const GROUP_REACH = 0.6;
+
+// The piece ``id`` of ``pieces`` (the pieces of one room) and the pieces that go with it: those whose
+// parent is it, and theirs. The piece first, then the others in the order of ``pieces``.
+export function group(pieces, id) {
+  const head = pieces.find((p) => p.id === id);
+  if (!head) return [];
+  const ids = new Set([head.id]), todo = [head.id];
+  while (todo.length) {
+    const parent = todo.pop();
+    for (const p of pieces) if (p.parent && p.parent === parent && !ids.has(p.id)) { ids.add(p.id); todo.push(p.id); }
+  }
+  return [head, ...pieces.filter((p) => ids.has(p.id) && p.id !== head.id)];
+}
+
+// The group of ``piece`` moved together: ``piece`` to (x, y) turned to ``rot``; the others keep their
+// place and angle relative to it (turned around its new centre by the turn of ``piece``).
+export function movedGroup(pieces, piece, x, y, rot) {
+  rot = rotation(rot);
+  const by = rotation(rot - piece.rotation);
+  return group(pieces, piece.id).map((q) => {
+    if (q.id === piece.id) return { ...q, x: r4(x), y: r4(y), rotation: rot, auto: false };
+    const [ox, oy] = turn(q.x - piece.x, q.y - piece.y, by);
+    return { ...q, x: r4(x + ox), y: r4(y + oy), rotation: rotation(q.rotation + by), auto: false };
+  });
+}
+
+// Why a moved group does not fit with the ``others`` (the pieces of the room; the group's own are
+// skipped: they keep their places among themselves); null: it fits. All or nothing.
+export function groupProblem(plan, moved, others = []) {
+  const ids = new Set(moved.map((p) => p.id)), rest = others.filter((q) => !ids.has(q.id));
+  for (let i = 0; i < moved.length; i++) {
+    const why = problem(plan, moved[i], rest);
+    if (why) return i === 0 ? why : `its ${spec(moved[i].type).en}: ${why}`;
+  }
+  return null;
+}
+
+// Is ``child`` (moved on its own) still near enough to ``parent`` to stay in its group.
+export function staysWith(parent, child) {
+  const a = GROUP_REACH;
+  return overlap(footprint(child), localRect(parent.x, parent.y, parent.rotation, -parent.width / 2 - a, -parent.depth / 2 - a,
+                                             parent.width / 2 + a, parent.depth / 2 + a));
+}
+
+// Move ``piece`` and its group within its room (``roomPieces``: the pieces of that room) to (x, y)
+// turned ``rot`` (edits.move_furniture): {moved: the group's pieces, the piece first; problem (null:
+// it fits); leaves: the parent it no longer goes with (moved on its own, away from it), or null}.
+export function moveInRoom(plan, roomPieces, piece, x, y, rot) {
+  const moved = movedGroup(roomPieces, piece, x, y, rot);
+  const problem = groupProblem(plan, moved, roomPieces);
+  const parent = piece.parent ? roomPieces.find((q) => q.id === piece.parent) : null;
+  return { moved, problem, leaves: parent && !staysWith(parent, moved[0]) ? parent : null };
+}
+
 // Snap a centre to the STEP grid (or, from ``origin``, the move: a piece keeps its place off the grid),
 // and the sides of a piece onto the walls they are near (within ``reach`` metres): [x, y].
 export function snapPiece(plan, p, x, y, reach = 0.25, origin = null) {

@@ -151,3 +151,96 @@ test("a turned piece: its boxes are slabs, a ray picks it in its own frame", () 
   assert.equal(F.rotation(-90), 270);
   assert.equal(F.rotation(26.56505), 26.565);
 });
+
+// -- groups: a piece and the pieces that go with it (parent) move, turn and go together --------------
+
+const P = (id, type, x, y, rotation, w, d, h, parent = "") => ({ room: "r", level: 0, id, type, x, y, z: 0, rotation, width: w, depth: d, height: h, auto: false, parent });
+// a bed (foot 1.2..2.8 x 1.0..3.0) with two nightstands, a plant on the west one (a grandchild), a wardrobe
+const bedroom = () => [
+  P("bed", "bed", 2, 2, 0, 1.6, 2, 0.5),
+  P("nightstand", "nightstand", 0.95, 1.2, 0, 0.45, 0.4, 0.55, "bed"),
+  P("nightstand_2", "nightstand", 3.05, 1.2, 0, 0.45, 0.4, 0.55, "bed"),
+  P("lamp", "plant", 0.95, 0.75, 0, 0.3, 0.3, 0.3, "nightstand"),
+  P("wardrobe", "wardrobe", 5.0, 0.4, 0, 1.2, 0.6, 2.0),
+];
+const open = { interior: [0, 0, 6, 5], doors: [], windows: [] };
+const at = (p, x, y, r) => close(p.x, x) && close(p.y, y) && (r === undefined || close(p.rotation, r, 1e-3));
+
+test("a group: the piece, its children and theirs; the piece first, then in the order of the room", () => {
+  const ps = bedroom();
+  assert.deepEqual(F.group(ps, "bed").map((p) => p.id), ["bed", "nightstand", "nightstand_2", "lamp"]);
+  assert.deepEqual(F.group(ps, "nightstand").map((p) => p.id), ["nightstand", "lamp"]);
+  assert.deepEqual(F.group(ps, "wardrobe").map((p) => p.id), ["wardrobe"]);
+  assert.deepEqual(F.group(ps, "nope"), []);
+  const loop = [P("a", "plant", 1, 1, 0, 0.3, 0.3, 0.3, "b"), P("b", "plant", 2, 2, 0, 0.3, 0.3, 0.3, "a")];
+  assert.deepEqual(F.group(loop, "a").map((p) => p.id), ["a", "b"]);  // a loop of parents ends
+});
+
+test("moving and turning a parent takes its group, keeping their places around it", () => {
+  const ps = bedroom();
+  const moved = F.movedGroup(ps, ps[0], 2.5, 2.3, 0);
+  assert.deepEqual(moved.map((p) => p.id), ["bed", "nightstand", "nightstand_2", "lamp"]);
+  assert.ok(at(moved[0], 2.5, 2.3, 0) && at(moved[1], 1.45, 1.5, 0) && at(moved[2], 3.55, 1.5, 0) && at(moved[3], 1.45, 1.05, 0));
+  assert.ok(moved.every((p) => p.auto === false));
+  // turned 90 around the bed's centre: the nightstand's (-1.05, -0.8) from it becomes (0.8, -1.05)
+  const turned = F.movedGroup(ps, ps[0], 2, 2, 90);
+  assert.ok(at(turned[1], 2.8, 0.95, 90) && at(turned[2], 2.8, 3.05, 90) && at(turned[3], 3.25, 0.95, 90), JSON.stringify(turned));
+  const odd = F.movedGroup(ps, ps[0], 2, 2, 30);
+  assert.ok(odd.every((p) => p.rotation === 30));
+  assert.ok(close(Math.hypot(odd[1].x - 2, odd[1].y - 2), Math.hypot(1.05, 0.8)));  // as far from the bed
+  assert.equal(ps[1].x, 0.95);  // the pieces given are not changed
+});
+
+test("a group fits as a whole or not at all; its own pieces are not in each other's way", () => {
+  const ps = bedroom();
+  assert.equal(F.moveInRoom(open, ps, ps[0], 2.5, 2.3, 0).problem, null);
+  // the bed alone fits at x 0.9, but its west nightstand would be outside the room
+  assert.equal(F.problem(open, { ...ps[0], x: 0.9 }, [ps[4]]), null);
+  assert.equal(F.moveInRoom(open, ps, ps[0], 0.9, 2, 0).problem, "its nightstand: it does not fit inside the room");
+  // the bed fits against the wardrobe, its east nightstand would stand on it
+  assert.equal(F.problem(open, { ...ps[0], x: 3.5, y: 1.2 }, [ps[4]]), null);
+  assert.equal(F.moveInRoom(open, ps, ps[0], 3.5, 1.2, 0).problem, "its nightstand: it would overlap the wardrobe");
+  // turned in a narrower room: the plant on the nightstand would go through the east wall
+  assert.equal(F.moveInRoom({ ...open, interior: [0, 0, 3.2, 5] }, ps, ps[0], 2, 2, 90).problem, "its plant: it does not fit inside the room");
+});
+
+test("a child moved on its own: with its own children only, and it leaves the group when far away", () => {
+  const ps = bedroom();
+  const near = F.moveInRoom(open, ps, ps[1], 0.9, 1.3, 0);
+  assert.deepEqual(near.moved.map((p) => p.id), ["nightstand", "lamp"]);  // not the bed, not the other nightstand
+  assert.ok(at(near.moved[1], 0.9, 0.85));
+  assert.equal(near.problem, null);
+  assert.equal(near.leaves, null);
+  const far = F.moveInRoom(open, ps, ps[1], 4.5, 4.5, 0);
+  assert.equal(far.problem, null);
+  assert.equal(far.leaves && far.leaves.id, "bed");
+  // the bed's footprint grown by GROUP_REACH starts at x 0.6; a nightstand is 0.45 wide
+  assert.equal(F.staysWith(ps[0], { ...ps[1], x: 1.2 - F.GROUP_REACH - 0.225 + 0.01 }), true);
+  assert.equal(F.staysWith(ps[0], { ...ps[1], x: 1.2 - F.GROUP_REACH - 0.225 - 0.05 }), false);
+});
+
+test("a group moved or turned as in Python (moved_group, group_problem, stays_with)", () => {
+  let checked = 0, refused = 0, left = 0;
+  for (const [name, h] of Object.entries(fx.houses)) {
+    assert.ok(h.groups, `${name}: no groups in fixtures/furniture.json: run web/tests/make_fixtures.py`);
+    for (const g of h.groups) {
+      const room = h.interior.rooms.find((r) => r.room === g.room && r.level === g.level);
+      const f = M.floorAt(h.house, g.level);
+      const plan = F.planRoom(f, f.rooms.find((r) => r.name === g.room), M.deriveWalls(f, M.baseZ(h.house, f.level)));
+      const piece = room.pieces.find((p) => p.id === g.id);
+      const mine = F.moveInRoom(plan, room.pieces, piece, g.x, g.y, g.rotation);
+      const what = `${name} ${g.id} to ${g.x}, ${g.y} turned ${g.rotation}`;
+      assert.deepEqual(mine.moved.map((p) => p.id), g.moved.map((p) => p.id), what);
+      mine.moved.forEach((p, i) => {
+        const py = g.moved[i];
+        assert.ok(at(p, py.x, py.y, py.rotation), `${what}: ${p.id} ${p.x}, ${p.y}, ${p.rotation} vs ${py.x}, ${py.y}, ${py.rotation}`);
+      });
+      assert.equal(mine.problem, g.problem, what);
+      assert.equal(mine.leaves ? mine.leaves.id : null, g.leaves, what);
+      checked++;
+      if (g.problem) refused++;
+      if (g.leaves) left++;
+    }
+  }
+  assert.ok(checked > 40 && refused > 0 && refused < checked && left > 0, `${checked} group moves, ${refused} refused, ${left} left`);
+});

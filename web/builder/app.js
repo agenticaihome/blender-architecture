@@ -14,7 +14,8 @@
 // click a tree = take it away; right = orbit, middle = pan, wheel = zoom.
 // The interior (cutaway: no roof, the walls cut at CUT, one floor): drag a piece of furniture to
 // move it (snapped to a 5 cm grid and onto the walls, red where it does not fit, into another room
-// too), R turns it, Delete removes it; a room's palette adds pieces; "Amueblar" = auto_furnish.
+// too), R turns it, Delete removes it - with its group (a bed with its nightstands); a room's
+// palette adds pieces; "Amueblar" = auto_furnish.
 
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
@@ -496,7 +497,9 @@ export class Builder {
 
   // Drag a piece of furniture to (x, y): snapped (grid, walls), turned to the wall it is against
   // (unless R turned it), checked (furniture.js problem: the rules of the server); the commands:
-  // move_furniture in its room, remove + add into another room.
+  // move_furniture in its room (its group goes with it: a bed's nightstands, turned around it with
+  // it; furniture.js moveInRoom, checked as a whole), remove + add into another room (a piece on its
+  // own: a group stays in its room).
   movePiece(piece, x, y, rotation, turned = false) {
     const at = this.roomAt(piece.level, x, y);
     const name = F.spec(piece.type).es;
@@ -505,22 +508,32 @@ export class Builder {
     if (s.wall && !turned) rotation = F.facing(at.plan, x, y);
     let moved = { ...piece, rotation, room: at.room.name };
     [moved.x, moved.y] = F.snapPiece(at.plan, moved, x, y, 0.25, [piece.x, piece.y]);
-    const others = this.pieces.filter((q) => q.room === at.room.name && q.level === piece.level && !(q.id === piece.id && q.room === piece.room));
-    if (at.room.name !== piece.room) moved = { ...moved, id: "__moved", parent: "" };
-    const problem = F.problem(at.plan, moved, others);
+    const mine = this.pieces.filter((q) => q.room === piece.room && q.level === piece.level);
     const lx = Math.round((moved.x - at.room.x) * 1000) / 1000, ly = Math.round((moved.y - at.room.y) * 1000) / 1000;
-    let commands;
+    let commands, problem, group = [moved], note = "";
     if (at.room.name === piece.room) {
       if (Math.abs(moved.x - piece.x) < 1e-6 && Math.abs(moved.y - piece.y) < 1e-6 && moved.rotation === piece.rotation) return { idle: true };
+      const move = F.moveInRoom(at.plan, mine, piece, moved.x, moved.y, moved.rotation);
+      ({ problem } = move);
+      group = move.moved;
+      if (group.length > 1) note = ` + ${group.length - 1}`;
+      if (move.leaves) note += ` · se separa: ${F.spec(move.leaves.type).es}`;
+      // one command: the server moves the group (edits.move_furniture)
       commands = [{ action: "move_furniture", item: piece.id, room: piece.room, level: piece.level, x: lx, y: ly, rotation: moved.rotation }];
     } else {
+      const others = this.pieces.filter((q) => q.room === at.room.name && q.level === piece.level);
+      moved = { ...moved, id: "__moved", parent: "" };
+      group = [moved];
+      problem = F.group(mine, piece.id).length > 1 ? "a group stays in its room" : F.problem(at.plan, moved, others);
       const add = { action: "add_furniture", type: piece.type, room: at.room.name, level: piece.level, x: lx, y: ly, rotation: moved.rotation };
       for (const k of ["width", "depth", "height"]) if (Math.abs(piece[k] - s[k]) > 1e-6) add[k] = piece[k];
       commands = [{ action: "remove_furniture", item: piece.id, room: piece.room, level: piece.level }, add];
     }
-    const pieces = this.pieces.map((q) => (q.id === piece.id && q.room === piece.room ? moved : q));
+    const by = new Map(group.map((q) => [q.id, q]));
+    const pieces = this.pieces.map((q) => (q.room === piece.room && q.level === piece.level && by.has(q.id) ? by.get(q.id)
+                                           : q.id === piece.id && q.room === piece.room ? moved : q));
     return { commands, pieces, problem: problem && problem.replace(/^it /, ""), piece: moved,
-             text: `${name} · ${at.room.name} ${M.g(lx)}, ${M.g(ly)} m`, at: [moved.x, moved.y, (piece.z || 0) + piece.height + 0.35] };
+             text: `${name}${note} · ${at.room.name} ${M.g(lx)}, ${M.g(ly)} m`, at: [moved.x, moved.y, (piece.z || 0) + piece.height + 0.35] };
   }
 
   // R: turn the piece being dragged (preview), or the selected piece (a change), 90 degrees.
