@@ -22,12 +22,14 @@ test("the catalogue is the Python one", () => {
   for (const [t, v] of Object.entries(fx.types)) assert.deepEqual(F.TYPES[t].slice(0, 6), v, t);
   assert.deepEqual(F.KIND_TYPES, fx.kind_types);
   assert.deepEqual(F.MATERIALS, fx.materials);
+  assert.deepEqual(F.STYLES, fx.styles);
+  assert.deepEqual(F.FINISH, fx.finish);
 });
 
 test("the boxes of every piece are the Python boxes", () => {
   for (const [key, { size, boxes }] of Object.entries(fx.boxes)) {
-    const type = key.split("@")[0];
-    const mine = F.boxes(type, ...size);
+    const [name, style = "cottage"] = key.split("#");
+    const mine = F.boxes(name.split("@")[0], ...size, style);
     assert.equal(mine.length, boxes.length, key);
     mine.forEach(([m, a, b], i) => {
       assert.equal(m, boxes[i][0], `${key} ${i}`);
@@ -243,4 +245,37 @@ test("a group moved or turned as in Python (moved_group, group_problem, stays_wi
     }
   }
   assert.ok(checked > 40 && refused > 0 && refused < checked && left > 0, `${checked} group moves, ${refused} refused, ${left} left`);
+});
+
+test("the style of the house dresses the furniture in the view (materials and shapes)", () => {
+  const { house, interior } = fx.houses.cottage;
+  const pieces = interior.rooms.flatMap((r) => r.pieces);
+  const mats = (style) => {
+    const h = structuredClone(house);
+    h.house.style = style;
+    return Object.keys(buildHouse(h, null, { pieces, roof: false }).parts).filter((m) => m.startsWith("f_")).sort();
+  };
+  const cottage = mats("cottage");
+  assert.ok(cottage.includes("f_wood") && !cottage.some((m) => /f_(medieval|modern|fantasy)_/.test(m)), cottage.join());
+  for (const style of ["medieval", "modern", "fantasy"]) {
+    const m = mats(style);
+    assert.ok(m.includes(`f_${style}_wood`) && !m.includes("f_wood"), `${style}: ${m.join()}`);
+  }
+  assert.deepEqual(mats("nonsense"), cottage);  // an unknown style: a cottage
+  // the shapes: a medieval dining table has benches (2 long seats), not chairs; a modern sofa stands on legs
+  const table = (style) => F.boxes("dining_table", 1.6, 2.0, 0.75, style);
+  const seats = (bs) => bs.filter(([m, a, b]) => m.endsWith("wood") && close(b[2], 0.45) && b[0] - a[0] > 1.0).length;
+  assert.equal(seats(table("medieval")), 2);
+  assert.ok(table("cottage").length > table("medieval").length);
+  assert.ok(F.boxes("sofa", 2, 0.9, 0.8, "modern").some(([m]) => m === "modern_metal"));
+  // the footprint never changes: the layout is the same in every style
+  for (const t of Object.keys(F.TYPES)) {
+    const [w, d, h] = F.TYPES[t];
+    const bb = (bs) => [0, 1, 2].map((i) => Math.min(...bs.map((b) => b[1][i]))).concat([0, 1, 2].map((i) => Math.max(...bs.map((b) => b[2][i]))));
+    const c = bb(F.boxes(t, w, d, h));
+    for (const style of ["medieval", "modern", "fantasy"]) {
+      const o = bb(F.boxes(t, w, d, h, style));
+      assert.ok(o.every((v, i) => (i < 3 ? v >= c[i] - 1e-6 : v <= c[i] + 1e-6)), `${t} ${style}: ${o} in ${c}`);
+    }
+  }
 });

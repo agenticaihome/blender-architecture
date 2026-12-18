@@ -113,12 +113,15 @@ def build_furniture():
                       for t, s in catalogue.TYPES.items()},
             "kind_types": {k: list(v) for k, v in catalogue.KIND_TYPES.items()},
             "materials": {k: v[1] for k, v in shapes.MATERIALS.items()},
+            "styles": list(shapes.STYLES), "finish": {k: list(v) for k, v in shapes.FINISH.items()},
             "boxes": {}, "houses": {}}
     for t, s in catalogue.TYPES.items():
         for label, size in (("", (s.width, s.depth, s.height)),
                             ("@big", (round(s.width * 1.3, 3), round(s.depth * 0.9, 3), round(s.height * 1.1, 3)))):
-            data["boxes"][t + label] = {"size": list(size), "boxes": [[m, list(a), list(b)] for m, a, b
-                                                                      in shapes.boxes(t, *size)]}
+            for style in shapes.STYLES:  # "bed@big" = cottage, "bed@big#medieval"...
+                key = t + label + ("" if style == "cottage" else "#" + style)
+                data["boxes"][key] = {"size": list(size), "boxes": [[m, list(a), list(b)] for m, a, b
+                                                                    in shapes.boxes(t, *size, style)]}
     for name, h in furnished().items():
         interior = layout.furnish(h)
         plans, probes = [], []

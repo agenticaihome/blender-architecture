@@ -955,6 +955,26 @@ def test_the_interior_tools(session):
     assert [p["type"] for p in salon["pieces"]] == ["sofa"]
 
 
+def test_the_style_of_the_house_restyles_its_furniture_in_one_step(session, http):
+    """modify_house style: the furniture follows (its look, not its places): one change, one undo;
+    the same from the 3D view of the web (POST /human builder)."""
+    call(session, "create_house", example="cottage")
+    done = call(session, "auto_furnish")["structuredContent"]
+    for style in ("medieval", "modern", "fantasy"):
+        styled = call(session, "modify_house", style=style)["structuredContent"]
+        assert styled["house"]["house"]["style"] == style
+        assert styled["interior"] == done["interior"]  # the same pieces in the same places
+        assert styled["history"]["undo"] == done["history"]["undo"] + 1
+        back = call(session, "undo", steps=1)["structuredContent"]
+        assert back["house"] == done["house"] and back["interior"] == done["interior"]
+    _, _, first = builder(http, commands=[{"action": "create_house", "example": "cottage"}, {"action": "auto_furnish"}])
+    _, _, view = builder(http, commands=[{"action": "modify_house", "style": "medieval"}])
+    assert view["error"] is None and view["house"]["house"]["style"] == "medieval"
+    assert view["history"]["undo"] == first["history"]["undo"] + 1 and view["history"]["last"] == "web: modify_house"
+    _, _, back = builder(http, undo=1)
+    assert back["house"]["house"]["style"] == "cottage" and back["house"]["floors"] == first["house"]["floors"]
+
+
 def test_the_interior_render_is_a_cutaway(session):
     call(session, "create_house", example="cottage")
     call(session, "auto_furnish")

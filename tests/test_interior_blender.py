@@ -159,3 +159,54 @@ def test_a_piece_against_an_angled_wall_is_turned_in_blender():
     # and the world box is wider than the desk: it is turned
     xs = [v.co.x for v in obj.data.vertices]
     assert max(xs) - min(xs) > desk.width + 0.05
+
+
+def test_the_furniture_takes_the_style_of_the_house():
+    """Every style (shapes.boxes style): the materials of the style on every piece, its own
+    shapes (six faces per shape box), the same pieces as the layout."""
+    from blender import live
+    from blender.interior import shapes
+
+    for style in shapes.STYLES:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+        house.style = style
+        interior_edits.auto_furnish(house)
+        edits.snap(house)
+        house.validate()
+        generator.generate_house(house, environment=False)
+        objects = pieces_in_scene()
+        expected = {("AIG_furniture_%s_%s" % (p.room, p.id)): p for p in layout.furnish(house).pieces()}
+        assert {o.name for o in objects} == set(expected), style
+        for obj in objects:
+            p = expected[obj.name]
+            assert obj["aig_style"] == style
+            assert len(obj.data.polygons) == 6 * len(shapes.boxes(p.type, p.width, p.depth, p.height, style)), obj.name
+            for mat in obj.data.materials:
+                key = mat.name[len("AIG_FURNITURE_"):] if mat.name.startswith("AIG_FURNITURE_") else None
+                if style == "cottage":
+                    assert key is None, mat.name
+                elif key is not None:
+                    assert key.startswith(style + "_"), mat.name
+        bed = bpy.data.objects["AIG_furniture_dormitorio_bed"]
+        used = {bed.data.materials[poly.material_index].name for poly in bed.data.polygons}
+        if style == "cottage":
+            assert "AIG_FURNITURE" in used, used
+        else:
+            assert {"AIG_FURNITURE_%s_wood" % style, "AIG_FURNITURE_%s_linen" % style} <= used, used
+            assert "AIG_FURNITURE" not in used
+        assert live.scene_counts(bpy.context.scene)["furniture_style"] == style
+    wood = bpy.data.materials["AIG_FURNITURE_fantasy_wood"]
+    assert any(n.bl_idname == "ShaderNodeAttribute" for n in wood.node_tree.nodes), "the wood shader in honey"
+
+
+def test_a_modern_house_has_white_lacquer():
+    from blender.interior import furniture
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    lacquer = furniture.material("modern_wood")
+    bsdf = lacquer.node_tree.nodes["Principled BSDF"]
+    assert abs(bsdf.inputs["Roughness"].default_value - 0.25) < 1e-6
+    assert min(bsdf.inputs["Base Color"].default_value[:3]) > 0.85  # white
+    assert furniture.material("modern_wood") is lacquer  # one material per key
+    assert furniture.material("wood").name == "AIG_FURNITURE"  # the palette of always
