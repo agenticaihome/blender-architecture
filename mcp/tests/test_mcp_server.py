@@ -95,7 +95,8 @@ def test_initialize_and_list_tools(session):
                      "add_tree", "remove_tree", "move_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
                      "set_structure", "set_vapour_barrier", "set_windows", "set_site",
                      "set_room_kind", "auto_furnish", "clear_furniture", "add_furniture", "move_furniture",
-                     "remove_furniture", "render_house",
+                     "remove_furniture", "add_stair", "move_stair", "remove_stair", "set_stair_type",
+                     "render_house",
                      "animate_house",
                      "export_energyplus", "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
@@ -1015,3 +1016,28 @@ def test_furniture_in_a_polygon_room_through_the_tools(session):
     assert not plant["isError"], plant["content"][0]["text"]
     mine = next(r for r in plant["structuredContent"]["house"]["floors"][0]["rooms"] if r["name"] == "despacho")
     assert mine["furniture"][-1]["rotation"] == 12.5
+
+
+def test_stair_tools_one_undo_step_each(session):
+    """add_stair / move_stair / set_stair_type / remove_stair: the house and its stairs (where
+    they stand, their openings) in the output, one undo step each."""
+    assert not call(session, "create_house", width=10, depth=8, floors=2)["isError"]
+    added = call(session, "add_stair", type="U")
+    assert not added["isError"], added["content"][0]["text"]
+    data = added["structuredContent"]
+    (stair,) = data["stairs"]
+    assert stair["type"] == "U" and stair["upper"] and stair["hole_area"] > 3
+    assert stair["rules"]["riser"] <= 0.19 and stair["rules"]["going"] >= 0.25
+    assert data["house"]["stairs"][0]["id"] == "stair"
+    turned = call(session, "set_stair_type", type="spiral")["structuredContent"]
+    assert turned["house"]["stairs"][0]["type"] == "spiral"
+    moved = call(session, "move_stair", dx=-0.5)
+    assert not moved["isError"] or "cannot go there" in moved["content"][0]["text"]
+    bad = call(session, "move_stair", x=0.1, y=0.1)
+    assert bad["isError"] and "cannot go there" in bad["content"][0]["text"]
+    gone = call(session, "remove_stair")["structuredContent"]
+    assert "stairs" not in gone["house"] and "stairs" not in gone
+    back = call(session, "undo")["structuredContent"]
+    assert back["house"]["stairs"][0]["type"] == "spiral"
+    view = session.view()
+    assert view["stairs"][0]["type"] == "spiral"

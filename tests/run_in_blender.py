@@ -5,7 +5,7 @@
 
 Blender's bundled Python has no pytest, so this collects ``test_*`` functions
 from ``tests/test_geometry.py``, ``tests/test_animation_blender.py`` and
-``tests/test_interior_blender.py`` and runs them, printing a pytest-ish report.
+``tests/test_interior_blender.py``, ``tests/test_stairs_blender.py`` and runs them, printing a pytest-ish report.
 Exits non-zero on failure so CI can use it.
 """
 
@@ -27,10 +27,11 @@ def main() -> int:
     import test_animation_blender
     import test_geometry
     import test_interior_blender
+    import test_stairs_blender
 
     tests = [
         (name, getattr(module, name))
-        for module in (test_geometry, test_animation_blender, test_interior_blender)
+        for module in (test_geometry, test_animation_blender, test_interior_blender, test_stairs_blender)
         for name in sorted(dir(module))
         if name.startswith("test_") and callable(getattr(module, name))
     ]
