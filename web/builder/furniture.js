@@ -578,6 +578,10 @@ export function problem(plan, p, others = []) {
   for (const c of clearance(p)) if (!inside(c, plan.interior)) return "there is no free space in front of it";
   for (const rect of plan.doors) if (overlap(foot, rect)) return "it would block a door";
   for (const [rect, sill] of plan.windows) if (p.height > sill + 0.01 && overlap(foot, rect)) return "it would stand in front of a window";
+  for (const [zone] of plan.blocked || []) {  // the stairs (stairs.js zones; app.js roomAt sets them)
+    if (overlap(foot, zone)) return "it would be in the way of the stairs";
+    if (clearance(p).some((c) => overlap(c, zone))) return "the stairs are in its free space";
+  }
   for (const q of others) {
     if (q.id === p.id && q.room === p.room) continue;
     const what = spec(q.type).en;
