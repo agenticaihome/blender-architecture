@@ -152,6 +152,7 @@
 <script type="module">
 import { Builder } from "./builder/app.js";
 import * as F from "./builder/furniture.js";
+import * as S from "./builder/stairs.js";
 // noVNC of the editor through the gateway (same host and port as this page)
 const vnc = "novnc/vnc.html?autoconnect=1&reconnect=1&resize=remote&show_dot=1&path=novnc/websockify";
 document.getElementById("full").href = vnc;
@@ -336,6 +337,7 @@ document.getElementById("design").addEventListener("selection", (e) => {
   const r = s.kind === "room" && f.rooms.find((x) => x.name === s.name);
   document.getElementById("seltext").textContent = s.kind === "room" ? `${s.name} · ${+r.width.toFixed(2)} × ${+r.depth.toFixed(2)} m`
     : s.kind === "piece" ? `${F.spec(s.type).es} (${s.id}) en ${s.room} · arrástralo · R gira`
+    : s.kind === "stair" ? `${S.NAMES[s.type][1]} (${s.id}) en ${s.room} · arrástrala · R gira`
     : s.kind === "wall" ? `pared ${s.id} · arrástrala para moverla` : `${s.kind === "window" ? "ventana" : "puerta"} en ${s.wall} · arrástrala por la pared`;
   document.getElementById("seldel").style.display = s.kind === "wall" ? "none" : "";
   if (s.kind === "room" && builder.cutaway) {  // the palette of the room: its kind, its pieces, Amueblar
@@ -361,6 +363,27 @@ document.getElementById("design").addEventListener("selection", (e) => {
     furnish.onclick = () => builder.furnish(s.name, s.level);
     extra.append(select, pal, furnish);
     if (info && info.missing.length) extra.append(` no caben: ${info.missing.map((t) => F.spec(t).es).join(", ")}`);
+    if (builder.house.floors.some((x) => x.level === s.level + 1)) {  // a stair up to the next floor
+      const st = document.createElement("span");
+      st.className = "pal stairs";
+      for (const t of S.TYPES) {
+        const b = document.createElement("button");
+        b.textContent = "+ " + S.NAMES[t][1];
+        b.dataset.stair = t;
+        b.title = "una escalera hasta la planta de arriba (con su hueco); el servidor la pone donde cabe";
+        b.onclick = () => builder.addStair(t, s.name, s.level);
+        st.append(b);
+      }
+      extra.append(st);
+    }
+  }
+  if (s.kind === "stair") {  // its type
+    const select = document.createElement("select");
+    select.id = "stairtype";
+    select.title = "el tipo de escalera (en su sitio si cabe; si no, donde quepa en la habitación)";
+    select.innerHTML = S.TYPES.map((t) => `<option value="${t}"${t === s.type ? " selected" : ""}>${S.NAMES[t][1]}</option>`).join("");
+    select.onchange = () => builder.setStairType(s.id, select.value);
+    extra.append(select);
   }
 });
 document.getElementById("seldel").onclick = () => builder.remove();

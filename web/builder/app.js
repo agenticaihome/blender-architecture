@@ -16,12 +16,16 @@
 // move it (snapped to a 5 cm grid and onto the walls, red where it does not fit, into another room
 // too), R turns it, Delete removes it - with its group (a bed with its nightstands); a room's
 // palette adds pieces; "Amueblar" = auto_furnish.
+// Stairs (stairs.js): the palette of a room adds one (recta, en L, en U, de caracol: add_stair, the
+// server puts it where it fits); drag a stair to move it (5 cm steps, into another room of its floor
+// too; red where it does not fit), R turns it, Delete removes it; the floor above shows its opening.
 
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import * as M from "./model.js";
 import { CUT, boxEdges, buildHouse } from "./mesh.js";
 import * as F from "./furniture.js";
+import * as S from "./stairs.js";
 import { NATURE, materials, restyle, sky } from "./textures.js";
 
 const POLL_MS = 1500;
@@ -324,6 +328,11 @@ export class Builder {
       if (piece && (!hit || piece.t <= hit.t + 1e-6)) {
         return { kind: "piece", t: piece.t, piece: piece.piece, point: [o[0] + d[0] * piece.t, o[1] + d[1] * piece.t, o[2] + d[2] * piece.t] };
       }
+      // the stairs of that floor (or of every floor)
+      const stair = S.pickStair(S.placed(this.house).filter((pl) => one === null || pl.stair.from_level === one), o, d, M.rayBox);
+      if (stair && (!hit || stair.t <= hit.t + 1e-6)) {
+        return { kind: "stair", t: stair.t, stair: stair.stair, point: [o[0] + d[0] * stair.t, o[1] + d[1] * stair.t, o[2] + d[2] * stair.t] };
+      }
     }
     return hit;
   }
@@ -390,6 +399,7 @@ export class Builder {
     else if (hit.kind === "roof") this.drag.mode = "pitch";
     else if (hit.kind === "room") this.drag.mode = "room";
     else if (hit.kind === "piece") { this.drag.mode = "piece"; this.drag.rotation = hit.piece.rotation; }
+    else if (hit.kind === "stair") { this.drag.mode = "stair"; this.drag.rotation = hit.stair.rotation || 0; }
     this.drag.z = z;  // (a piece: the plane of the point it was grabbed by)
     this.drag.start = hit.kind === "ground" ? hit.point : this.onPlane(e, z) || hit.point;
   }
@@ -405,6 +415,8 @@ export class Builder {
     let result = null;
     if (drag.mode === "piece" && p) {
       result = this.movePiece(drag.hit.piece, drag.hit.piece.x + p[0] - drag.start[0], drag.hit.piece.y + p[1] - drag.start[1], drag.rotation, drag.turned);
+    } else if (drag.mode === "stair" && p) {
+      result = this.moveStair(drag.hit.stair, p[0] - drag.start[0], p[1] - drag.start[1], drag.rotation);
     } else if (drag.mode === "cut" && p) {
       const end = M.snapCorner(drag.start, p, this.house, this.level, e.shiftKey);
       result = M.cutRoom(this.house, drag.start, end.p, this.level);
@@ -467,7 +479,7 @@ export class Builder {
     }
     // drawing or moving rooms and walls: no roof, the walls rise under the mouse
     if (result.pieces) this.pendingPreview = { house: this.house, env: this.env, roof: false, pieces: result.pieces };
-    else if (result.preview) this.pendingPreview = { house: result.preview, env: this.env, roof: !["draw", "wall", "room"].includes(drag.mode) };
+    else if (result.preview) this.pendingPreview = { house: result.preview, env: this.env, roof: !["draw", "wall", "room", "stair"].includes(drag.mode) };
     this.showLabel(result.text ? (result.problem ? `${result.text} · ${result.problem}` : result.text) : result.problem, result.at, !!result.problem);
     this.guide(result);
   }
@@ -492,7 +504,42 @@ export class Builder {
     const r = f && f.rooms.find((r) => (r.points ? M.inside(r.points, x, y)
                                                 : x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.depth));
     if (!r) return null;
-    return { floor: f, room: r, plan: F.planRoom(f, r, M.deriveWalls(f, M.baseZ(this.house, level))) };
+    const plan = F.planRoom(f, r, M.deriveWalls(f, M.baseZ(this.house, level)));
+    plan.blocked = S.zones(this.house, level, r.name);  // the stairs here and the openings in this floor
+    return { floor: f, room: r, plan };
+  }
+
+  // Drag a stair by (dx, dy) and/or turn it: its centre on a 5 cm grid of its room (or of the room of
+  // its floor it is dragged into), checked (stairs.js problem: the rules of the server); the command:
+  // move_stair (with room when it changes rooms). The preview: the house with the stair moved (its
+  // opening upstairs moves with it).
+  moveStair(stair, dx, dy, rotation) {
+    const f = M.floorAt(this.house, stair.from_level), room = f.rooms.find((r) => r.name === stair.room);
+    const wx = room.x + stair.x + dx, wy = room.y + stair.y + dy;
+    const at = this.roomAt(stair.from_level, wx, wy) || { room };
+    const snap = (v) => Math.round(v / 0.05) * 0.05;
+    const x = Math.round(snap(wx - at.room.x) * 1000) / 1000, y = Math.round(snap(wy - at.room.y) * 1000) / 1000;
+    const rot = F.rotation(rotation);
+    if (at.room.name === stair.room && Math.abs(x - stair.x) < 1e-6 && Math.abs(y - stair.y) < 1e-6 && rot === (stair.rotation || 0)) return { idle: true };
+    const preview = M.clone(this.house);
+    const moved = preview.stairs.find((s) => s.id === stair.id);
+    Object.assign(moved, { x, y, rotation: rot, room: at.room.name });
+    const problem = S.problem(preview, moved);
+    const command = { action: "move_stair", item: stair.id, x, y, rotation: rot };
+    if (at.room.name !== stair.room) command.room = at.room.name;
+    const z = M.baseZ(this.house, stair.from_level) + M.floorAt(this.house, stair.from_level).height + 0.4;
+    return { commands: [command], preview, problem: problem && problem.replace(/^it /, ""),
+             text: `${S.NAMES[stair.type][1]} · ${at.room.name} ${M.g(x)}, ${M.g(y)} m${rot ? ` · ${M.g(rot)}°` : ""}`,
+             at: [at.room.x + x, at.room.y + y, z] };
+  }
+
+  // A stair from the palette of a room: the server puts it where it fits best.
+  addStair(type, room, level = this.level) {
+    return this.commit([{ action: "add_stair", type, room, level }], { what: "stair " + type });
+  }
+
+  setStairType(id, type) {
+    return this.commit([{ action: "set_stair_type", item: id, type }], { what: "stair " + type });
   }
 
   // Drag a piece of furniture to (x, y): snapped (grid, walls), turned to the wall it is against
@@ -538,6 +585,12 @@ export class Builder {
 
   // R: turn the piece being dragged (preview), or the selected piece (a change), 90 degrees.
   async rotate() {
+    if (this.drag && this.drag.mode === "stair") {
+      this.drag.rotation = F.rotation(this.drag.rotation + 90);
+      if (this.drag.last) this.move(this.drag.last);
+      else { this.drag.moved = true; this.drag.result = this.moveStair(this.drag.hit.stair, 0, 0, this.drag.rotation); }
+      return;
+    }
     if (this.drag && this.drag.mode === "piece") {
       this.drag.rotation = F.rotation(this.drag.rotation + 90);
       this.drag.turned = true;
@@ -545,6 +598,11 @@ export class Builder {
       return;
     }
     const sel = this.selection;
+    if (sel && sel.kind === "stair" && !this.busy) {
+      const stair = (this.house.stairs || []).find((s) => s.id === sel.id);
+      if (stair) await this.commit([{ action: "move_stair", item: stair.id, rotation: F.rotation((stair.rotation || 0) + 90) }], { what: "turn " + stair.id });
+      return;
+    }
     if (!sel || sel.kind !== "piece" || this.busy) return;
     const piece = this.pieces.find((p) => p.id === sel.id && p.room === sel.room);
     if (!piece) return;
@@ -643,6 +701,7 @@ export class Builder {
     }
     if (hit.kind === "ground" || hit.kind === "roof") return this.select(null);
     if (hit.kind === "piece") return this.select({ kind: "piece", id: hit.piece.id, room: hit.piece.room, level: hit.piece.level, type: hit.piece.type });
+    if (hit.kind === "stair") return this.select({ kind: "stair", id: hit.stair.id, room: hit.stair.room, level: hit.stair.from_level, type: hit.stair.type });
     if (hit.kind === "room") return this.select({ kind: "room", name: hit.room.name, level: hit.level });
     if (hit.kind === "wall") return this.select({ kind: "wall", id: hit.wall.id, level: hit.wall.level });
     return this.select({ kind: hit.kind, wall: hit.wall.id, position: hit.opening.position, level: hit.wall.level });
@@ -745,6 +804,10 @@ export class Builder {
     if (!f) return null;
     if (sel.kind === "room") return f.rooms.some((r) => r.name === sel.name) ? sel : null;
     if (sel.kind === "piece") return this.pieces.some((p) => p.id === sel.id && p.room === sel.room) ? sel : null;
+    if (sel.kind === "stair") {
+      const s = (this.house.stairs || []).find((q) => q.id === sel.id);
+      return s ? { ...sel, room: s.room, type: s.type, level: s.from_level } : null;
+    }
     const walls = M.deriveWalls(f, M.baseZ(this.house, f.level));
     if (sel.kind === "wall") return walls.some((w) => w.id === sel.id) ? sel : null;
     const ops = f[sel.kind + "s"].filter((o) => o.wall === sel.wall);
@@ -772,6 +835,9 @@ export class Builder {
     } else if (sel.kind === "piece") {
       const p = this.pieces.find((q) => q.id === sel.id && q.room === sel.room);
       if (p) { const [a, b, c, d] = F.bbox(F.footprint(p)); box = [[a, b, p.z || 0], [c, d, (p.z || 0) + p.height]]; }
+    } else if (sel.kind === "stair") {
+      const pl = S.placed(this.house).find((q) => q.stair.id === sel.id);
+      if (pl) { const [a, b, c, d] = F.bbox(pl.parts.flat()); box = [[a, b, pl.z], [c, d, pl.z + pl.plan.rules.rise]]; }
     } else {
       const w = M.deriveWalls(f, z).find((x) => x.id === (sel.kind === "wall" ? sel.id : sel.wall));
       if (w) {
@@ -826,6 +892,12 @@ export class Builder {
   }
 
   async remove() {
+    if (this.selection && this.selection.kind === "stair") {
+      const sel = this.selection;
+      this.select(null);
+      await this.commit([{ action: "remove_stair", item: sel.id }], { what: "delete " + sel.id });
+      return;
+    }
     if (this.selection && this.selection.kind === "piece") {
       const sel = this.selection;
       this.select(null);
@@ -850,8 +922,9 @@ export class Builder {
   // What is under a point of the page (tests): {kind, ...} or null.
   pickAt(x, y) {
     const hit = this.pick({ clientX: x, clientY: y });
-    return hit && { kind: hit.kind, wall: hit.wall && hit.wall.id, room: hit.room ? hit.room.name : hit.piece && hit.piece.room,
-                    piece: hit.piece && hit.piece.id, point: hit.point };
+    return hit && { kind: hit.kind, wall: hit.wall && hit.wall.id,
+                    room: hit.room ? hit.room.name : hit.piece ? hit.piece.room : hit.stair && hit.stair.room,
+                    piece: hit.piece && hit.piece.id, stair: hit.stair && hit.stair.id, point: hit.point };
   }
 
   // The base of the floor being drawn on (0 = the ground).
