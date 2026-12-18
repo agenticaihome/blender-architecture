@@ -38,8 +38,10 @@ STYLE_COLORS = {
 }
 
 
-def build(mat, key: str = "WOOD", style: Optional[str] = None) -> None:
-    dark, light = STYLE_COLORS.get(style or "", {}).get(key) or WOOD_COLORS.get(key, WOOD_COLORS["WOOD"])
+def build(mat, key: str = "WOOD", style: Optional[str] = None, colors=None) -> None:
+    """``colors``: (dark, light) of this material (the furniture of a style), else the colours
+    of ``key`` in ``style``."""
+    dark, light = colors or STYLE_COLORS.get(style or "", {}).get(key) or WOOD_COLORS.get(key, WOOD_COLORS["WOOD"])
     g = nd.Graph(mat.node_tree)
     coords = g.out(g.node("ShaderNodeTexCoord"), "Object")
     attribute = lambda name: g.out(  # noqa: E731
