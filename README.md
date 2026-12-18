@@ -2200,6 +2200,8 @@ rectas/en L/en U/de caracol con hueco en el suelo superior. No están implementa
   otra habitación (un mueble solo sí). La distribución automática pone el grupo junto, como
   antes. Al cambiar la habitación de tamaño (`fit`) cada mueble se ajusta por separado.
 
+  ![arrastrando la cama: sus dos mesitas van con ella («cama + 2»)](docs/preview_furniture_group.png)
+
   ![un despacho con una pared inclinada: escritorio, sillón y estantería de espaldas a ella](docs/preview_interior_polygon.png)
 
 Herramientas (MCP y órdenes estructuradas): `set_room_kind`, `auto_furnish` (`room` o toda la
