@@ -337,6 +337,9 @@ class RoomPlan:
     pieces: List[Piece] = field(default_factory=list)
     missing: List[str] = field(default_factory=list)
     auto: bool = True
+    #: (zone, stair id): a stair standing here and the free space in front of its first step,
+    #: an opening in this floor and the free space where its stair arrives (model/stairs.zones)
+    blocked: List[Tuple[Shape, str]] = field(default_factory=list)
 
     @property
     def name(self) -> str:
@@ -432,6 +435,11 @@ class RoomPlan:
         for rect, sill, _, _ in self.windows:
             if p.height > sill + 0.01 and overlap(foot, rect):
                 return "it would stand in front of a window"
+        for zone, _ in self.blocked:
+            if overlap(foot, zone):
+                return "it would be in the way of the stairs"
+            if any(overlap(c, zone) for c in p.clearance()):
+                return "the stairs are in its free space"
         skip = set(skip)
         for q in self.pieces:
             if q.id == p.id or q.id in skip:
@@ -565,8 +573,17 @@ def plan_polygon(house, floor, room, walls) -> RoomPlan:
 
 
 def plan_room(house, floor, room, walls=None) -> RoomPlan:
-    """The inside of a room (between the inner faces of its walls), its sides, door swings and
-    window fronts, with no pieces yet."""
+    """The inside of a room (between the inner faces of its walls), its sides, door swings,
+    window fronts and the stairs it keeps clear of, with no pieces yet."""
+    plan = _plan_room(house, floor, room, walls)
+    if getattr(house, "stairs", None):
+        from ..model import stairs  # (stairs imports this module)
+
+        plan.blocked = stairs.zones(house, floor.level, room.name)
+    return plan
+
+
+def _plan_room(house, floor, room, walls=None) -> RoomPlan:
     walls = walls if walls is not None else floor.walls(base_z=house.base_z(floor.level))
     if getattr(room, "shape", None) is not None:
         return plan_polygon(house, floor, room, walls)

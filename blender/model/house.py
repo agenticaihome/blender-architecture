@@ -29,6 +29,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import construction as _construction
 from . import geom2d as _geom
+from . import stairs as _stairs
+from .stairs import Stair
 from ..interior import catalogue as _catalogue
 from .construction import Construction, Site
 
@@ -1035,6 +1037,9 @@ class House:
     #: The interior layer (blender/interior/): furniture in the rooms, the automatic layout of
     #: each room's kind unless the room has its own list. False: empty rooms.
     furnished: bool = False
+    #: Stairs from a room of one floor up to the next (blender/model/stairs.py); the floor above
+    #: gets an opening over each one. Only in the JSON when there are some.
+    stairs: List[Stair] = field(default_factory=list)
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -1211,6 +1216,14 @@ class House:
                             f"overlapping openings on wall '{wall_id}'"
                         )
 
+        # the stairs: inside their room, their opening inside a room of the floor above
+        try:
+            _stairs.check(self)
+        except ValidationError:
+            raise
+        except ValueError as error:
+            raise ValidationError(str(error)) from None
+
     def is_valid(self) -> bool:
         try:
             self.validate()
@@ -1262,6 +1275,8 @@ class House:
             data["construction"] = self.construction.to_dict()
         if self.site is not None:
             data["site"] = self.site.to_dict()
+        if self.stairs:
+            data["stairs"] = [stair.to_dict() for stair in self.stairs]
         return data
 
     @classmethod
@@ -1295,6 +1310,7 @@ class House:
         try:
             built = Construction.from_dict(data["construction"]) if data.get("construction") else None
             site = Site.from_dict(data["site"]) if data.get("site") else None
+            stairs = [Stair.from_dict(item) for item in data.get("stairs") or []]
         except (TypeError, ValueError) as error:
             raise ValidationError(str(error)) from None
         house = cls(
@@ -1312,6 +1328,7 @@ class House:
             construction=built,
             site=site,
             furnished=bool(head.get("furnished", False)),
+            stairs=stairs,
         )
         if house.terrain.trees is not None:
             house.tree_count = len(house.terrain.trees)
