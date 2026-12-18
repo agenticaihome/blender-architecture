@@ -329,3 +329,61 @@ def test_render_of_the_interior():
     u = understand("render del interior", ES)
     assert u.render == "normal" and u.interior and u.to_dict()["other"]["interior"] is True
     assert not understand("render", EN).interior
+
+
+# -- stairs (blender/model/stairs.py) -----------------------------------------------------------------
+
+
+def two_storey():
+    """The cottage with a floor above (a copy of the ground floor)."""
+    from blender.model import edits
+
+    h = house()
+    edits.set_floors(h, 2)
+    edits.snap(h)
+    return h
+
+
+@pytest.mark.parametrize("text, lang, expected", [
+    ("añade una escalera de caracol en el salón", ES, [{"action": "add_stair", "room": "salon", "type": "spiral"}]),
+    ("pon una escalera en L en la cocina", ES, [{"action": "add_stair", "room": "cocina", "type": "L"}]),
+    ("añade una escalera en U", ES, [{"action": "add_stair", "type": "U"}]),
+    ("añade una escalera", ES, [{"action": "add_stair", "type": "straight"}]),
+    ("add a spiral staircase in the living room", EN, [{"action": "add_stair", "room": "salon", "type": "spiral"}]),
+    ("add a straight stair", EN, [{"action": "add_stair", "type": "straight"}]),
+])
+def test_add_a_stair(text, lang, expected):
+    h = two_storey()
+    u = understand(text, lang, h=h)
+    assert u.question is None, u.question
+    assert u.commands == expected
+    done, _ = cmds.execute(h, u.commands, EXAMPLES)
+    assert len(done.stairs) == 1 and done.stairs[0].type == expected[0]["type"]
+
+
+@pytest.mark.parametrize("text, lang, expected", [
+    ("cambia la escalera a una en U", ES, [{"action": "set_stair_type", "type": "U"}]),
+    ("haz la escalera de caracol", ES, [{"action": "set_stair_type", "type": "spiral"}]),
+    ("la escalera es recta", ES, [{"action": "set_stair_type", "type": "straight"}]),
+    ("change the stairs to a spiral", EN, [{"action": "set_stair_type", "type": "spiral"}]),
+    ("quita la escalera", ES, [{"action": "remove_stair"}]),
+    ("remove the stairs", EN, [{"action": "remove_stair"}]),
+    ("mueve la escalera 50 cm al oeste", ES, [{"action": "move_stair", "dx": -0.5, "dy": 0}]),
+])
+def test_change_move_or_remove_the_stair(text, lang, expected):
+    from blender.model import edits
+
+    h = two_storey()
+    edits.add_stair(h, type="L", room="salon")
+    u = understand(text, lang, h=h)
+    assert u.question is None, u.question
+    assert u.commands == expected
+
+
+def test_turn_the_stair_from_its_rotation():
+    from blender.model import edits
+
+    h = two_storey()
+    edits.add_stair(h, type="spiral", room="salon")
+    u = understand("gira la escalera", ES, h=h)
+    assert u.commands == [{"action": "move_stair", "rotation": (h.stairs[0].rotation + 90) % 360}]
