@@ -8,7 +8,7 @@ input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 
 from blender.interior import catalogue
 from blender.interior import edits as interior_edits
-from blender.model import construction, edits
+from blender.model import construction, edits, stairs
 from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
@@ -59,6 +59,11 @@ HOUSE_OUT = {"type": "object", "properties": {
                                                   "(the automatic layout) or its own list, the "
                                                   "pieces (id, type, centre x / y in the house, "
                                                   "rotation, size) and what did not fit."},
+    "stairs": {"type": "array", "items": {"type": "object"},
+               "description": "The stairs where they stand (blender/model/stairs.py): id, type, "
+                              "room, levels, the room of the floor above their opening is in, "
+                              "their rules (risers, riser, going, 2R+T...), footprint, free "
+                              "space and opening (world x, y) and its area."},
     "render": {"type": "object", "description": "With render: quality, seconds and files."}},
     "required": ["summary", "house", "walls"]}
 FILES_OUT = {"type": "object", "properties": {
@@ -508,6 +513,42 @@ MODEL_TOOLS = [
           "Take a piece away (item: its id, or its type: the last of that type in the room), "
           "with its group (a bed's nightstands, a sofa's coffee table and armchairs).",
           {"item": ITEM, "room": ROOM, "level": LEVEL}, ["item"]),
+    # the stairs (blender/model/stairs.py): from a room of one floor up to the next; the floor
+    # above gets an opening (with a guard rail) over every tread with less than 2 m headroom.
+    _tool("add_stair", "Add a stair",
+          "A stair from a room up to the next floor: straight, L (a landing, turning left), U "
+          "(a landing, back beside the first flight) or spiral (around a column). Its steps "
+          "follow the floor height by building-code rules (risers <= 0.19 m, treads >= 0.25 m, "
+          "2R + T = 0.63 m, 2 m headroom; a spiral: risers <= 0.22 m, treads >= 0.20 m on the "
+          "walk line). At x, y (its centre, metres from the room's south-west corner; rotation: "
+          "0 = the first flight climbs north) or, without them, where it fits best (against "
+          "the walls, away from the doors). Without a room: a hall, a living room or the "
+          "largest room of the floor (level, default the ground floor). It must fit: inside "
+          "the room, clear of the door swings, the other stairs and the furniture placed by "
+          "hand, with free space in front of its first step; its opening must be inside one "
+          "room of the floor above (it never cuts a wall). The automatic furniture moves away.",
+          {"type": {"type": "string", "enum": list(stairs.TYPES), "default": "straight"},
+           "room": ROOM, "level": dict(LEVEL, description="The floor it starts on."),
+           "x": NUMBER, "y": NUMBER, "rotation": ROTATION,
+           "width": dict(NUMBER, description="Clear width of the flights (of the treads of a "
+                                             "spiral), %g to %g m (default 0.9; spiral 0.8)."
+                         % (stairs.MIN_WIDTH, stairs.MAX_WIDTH))}),
+    _tool("move_stair", "Move a stair",
+          "Move a stair (item: its id, as stair or stair_2; without it: the only stair) to x, y "
+          "in its room or by dx, dy metres, and/or turn it (rotation in degrees); room: into "
+          "another room of the same floor (where it fits best without x, y). Its opening "
+          "moves with it. It must fit there, or nothing moves.",
+          {"item": dict(ITEM, description="The stair: its id (see house.stairs)."), "room": ROOM,
+           "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER, "rotation": ROTATION}),
+    _tool("remove_stair", "Remove a stair",
+          "Take a stair away (item: its id; without it: the only stair); its opening closes.",
+          {"item": dict(ITEM, description="The stair: its id (see house.stairs).")}),
+    _tool("set_stair_type", "Change the type of a stair",
+          "Make a stair straight, L, U or spiral (and/or another width): in the same place if "
+          "it fits there, else where it fits best in its room.",
+          {"type": {"type": "string", "enum": list(stairs.TYPES)},
+           "item": dict(ITEM, description="The stair: its id (see house.stairs)."),
+           "width": NUMBER}, ["type"]),
 ]
 _at = [t["name"] for t in TOOLS].index("create_house") + 1
 TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house
