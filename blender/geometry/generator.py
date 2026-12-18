@@ -30,6 +30,7 @@ from ..environment import terrain as terrain_mod
 from ..environment import vegetation as vegetation_mod
 from ..animation import timeline
 from ..materials import palette
+from ..model import stairs as stairs_model
 from . import common, door, roof as roof_mod, room as room_mod, wall as wall_mod
 
 SCENE_KEY = "aig_house"
@@ -86,6 +87,7 @@ def generate_house(
         "roof": [],
         "openings": [],
         "furniture": [],
+        "stairs": [],
         "environment": [],
     }
 
@@ -100,7 +102,8 @@ def generate_house(
         # the construction animation finds each element by its target (animation/timeline.py)
         index = {id(op): i for i, op in enumerate(storey.openings)}
 
-        slabs = room_mod.build_floor_slabs(storey, base_z=base_z, coll=floors_coll)
+        slabs = room_mod.build_floor_slabs(storey, base_z=base_z, coll=floors_coll,
+                                           holes=stairs_model.holes(house, storey.level))
         tag(slabs, timeline.floor_target(storey.level), storey.level)
         created["floors"].extend(slabs)
 
@@ -151,6 +154,13 @@ def generate_house(
     for obj in furniture_mod.build_furniture(house):
         tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
         created["furniture"].append(obj)
+
+    # the stairs (blender/model/stairs.py): they appear with the floor they start on
+    from . import stairs as stairs_mod
+
+    for obj in stairs_mod.build_stairs(house):
+        tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
+        created["stairs"].append(obj)
 
     if environment:
         created["environment"].extend(build_environment(house, scene))
