@@ -48,13 +48,13 @@ from app import commands, intents, tools  # noqa: E402
 from blender import live  # noqa: E402
 from blender.environment import layout  # noqa: E402  (pure Python: where the path and trees are)
 from blender.interior import layout as interior  # noqa: E402  (pure Python: where the furniture is)
-from blender.model import roofs  # noqa: E402  (pure Python: the roof of any plan)
+from blender.model import roofs, stairs  # noqa: E402  (pure Python: the roof of any plan, the stairs)
 from blender.model import House, construction, edits  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
@@ -295,13 +295,16 @@ class HouseSession:
             # the roof of any plan (straight skeleton, blender/model/roofs.py): the view draws
             # these faces instead of computing a roof itself
             "roof": roofs.geometry(self.house).to_dict()},
-            interior=interior.furnish(self.house).to_dict())
+            interior=interior.furnish(self.house).to_dict(),
+            stairs=[p.to_dict() for p in stairs.placed(self.house)])
         return data
 
     def state(self, changes=None):
         data = {"summary": self.summary(), "house": self.house.to_dict(),
                 "walls": edits.walls(self.house), "history": self.history.state(),
                 "interior": interior.furnish(self.house).to_dict()}
+        if self.house.stairs:
+            data["stairs"] = [p.to_dict() for p in stairs.placed(self.house)]
         if changes is not None:
             data["changes"] = changes
         return data
