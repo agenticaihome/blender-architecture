@@ -31,7 +31,9 @@ CHANGES = {
     "style": {"type": "string", "enum": ["cottage", "medieval", "modern", "fantasy"],
               "description": "cottage / medieval: stone; modern: plaster, plain windows; fantasy: "
                              "pastel render, blue tiles, red door, teal frames, a steep roof "
-                             "(at least 50 degrees)."},
+                             "(at least 50 degrees). The furniture follows the style (medieval: "
+                             "dark oak, benches at the table; modern: white lacquer, slim metal legs; "
+                             "fantasy: its palette); same sizes, same layout, one undo step."},
     "stone_walls": {"type": "boolean"},
     "trees": {"type": "integer", "description": "Trees around the house (0 to 60)."},
     "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},

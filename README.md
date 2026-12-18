@@ -2135,11 +2135,11 @@ activa explícitamente. #22 se fusionó el 2026-12-16 y ya no es un bloqueo para
 Esta etapa incorpora el punto 5: luz y acústica usan `room.kind` cuando está indicado y
 solo recurren al nombre si falta. Conserva las fórmulas, los límites y la clasificación
 previos de cada estudio; no cambia las casas sin `kind` ni añade muebles por defecto.
-Pendientes para PRs separados, sin bloquear #23: **estilo** de los muebles según la casa
-(medieval: madera oscura y bancos; moderna: lacado blanco; fantasía: su paleta), **escaleras**
-rectas/en L/en U/de caracol con hueco en el suelo superior. No están implementados aquí. El
-**movimiento de grupos** (punto 6: la cama con sus mesitas) va en su propia rama
-`furniture-groups`, encima de #23 (ver *Grupos* abajo).
+Pendientes para PRs separados, sin bloquear #23: **escaleras** rectas/en L/en U/de caracol
+con hueco en el suelo superior (no implementadas aquí). El **movimiento de grupos** (punto 6:
+la cama con sus mesitas) va en su propia rama `furniture-groups`, encima de #23 (ver *Grupos*
+abajo), y el **estilo de los muebles** según la casa (punto 2) en `furniture-styles`, encima
+de esa (ver *Estilo de los muebles* abajo).
 
 * **Tipo de habitación** (`rooms[].kind`): `living`, `kitchen`, `dining`, `bedroom`,
   `bathroom`, `hall`, `garage`, `office`, `storage`, `porch` u `other` (sin muebles). Sin
@@ -2201,6 +2201,33 @@ rectas/en L/en U/de caracol con hueco en el suelo superior. No están implementa
   antes. Al cambiar la habitación de tamaño (`fit`) cada mueble se ajusta por separado.
 
   ![arrastrando la cama: sus dos mesitas van con ella («cama + 2»)](docs/preview_furniture_group.png)
+
+* **Estilo de los muebles** (`house.style`, decisión 2 de #23): los muebles se visten con el
+  estilo de la casa, en Blender y en la vista 3D por igual (`shapes.boxes(tipo, w, d, h,
+  estilo)` ↔ `furniture.js` `boxes`, el mismo test de `furniture.json`, ahora con los cuatro
+  estilos). Nada más en el modelo: el estilo no se guarda en cada mueble, se lee de la casa al
+  construir; cambiar el estilo (`modify_house style`, los botones de la vista) es **una sola
+  orden y un solo paso de deshacer**, y los muebles (automáticos o puestos a mano) cambian con
+  ella.
+
+  | estilo | materiales | formas |
+  | --- | --- | --- |
+  | `cottage` | los de siempre: roble claro, tela azul gris, lino | las de siempre |
+  | `medieval` | roble oscuro, roble negro, lana roja, piel, lino crudo, hierro, losa de piedra | **bancos** en vez de sillas a los dos lados de la mesa de comedor, sobre caballetes; taburete en el escritorio; mesas, mesitas y bancos sobre dos tablas macizas; cabecero alto entre dos postes y pie de cama; sofá y sillón = escaño de madera con cojín; flejes de hierro en el armario |
+  | `modern` | **lacado blanco** (con brillo), grafito, fieltro gris, acero cepillado, cuarzo blanco | patas finas de metal (mesas, sofá, sillas, mesitas, bancos); sillas más finas; cama de plataforma sobre zócalo con cabecero tapizado bajo; armario y mesitas sin tiradores |
+  | `fantasy` | su paleta: miel, ciruela (el entramado), terciopelo verde azulado (los marcos), oro, rosa, latón, verde mar | patas gruesas; cabecero escalonado como un arco; sillas con cresta; cojín corrido en el respaldo del sofá |
+
+  Un estilo **no cambia el tamaño** de ningún mueble: sus cajas caben siempre en las del
+  cottage (ancho, fondo y alto; lo comprueban los tests), así que la distribución de cada tipo
+  de habitación es la misma en los cuatro estilos y no hace falta volver a encajar nada. El
+  único cambio de «tipo» (los bancos de la mesa medieval) está dentro de la propia mesa de
+  comedor, en la franja de sus sillas. Un estilo desconocido se viste de cottage. Los
+  materiales de un estilo son `<estilo>_<clave>` (`medieval_wood`…, `shapes.MATERIALS`, con
+  `FINISH` = brillo/metal propios); en Blender son `AIG_FURNITURE_<clave>`: el sombreador de
+  madera en el color del estilo (claves `FURNITURE`, `FRAME`) o uno liso. Cada objeto lleva
+  `aig_style`, y el `ping` del editor en vivo dice `scene.furniture_style`.
+
+  ![los cuatro estilos: el mismo comedor y dormitorio en cottage, medieval, moderno y fantasía](docs/preview_furniture_styles.png)
 
   ![un despacho con una pared inclinada: escritorio, sillón y estantería de espaldas a ella](docs/preview_interior_polygon.png)
 
