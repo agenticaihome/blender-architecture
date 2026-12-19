@@ -31,12 +31,20 @@ piece with its back on an edge takes the angle of that edge (any rotation: its f
 then a turned rectangle, a list of 4 corners), and "inside", "overlap", door swings and window
 fronts work on those polygons (an L room: a piece may not cross its inner corner). The rules
 are the same; "the opposite side" of an edge is the one that faces it most.
+
+Groups: a piece and the pieces that go with it (``Piece.parent``: a nightstand's bed, a coffee
+table's sofa, an armchair's coffee table) move together. ``group`` is a piece and every piece
+whose parent is it, and theirs (a sofa: its coffee table and the table's armchairs);
+``moved_group`` moves that group rigidly (the others keep their place and angle relative to
+it, turned around its centre) and ``group_problem`` checks the whole group (each piece where it
+goes; the pieces of the group are not in each other's way). A piece moved on its own stays in
+its parent's group while it is still near it (``stays_with``: within ``GROUP_REACH``).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import catalogue as cat
@@ -56,6 +64,9 @@ STEP = 0.05
 WINDOW_DEPTH = 0.6
 #: The swing of a door reaches its width (+ this) into the room, and this past each side.
 DOOR_MARGIN = 0.1
+#: A piece moved on its own stays in its parent's group while its footprint is this near the
+#: parent's (the automatic layout puts a coffee table 0.45 m in front of its sofa).
+GROUP_REACH = 0.6
 EPS = 1e-6
 #: The pieces of a kitchen run: they may stand in each other's free space (an L corner).
 RUN = ("counter", "sink", "stove", "fridge")
@@ -928,6 +939,66 @@ def explicit(plan: RoomPlan) -> RoomPlan:
                                  _r(float(room.y) + float(f.y)), cat.rotation(f.rotation), w, d, h,
                                  plan.base, False, f.parent or ""))
     return plan
+
+
+# ---------------------------------------------------------------------------
+# groups: a piece and the pieces that go with it (web/builder/furniture.js has the same)
+# ---------------------------------------------------------------------------
+
+
+def group(pieces: Sequence[Piece], piece_id: str) -> List[Piece]:
+    """The piece ``piece_id`` of ``pieces`` (the pieces of one room) and the pieces that go with
+    it: those whose parent is it, and theirs. The piece first, then the others in the order of
+    ``pieces``. A loop of parents (a hand-edited JSON) ends where it comes back."""
+    head = next((p for p in pieces if p.id == piece_id), None)
+    if head is None:
+        return []
+    ids, todo = {head.id}, [head.id]
+    while todo:
+        parent = todo.pop()
+        for p in pieces:
+            if p.parent and p.parent == parent and p.id not in ids:
+                ids.add(p.id)
+                todo.append(p.id)
+    return [head] + [p for p in pieces if p.id in ids and p.id != head.id]
+
+
+def moved_group(pieces: Sequence[Piece], piece: Piece, x: float, y: float, rotation) -> List[Piece]:
+    """The group of ``piece`` moved together: ``piece`` to (x, y) turned to ``rotation``; the
+    others keep their place and angle relative to it (turned around its new centre by the turn
+    of ``piece``). New Pieces (placed by hand), the moved piece first."""
+    rotation = cat.rotation(rotation)
+    by = cat.rotation(rotation - piece.rotation)
+    out = []
+    for q in group(pieces, piece.id):
+        if q.id == piece.id:
+            nx, ny, nr = x, y, rotation
+        else:
+            ox, oy = turn(q.x - piece.x, q.y - piece.y, by)
+            nx, ny, nr = x + ox, y + oy, cat.rotation(q.rotation + by)
+        out.append(replace(q, x=_r(nx), y=_r(ny), rotation=nr, auto=False))
+    return out
+
+
+def group_problem(plan: RoomPlan, moved: Sequence[Piece]) -> Optional[str]:
+    """Why a group moved together (``moved_group``) does not fit (None: it fits): every piece
+    of it must fit where it goes; the pieces of the group are not in each other's way (they
+    keep their places among themselves). All or nothing: the first problem."""
+    ids = [p.id for p in moved]
+    for i, p in enumerate(moved):
+        why = plan.problem(p, skip=ids)
+        if why:
+            return why if i == 0 else "its %s: %s" % (cat.name(p.type), why)
+    return None
+
+
+def stays_with(parent: Piece, child: Piece) -> bool:
+    """Is ``child`` (moved on its own) still near enough to ``parent`` to stay in its group:
+    its footprint within GROUP_REACH of the parent's."""
+    a = GROUP_REACH
+    zone = local_rect(parent.x, parent.y, parent.rotation, -parent.width / 2 - a, -parent.depth / 2 - a,
+                      parent.width / 2 + a, parent.depth / 2 + a)
+    return overlap(child.footprint(), zone)
 
 
 # ---------------------------------------------------------------------------

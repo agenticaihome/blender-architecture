@@ -113,12 +113,15 @@ def build_furniture():
                       for t, s in catalogue.TYPES.items()},
             "kind_types": {k: list(v) for k, v in catalogue.KIND_TYPES.items()},
             "materials": {k: v[1] for k, v in shapes.MATERIALS.items()},
+            "styles": list(shapes.STYLES), "finish": {k: list(v) for k, v in shapes.FINISH.items()},
             "boxes": {}, "houses": {}}
     for t, s in catalogue.TYPES.items():
         for label, size in (("", (s.width, s.depth, s.height)),
                             ("@big", (round(s.width * 1.3, 3), round(s.depth * 0.9, 3), round(s.height * 1.1, 3)))):
-            data["boxes"][t + label] = {"size": list(size), "boxes": [[m, list(a), list(b)] for m, a, b
-                                                                      in shapes.boxes(t, *size)]}
+            for style in shapes.STYLES:  # "bed@big" = cottage, "bed@big#medieval"...
+                key = t + label + ("" if style == "cottage" else "#" + style)
+                data["boxes"][key] = {"size": list(size), "boxes": [[m, list(a), list(b)] for m, a, b
+                                                                    in shapes.boxes(t, *size, style)]}
     for name, h in furnished().items():
         interior = layout.furnish(h)
         plans, probes = [], []
@@ -133,8 +136,31 @@ def build_furniture():
                                          p.auto, p.parent)
                     probes.append({"piece": moved.to_dict(), "problem": plan.problem(moved)})
         data["houses"][name] = {"house": h.to_dict(), "interior": interior.to_dict(), "plans": plans,
-                                "probes": probes}
+                                "probes": probes, "groups": group_probes(interior)}
     return data
+
+
+def group_probes(interior):
+    """Groups (layout.group / moved_group / group_problem / stays_with): every piece of a group
+    (a parent: moved with its group; a child: on its own, staying in the group or not) moved and
+    turned; web/tests/furniture.test.mjs checks furniture.js moveInRoom gives the same."""
+    out = []
+    for plan in interior.plans:
+        by = {p.id: p for p in plan.pieces}
+        for p in plan.pieces:
+            if len(layout.group(plan.pieces, p.id)) < 2 and p.parent not in by:
+                continue
+            for dx, dy, turn in ((0.3, 0, 0), (-1.2, 0.4, 0), (0, 0, 90), (0.2, -0.1, 180), (0, 0, 30),
+                                 (0, 1.5, 0)):
+                x, y = round(p.x + dx, 4), round(p.y + dy, 4)
+                rot = catalogue.rotation(p.rotation + turn)
+                moved = layout.moved_group(plan.pieces, p, x, y, rot)
+                parent = by.get(p.parent)
+                out.append({"room": plan.name, "level": plan.level, "id": p.id, "x": x, "y": y, "rotation": rot,
+                            "moved": [m.to_dict() for m in moved],
+                            "problem": layout.group_problem(plan, moved),
+                            "leaves": parent.id if parent and not layout.stays_with(parent, moved[0]) else None})
+    return out
 
 
 def main():

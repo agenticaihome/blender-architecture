@@ -55,7 +55,26 @@ export const KIND_NAMES = { living: "salón", kitchen: "cocina", dining: "comedo
 export const MATERIALS = {
   wood: "#a87a50", dark_wood: "#5d4532", fabric: "#7d8f9e", cushion: "#c9b48f", linen: "#ece6da", ceramic: "#f1efea",
   metal: "#9aa0a6", top: "#d9d3c7", dark: "#2b2d31", glass: "#a9cde0", paint: "#9c3b30", pot: "#b5653e", leaf: "#4f7a3a",
+  // the styles (shapes.py STYLE_MATERIALS)
+  medieval_wood: "#6e4a2c", medieval_dark_wood: "#3a281a", medieval_fabric: "#7b3328", medieval_cushion: "#9c8460",
+  medieval_linen: "#d8ccb4", medieval_metal: "#4b4b4d", medieval_top: "#8a8478",
+  modern_wood: "#f3f2ee", modern_dark_wood: "#2e3033", modern_fabric: "#8d9196", modern_cushion: "#d7d6d2",
+  modern_linen: "#f6f6f4", modern_metal: "#c9ccd0", modern_top: "#ececea",
+  fantasy_wood: "#a0663f", fantasy_dark_wood: "#5a3b56", fantasy_fabric: "#2f8079", fantasy_cushion: "#d9a441",
+  fantasy_linen: "#f2e1ee", fantasy_metal: "#c8a24a", fantasy_top: "#b9d3c9",
 };
+//: The styles of a house (shapes.py STYLES); any other: cottage.
+export const STYLES = ["cottage", "medieval", "modern", "fantasy"];
+//: [roughness, metalness] of the materials of a style that differ from their base (shapes.py FINISH)
+export const FINISH = {
+  modern_wood: [0.25, 0], modern_dark_wood: [0.3, 0], modern_top: [0.2, 0], medieval_metal: [0.6, 0.7], fantasy_metal: [0.3, 0.8],
+};
+export const styleOf = (style) => (STYLES.includes(style) ? style : "cottage");
+// The material of ``key`` in ``style``: ``<style>_<key>`` when the style has its own.
+export function material(key, style) {
+  const styled = style + "_" + key;
+  return styled in MATERIALS ? styled : key;
+}
 export const RUN = ["counter", "sink", "stove", "fridge"];
 export const SIDES = ["south", "east", "north", "west"];
 export const ROTATION = { south: 0, east: 90, north: 180, west: 270 };
@@ -73,7 +92,14 @@ export function spec(type) {
 
 // -- the boxes of a piece (blender/interior/shapes.py) ----------------------------------------------
 
-export function boxes(type, w, d, h) {
+// The boxes of a piece in a style (styleOf): the materials and the shapes of the style.
+export function boxes(type, w, d, h, style = "cottage") {
+  style = styleOf(style);
+  const out = shapeBoxes(type, w, d, h, style);
+  return style === "cottage" ? out : out.map(([m, a, b]) => [material(m, style), a, b]);
+}
+
+function shapeBoxes(type, w, d, h, style) {
   const out = [];
   const x0 = -w / 2, x1 = w / 2, y0 = -d / 2, y1 = d / 2;
   const box = (mat, a, b, c, p, q, r) => {
@@ -82,35 +108,81 @@ export function boxes(type, w, d, h) {
   const legs = (mat, a, b, p, q, top, s = 0.05) => {
     for (const x of [a, p - s]) for (const y of [b, q - s]) box(mat, x, y, 0, x + s, y + s, top);
   };
+  // what a top stands on: 4 legs (cottage), 2 solid ends (medieval), slim metal legs (modern), chunky legs (fantasy)
+  const support = (a, b, p, q, top, s = 0.05) => {
+    if (style === "medieval") {
+      const e = Math.min(0.06, (p - a) / 4);
+      box("dark_wood", a, b, 0, a + e, q, top);
+      box("dark_wood", p - e, b, 0, p, q, top);
+    } else if (style === "modern") legs("metal", a, b, p, q, top, Math.min(s, 0.03));
+    else if (style === "fantasy") legs("dark_wood", a, b, p, q, top, Math.min(s * 1.4, (p - a) / 3, (q - b) / 3));
+    else legs("dark_wood", a, b, p, q, top, s);
+  };
   const chair = (cx, cy, facing, mat = "wood") => {
     const s = 0.21;
-    legs(mat, cx - s, cy - s, cx + s, cy + s, 0.43, 0.04);
-    box(mat, cx - s, cy - s, 0.43, cx + s, cy + s, 0.47);
-    const back = cy - facing * s;
-    box(mat, cx - s, Math.min(back, back + facing * 0.05), 0.47, cx + s, Math.max(back, back + facing * 0.05), 0.9);
+    if (style === "medieval") {  // a stool
+      box(mat, cx - 0.17, cy - 0.17, 0.42, cx + 0.17, cy + 0.17, 0.46);
+      box("dark_wood", cx - 0.12, cy - 0.12, 0, cx + 0.12, cy + 0.12, 0.42);
+      return;
+    }
+    const modern = style === "modern", seat = modern ? 0.44 : 0.43;
+    legs(modern ? "metal" : mat, cx - s, cy - s, cx + s, cy + s, seat, modern ? 0.025 : 0.04);
+    box(mat, cx - s, cy - s, seat, cx + s, cy + s, 0.47);
+    const back = cy - facing * s, t = modern ? 0.025 : 0.05;
+    const top = { modern: 0.82, fantasy: 0.82 }[style] ?? 0.9;
+    box(mat, cx - s, Math.min(back, back + facing * t), 0.47, cx + s, Math.max(back, back + facing * t), top);
+    if (style === "fantasy") box(mat, cx - s * 0.55, Math.min(back, back + facing * t), top, cx + s * 0.55, Math.max(back, back + facing * t), top + 0.08);
+  };
+  const bench = (a, b, p, q, top = 0.45) => {
+    box("wood", a, b, top - 0.05, p, q, top);
+    const e = 0.06;
+    box("dark_wood", a + 0.06, b + 0.03, 0, a + 0.06 + e, q - 0.03, top - 0.05);
+    box("dark_wood", p - 0.06 - e, b + 0.03, 0, p - 0.06, q - 0.03, top - 0.05);
+  };
+  const headboard = () => {
+    const top = Math.max(h + 0.35, 0.95);
+    if (style === "medieval") {
+      const p = 0.08;
+      box("dark_wood", x0 + p, y0, 0, x1 - p, y0 + 0.06, top - 0.08);
+      for (const px of [x0, x1 - p]) box("dark_wood", px, y0, 0, px + p, y0 + p, top);
+      box("dark_wood", x0, y1 - 0.06, 0, x1, y1, h + 0.12);
+    } else if (style === "modern") box("fabric", x0, y0, 0.08, x1, y0 + 0.1, top - 0.1);
+    else if (style === "fantasy") {
+      box("dark_wood", x0, y0, 0, x1, y0 + 0.06, top - 0.3);
+      box("dark_wood", x0 + (x1 - x0) * 0.2, y0, top - 0.3, x1 - (x1 - x0) * 0.2, y0 + 0.06, top - 0.12);
+      box("fabric", x0 + (x1 - x0) * 0.38, y0, top - 0.12, x1 - (x1 - x0) * 0.38, y0 + 0.06, top);
+    } else box("dark_wood", x0, y0, 0, x1, y0 + 0.06, top);
   };
   if (type === "bed" || type === "bed_single") {
-    const frame = Math.min(0.3, h * 0.55);
-    box("wood", x0, y0, 0, x1, y1, frame);
+    let frame = Math.min(0.3, h * 0.55);
+    if (style === "modern") {
+      frame = Math.min(0.24, h * 0.45);
+      box("dark_wood", x0 + 0.08, y0 + 0.08, 0, x1 - 0.08, y1 - 0.08, 0.08);
+      box("wood", x0, y0, 0.08, x1, y1, frame);
+    } else box("wood", x0, y0, 0, x1, y1, frame);
     box("linen", x0 + 0.04, y0 + 0.06, frame, x1 - 0.04, y1 - 0.04, h - 0.04);
     box("fabric", x0 + 0.02, y0 + Math.min(0.62, d * 0.32), h - 0.12, x1 - 0.02, y1 - 0.02, h);
     const n = w >= 1.2 ? 2 : 1, pw = (w - 0.2 - 0.1 * (n - 1)) / n;
     for (let i = 0; i < n; i++) { const px = x0 + 0.1 + i * (pw + 0.1); box("cushion", px, y0 + 0.12, h - 0.04, px + pw, y0 + 0.5, h + 0.1); }
-    box("dark_wood", x0, y0, 0, x1, y0 + 0.06, Math.max(h + 0.35, 0.95));
+    headboard();
   } else if (type === "nightstand" || type === "sideboard") {
     box("wood", x0 + 0.02, y0, 0.08, x1 - 0.02, y1 - 0.02, h - 0.03);
-    legs("dark_wood", x0 + 0.02, y0, x1 - 0.02, y1 - 0.02, 0.08, 0.04);
+    support(x0 + 0.02, y0, x1 - 0.02, y1 - 0.02, 0.08, 0.04);
     box("dark_wood", x0, y0, h - 0.03, x1, y1, h);
-    box("metal", -0.06, y1 - 0.02, h - 0.16, 0.06, y1, h - 0.13);
+    if (style !== "modern") box("metal", -0.06, y1 - 0.02, h - 0.16, 0.06, y1, h - 0.13);
   } else if (type === "wardrobe") {
     box("wood", x0, y0, 0, x1, y1 - 0.02, h);
     box("dark_wood", x0 + 0.03, y1 - 0.02, 0.05, -0.005, y1, h - 0.05);
     box("dark_wood", 0.005, y1 - 0.02, 0.05, x1 - 0.03, y1, h - 0.05);
-    box("metal", -0.05, y1, h * 0.45, -0.03, y1 + 0.02, h * 0.6);
-    box("metal", 0.03, y1, h * 0.45, 0.05, y1 + 0.02, h * 0.6);
+    if (style === "modern") box("dark", x0 + 0.03, y1 - 0.021, h - 0.09, x1 - 0.03, y1 - 0.001, h - 0.06);
+    else {
+      box("metal", -0.05, y1, h * 0.45, -0.03, y1 + 0.02, h * 0.6);
+      box("metal", 0.03, y1, h * 0.45, 0.05, y1 + 0.02, h * 0.6);
+    }
+    if (style === "medieval") for (const z of [h * 0.2, h * 0.8]) box("metal", x0 + 0.05, y1, z, x1 - 0.05, y1 + 0.01, z + 0.05);
   } else if (type === "desk") {
     box("wood", x0, y0, h - 0.04, x1, y1, h);
-    legs("dark_wood", x0 + 0.02, y0 + 0.02, x1 - 0.02, y1 - 0.02, h - 0.04);
+    support(x0 + 0.02, y0 + 0.02, x1 - 0.02, y1 - 0.02, h - 0.04);
     box("wood", x1 - 0.42, y0 + 0.02, h - 0.2, x1 - 0.04, y1 - 0.04, h - 0.04);
     chair(0, y1 + 0.18, -1);
   } else if (type === "bookshelf" || type === "shelf") {
@@ -135,18 +207,31 @@ export function boxes(type, w, d, h) {
       }
     }
   } else if (type === "sofa" || type === "armchair") {
-    const arm = Math.min(0.18, w * 0.2);
-    box("dark_wood", x0 + 0.05, y0 + 0.05, 0, x1 - 0.05, y1 - 0.05, 0.1);
-    box("fabric", x0, y0, 0.1, x1, y1, 0.42);
-    box("fabric", x0, y0, 0.42, x1, y0 + 0.22, h);
-    box("fabric", x0, y0, 0.42, x0 + arm, y1, 0.62);
-    box("fabric", x1 - arm, y0, 0.42, x1, y1, 0.62);
+    let arm = Math.min(0.18, w * 0.2);
+    if (style === "medieval") {  // a wooden settle with cushions
+      arm = Math.min(0.08, w * 0.1);
+      box("wood", x0, y0, 0, x1, y1, 0.42);
+      box("wood", x0, y0, 0.42, x1, y0 + 0.08, h);
+      box("dark_wood", x0, y0, 0.42, x0 + arm, y1, 0.66);
+      box("dark_wood", x1 - arm, y0, 0.42, x1, y1, 0.66);
+      box("fabric", x0 + arm, y0 + 0.08, 0.42, x1 - arm, y0 + 0.2, h - 0.05);
+    } else {
+      if (style === "modern") {
+        arm = Math.min(0.1, w * 0.12);
+        legs("metal", x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06, 0.1, 0.03);
+      } else box("dark_wood", x0 + 0.05, y0 + 0.05, 0, x1 - 0.05, y1 - 0.05, 0.1);
+      box("fabric", x0, y0, 0.1, x1, y1, 0.42);
+      box("fabric", x0, y0, 0.42, x1, y0 + 0.22, h);
+      box("fabric", x0, y0, 0.42, x0 + arm, y1, 0.62);
+      box("fabric", x1 - arm, y0, 0.42, x1, y1, 0.62);
+      if (style === "fantasy") box("cushion", x0 + arm, y0 + 0.22, h - 0.12, x1 - arm, y0 + 0.36, h);
+    }
     const n = Math.max(1, nfloor((w - 2 * arm) / 0.62)), cw = (w - 2 * arm) / n;
     for (let i = 0; i < n; i++) { const cx = x0 + arm + i * cw; box("cushion", cx + 0.01, y0 + 0.22, 0.42, cx + cw - 0.01, y1 - 0.02, 0.5); }
   } else if (type === "coffee_table") {
     box("wood", x0, y0, h - 0.04, x1, y1, h);
-    legs("dark_wood", x0 + 0.03, y0 + 0.03, x1 - 0.03, y1 - 0.03, h - 0.04);
-    box("dark_wood", x0 + 0.05, y0 + 0.05, 0.1, x1 - 0.05, y1 - 0.05, 0.12);
+    support(x0 + 0.03, y0 + 0.03, x1 - 0.03, y1 - 0.03, h - 0.04);
+    if (style !== "modern") box("dark_wood", x0 + 0.05, y0 + 0.05, 0.1, x1 - 0.05, y1 - 0.05, 0.12);
   } else if (type === "tv_unit") {
     box("wood", x0, y0, 0, x1, y1, h);
     const sw = Math.min(1.2, w * 0.75);
@@ -154,8 +239,18 @@ export function boxes(type, w, d, h) {
     box("dark", -sw / 2, -0.04, h + 0.08, sw / 2, 0, h + 0.08 + sw * 0.56);
   } else if (type === "dining_table") {
     const seats = d > 1.4 ? 0.55 : 0, td = d - 2 * seats;
-    box("wood", x0, -td / 2, h - 0.04, x1, td / 2, h);
-    legs("dark_wood", x0 + 0.05, -td / 2 + 0.05, x1 - 0.05, td / 2 - 0.05, h - 0.04, 0.07);
+    if (style === "medieval") {  // a thick board on trestles, benches on both sides
+      box("wood", x0, -td / 2, h - 0.06, x1, td / 2, h);
+      for (const tx of [x0 + 0.15, x1 - 0.23]) box("dark_wood", tx, -td / 2 + 0.08, 0, tx + 0.08, td / 2 - 0.08, h - 0.06);
+      box("dark_wood", x0 + 0.23, -0.04, 0.25, x1 - 0.23, 0.04, 0.33);
+      if (seats) {
+        bench(x0 + 0.05, -td / 2 - 0.45, x1 - 0.05, -td / 2 - 0.12);
+        bench(x0 + 0.05, td / 2 + 0.12, x1 - 0.05, td / 2 + 0.45);
+      }
+      return out;
+    }
+    box("wood", x0, -td / 2, h - (style === "modern" ? 0.03 : 0.04), x1, td / 2, h);
+    support(x0 + 0.05, -td / 2 + 0.05, x1 - 0.05, td / 2 - 0.05, h - 0.04, 0.07);
     if (seats) {
       const n = Math.max(1, nfloor(w / 0.6));
       for (let i = 0; i < n; i++) { const cx = x0 + ((i + 0.5) * w) / n; chair(cx, -td / 2 - 0.27, 1); chair(cx, td / 2 + 0.27, -1); }
@@ -210,7 +305,7 @@ export function boxes(type, w, d, h) {
     box("metal", x0 + r, -0.02, h - 0.02, x0 + r + 0.15, 0.02, h + 0.06);
   } else if (type === "bench") {
     box("wood", x0, y0, h - 0.05, x1, y1, h);
-    legs("dark_wood", x0 + 0.04, y0 + 0.03, x1 - 0.04, y1 - 0.03, h - 0.05);
+    support(x0 + 0.04, y0 + 0.03, x1 - 0.04, y1 - 0.03, h - 0.05);
   } else if (type === "coat_rack") {
     box("dark_wood", x0, y0, h - 0.6, x1, y0 + 0.03, h - 0.5);
     box("wood", x0, y0, h - 0.62, x1, y0 + 0.02, h - 0.02);
@@ -329,8 +424,8 @@ export function localRect(cx, cy, rotation, lx0, ly0, lx1, ly1) {
 
 // The boxes of a piece in the world (model coordinates): [material, [min], [max]], and a 4th item,
 // the 4 corners of its plan, when the piece is not turned by a right angle (mesh.js: a slab).
-export function worldBoxes(p) {
-  return boxes(p.type, p.width, p.depth, p.height).map(([m, a, b]) => {
+export function worldBoxes(p, style = "cottage") {
+  return boxes(p.type, p.width, p.depth, p.height, style).map(([m, a, b]) => {
     const z0 = (p.z || 0) + 0.02 + a[2], z1 = (p.z || 0) + 0.02 + b[2];
     const r = localRect(p.x, p.y, p.rotation, a[0], a[1], b[0], b[1]);
     if (!isRect(r)) { const [x0, y0, x1, y1] = bbox(r); return [m, [x0, y0, z0], [x1, y1, z1], r]; }
@@ -492,6 +587,64 @@ export function problem(plan, p, others = []) {
     if (clearance(p).some((c) => overlap(c, footprint(q)))) return `the ${what} is in its free space`;
   }
   return null;
+}
+
+// -- groups (layout.group / moved_group / group_problem / stays_with) --------------------------------
+
+// A piece moved on its own stays in its parent's group while its footprint is this near the parent's.
+export const GROUP_REACH = 0.6;
+
+// The piece ``id`` of ``pieces`` (the pieces of one room) and the pieces that go with it: those whose
+// parent is it, and theirs. The piece first, then the others in the order of ``pieces``.
+export function group(pieces, id) {
+  const head = pieces.find((p) => p.id === id);
+  if (!head) return [];
+  const ids = new Set([head.id]), todo = [head.id];
+  while (todo.length) {
+    const parent = todo.pop();
+    for (const p of pieces) if (p.parent && p.parent === parent && !ids.has(p.id)) { ids.add(p.id); todo.push(p.id); }
+  }
+  return [head, ...pieces.filter((p) => ids.has(p.id) && p.id !== head.id)];
+}
+
+// The group of ``piece`` moved together: ``piece`` to (x, y) turned to ``rot``; the others keep their
+// place and angle relative to it (turned around its new centre by the turn of ``piece``).
+export function movedGroup(pieces, piece, x, y, rot) {
+  rot = rotation(rot);
+  const by = rotation(rot - piece.rotation);
+  return group(pieces, piece.id).map((q) => {
+    if (q.id === piece.id) return { ...q, x: r4(x), y: r4(y), rotation: rot, auto: false };
+    const [ox, oy] = turn(q.x - piece.x, q.y - piece.y, by);
+    return { ...q, x: r4(x + ox), y: r4(y + oy), rotation: rotation(q.rotation + by), auto: false };
+  });
+}
+
+// Why a moved group does not fit with the ``others`` (the pieces of the room; the group's own are
+// skipped: they keep their places among themselves); null: it fits. All or nothing.
+export function groupProblem(plan, moved, others = []) {
+  const ids = new Set(moved.map((p) => p.id)), rest = others.filter((q) => !ids.has(q.id));
+  for (let i = 0; i < moved.length; i++) {
+    const why = problem(plan, moved[i], rest);
+    if (why) return i === 0 ? why : `its ${spec(moved[i].type).en}: ${why}`;
+  }
+  return null;
+}
+
+// Is ``child`` (moved on its own) still near enough to ``parent`` to stay in its group.
+export function staysWith(parent, child) {
+  const a = GROUP_REACH;
+  return overlap(footprint(child), localRect(parent.x, parent.y, parent.rotation, -parent.width / 2 - a, -parent.depth / 2 - a,
+                                             parent.width / 2 + a, parent.depth / 2 + a));
+}
+
+// Move ``piece`` and its group within its room (``roomPieces``: the pieces of that room) to (x, y)
+// turned ``rot`` (edits.move_furniture): {moved: the group's pieces, the piece first; problem (null:
+// it fits); leaves: the parent it no longer goes with (moved on its own, away from it), or null}.
+export function moveInRoom(plan, roomPieces, piece, x, y, rot) {
+  const moved = movedGroup(roomPieces, piece, x, y, rot);
+  const problem = groupProblem(plan, moved, roomPieces);
+  const parent = piece.parent ? roomPieces.find((q) => q.id === piece.parent) : null;
+  return { moved, problem, leaves: parent && !staysWith(parent, moved[0]) ? parent : null };
 }
 
 // Snap a centre to the STEP grid (or, from ``origin``, the move: a piece keeps its place off the grid),

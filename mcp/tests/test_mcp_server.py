@@ -923,8 +923,23 @@ def test_the_interior_tools(session):
     added = call(session, "add_furniture", type="plant", room="dormitorio")["structuredContent"]
     room = next(r for r in added["house"]["floors"][0]["rooms"] if r["name"] == "dormitorio")
     assert room["furniture"][-1]["type"] == "plant"
-    refused = call(session, "move_furniture", item="bed", dx=-1)
-    assert refused["isError"] and "overlap" in refused["content"][0]["text"]
+    refused = call(session, "move_furniture", item="bed", dx=-30)
+    assert refused["isError"] and "does not fit inside the room" in refused["content"][0]["text"]
+    # the bed's group goes with it (its nightstands): one change, one step of undo
+    bed = next(p for p in rooms["dormitorio"]["pieces"] if p["type"] == "bed")
+    stands = {p["id"]: p for p in rooms["dormitorio"]["pieces"] if p.get("parent") == bed["id"]}
+    for dx, dy in ((0.05, 0), (-0.05, 0), (0, 0.05), (0, -0.05)):
+        moved = call(session, "move_furniture", item="bed", dx=dx, dy=dy)
+        if not moved["isError"]:
+            after = next(r for r in moved["structuredContent"]["interior"]["rooms"] if r["room"] == "dormitorio")
+            for p in after["pieces"]:
+                if p["id"] in stands:
+                    assert (p["x"], p["y"]) == pytest.approx((stands[p["id"]]["x"] + dx, stands[p["id"]]["y"] + dy), abs=2e-3)
+            assert "with its nightstand" in moved["structuredContent"]["changes"][0]
+            call(session, "undo", steps=1)
+            break
+    else:
+        pytest.fail("the bed's group cannot move 5 cm anywhere")
     kind = call(session, "set_room_kind", room="cocina", kind="dining")["structuredContent"]
     assert next(r for r in kind["interior"]["rooms"] if r["room"] == "cocina")["kind"] == "dining"
     gone = call(session, "remove_furniture", item="plant", room="dormitorio")["structuredContent"]
@@ -938,6 +953,26 @@ def test_the_interior_tools(session):
     assert not batch["isError"]
     salon = next(r for r in batch["structuredContent"]["interior"]["rooms"] if r["room"] == "salon")
     assert [p["type"] for p in salon["pieces"]] == ["sofa"]
+
+
+def test_the_style_of_the_house_restyles_its_furniture_in_one_step(session, http):
+    """modify_house style: the furniture follows (its look, not its places): one change, one undo;
+    the same from the 3D view of the web (POST /human builder)."""
+    call(session, "create_house", example="cottage")
+    done = call(session, "auto_furnish")["structuredContent"]
+    for style in ("medieval", "modern", "fantasy"):
+        styled = call(session, "modify_house", style=style)["structuredContent"]
+        assert styled["house"]["house"]["style"] == style
+        assert styled["interior"] == done["interior"]  # the same pieces in the same places
+        assert styled["history"]["undo"] == done["history"]["undo"] + 1
+        back = call(session, "undo", steps=1)["structuredContent"]
+        assert back["house"] == done["house"] and back["interior"] == done["interior"]
+    _, _, first = builder(http, commands=[{"action": "create_house", "example": "cottage"}, {"action": "auto_furnish"}])
+    _, _, view = builder(http, commands=[{"action": "modify_house", "style": "medieval"}])
+    assert view["error"] is None and view["house"]["house"]["style"] == "medieval"
+    assert view["history"]["undo"] == first["history"]["undo"] + 1 and view["history"]["last"] == "web: modify_house"
+    _, _, back = builder(http, undo=1)
+    assert back["house"]["house"]["style"] == "cottage" and back["house"]["floors"] == first["house"]["floors"]
 
 
 def test_the_interior_render_is_a_cutaway(session):

@@ -249,7 +249,7 @@ export function buildHouse(house, env = null, options = {}) {
   P.cut = null;
   for (const p of options.pieces || []) {
     if (above(p.level) || ghost(p.level)) continue;
-    for (const [m, a, b, plan] of worldBoxes(p)) {
+    for (const [m, a, b, plan] of worldBoxes(p, L.style)) {  // in the style of the house
       if (plan) P.slab("f_" + m, plan.map(([x, y]) => [x, y, a[2]]), plan.map(([x, y]) => [x, y, b[2]]));  // turned (an angled wall)
       else P.box("f_" + m, a, b);
     }

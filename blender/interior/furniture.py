@@ -5,6 +5,10 @@
 ``aig_room``, ``aig_furniture`` (its type), ``aig_id`` and ``aig_level``, with the materials of
 the palette (FURNITURE is the wood shader of the floors in a lighter oak; every box is a piece
 of its own for the grain). Flat shaded boxes, a few hundred faces a room: light in the glTF.
+
+The style of the house dresses the pieces (shapes.boxes style): the materials of a style
+(``medieval_wood``...) are ``AIG_FURNITURE_<key>``, the wood shader in the colour of the style
+(the keys FURNITURE and FRAME of shapes.MATERIALS) or a plain one (shapes.FINISH).
 """
 
 from __future__ import annotations
@@ -19,13 +23,48 @@ from ..materials import palette, wood
 from . import layout, shapes
 
 
-def _mesh(piece: layout.Piece) -> "bpy.types.Mesh":
+def _linear(hex_: str, alpha: float = 1.0):
+    """sRGB hex -> linear RGBA (the colours of the web view are sRGB)."""
+    out = []
+    for i in (1, 3, 5):
+        c = int(hex_[i:i + 2], 16) / 255.0
+        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+    return (out[0], out[1], out[2], alpha)
+
+
+def material(key: str) -> "bpy.types.Material":
+    """The Blender material of a key of shapes.MATERIALS."""
+    base, hex_ = shapes.MATERIALS[key]
+    if key.split("_")[0] not in shapes.STYLES:  # the palette of always (a cottage)
+        return palette.get_or_create(base)
+    name = palette.PREFIX + "FURNITURE_" + key
+    mat = bpy.data.materials.get(name)
+    if mat is not None:
+        return mat
+    color = _linear(hex_)
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    mat.diffuse_color = color
+    if base in ("FURNITURE", "FRAME"):  # the wood shader, in the colour of the style
+        mat.node_tree.nodes.clear()
+        wood.build(mat, base, colors=(tuple(c * 0.5 for c in color[:3]) + (1.0,), color))
+        return mat
+    spec = palette.PALETTE[base]
+    rough, metal = shapes.FINISH.get(key, (spec.roughness, spec.metallic))
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = color
+    bsdf.inputs["Roughness"].default_value = rough
+    bsdf.inputs["Metallic"].default_value = metal
+    return mat
+
+
+def _mesh(piece: layout.Piece, style: str = "cottage") -> "bpy.types.Mesh":
     right = layout.right_angle(piece.rotation)
     # a right angle: the boxes turned exactly; any other angle (against an angled wall): the boxes
     # in the piece's own frame, every vertex turned about its centre
     parts = [shapes.rotate(b, piece.rotation if right else 0, piece.x if right else 0.0,
                            piece.y if right else 0.0, piece.z + 0.02)
-             for b in shapes.boxes(piece.type, piece.width, piece.depth, piece.height)]
+             for b in shapes.boxes(piece.type, piece.width, piece.depth, piece.height, style)]
 
     def place(x, y, z):
         if right:
@@ -49,7 +88,7 @@ def _mesh(piece: layout.Piece) -> "bpy.types.Mesh":
     mesh = bpy.data.meshes.new("AIG_furniture_%s_%s" % (piece.room, piece.id))
     # the materials first: bmesh -> mesh clamps material_index to the existing slots
     for key in keys:
-        mesh.materials.append(palette.get_or_create(shapes.MATERIALS[key][0]))
+        mesh.materials.append(material(key))
     bm.normal_update()
     bm.to_mesh(mesh)
     bm.free()
@@ -63,9 +102,10 @@ def build_furniture(house, coll: Optional["bpy.types.Collection"] = None) -> Lis
     if not interior.plans:
         return []
     coll = coll or common.get_subcollection("Furniture")
+    style = shapes.style_of(getattr(house, "style", None))
     out = []
     for piece in interior.pieces():
-        mesh = _mesh(piece)
+        mesh = _mesh(piece, style)
         obj = bpy.data.objects.new(mesh.name, mesh)
         coll.objects.link(obj)
         common.shade_flat(obj)
@@ -74,6 +114,7 @@ def build_furniture(house, coll: Optional["bpy.types.Collection"] = None) -> Lis
         obj["aig_furniture"] = piece.type
         obj["aig_id"] = piece.id
         obj["aig_level"] = int(piece.level)
+        obj["aig_style"] = style
         out.append(obj)
     return out
 
