@@ -133,9 +133,11 @@ def test_the_opening_of_a_spiral_is_a_disc_and_one_turn_is_headroom():
 @pytest.mark.parametrize("type_", st.TYPES)
 def test_the_guard_upstairs_leaves_the_arrival_open(type_):
     p = st.plan(type_, 2.8, st.WIDTH[type_])
-    perimeter = sum(math.dist(p.hole[i], p.hole[(i + 1) % len(p.hole)]) for i in range(len(p.hole)))
+    whole = sum(math.dist(a[:2], b[:2]) for a, b in st._guard(p.hole, None, 2.8))  # all around
     guarded = sum(math.dist(a[:2], b[:2]) for a, b in p.guard)
-    gap = perimeter - guarded
+    gap = whole - guarded
+    # the segments that meet are one rail (posts at its ends and corners, not at every segment)
+    assert len(st._chains(p.guard)) <= 2
     assert st.WIDTH[type_] - 1e-6 <= gap <= 2 * st.WIDTH[type_] + st.WELL + 1e-6, (perimeter, guarded)
     # the exit zone (where you step off) touches no guard
     for a, b in p.guard:
