@@ -359,29 +359,84 @@ def _first_open(steps, rise: float) -> int:
 
 def _guard(outline: List[Point], cut: Optional[Tuple[Point, Point]], rise: float,
            skip: Sequence[int] = ()) -> List[List[Point3]]:
-    """The guard around the opening: its edges moved out by EDGE (onto the floor), without the
-    stretch where the stair arrives (``cut``, on one edge) or the edges ``skip``."""
-    out: List[List[Point3]] = []
+    """The guard around the opening, segment by segment in order: the outline moved out by EDGE
+    (onto the floor; mitred corners, so the segments meet), without the stretch where the stair
+    arrives (``cut``, on one edge) or the edges ``skip``. :func:`pieces` joins the segments that
+    meet into one rail."""
     n = len(outline)
+    dirs, outs = [], []
+    for i in range(n):
+        a, b = outline[i], outline[(i + 1) % n]
+        length = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+        ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+        dirs.append((ux, uy))
+        outs.append((uy, -ux))  # outward (the outline is counter-clockwise)
+    corners = []
+    for i in range(n):
+        j = i - 1
+        pa = (outline[j][0] + outs[j][0] * EDGE, outline[j][1] + outs[j][1] * EDGE)
+        pb = (outline[i][0] + outs[i][0] * EDGE, outline[i][1] + outs[i][1] * EDGE)
+        den = dirs[j][0] * dirs[i][1] - dirs[j][1] * dirs[i][0]
+        if abs(den) < 1e-9:
+            corners.append(pb)
+            continue
+        t = ((pb[0] - pa[0]) * dirs[i][1] - (pb[1] - pa[1]) * dirs[i][0]) / den
+        corners.append((pa[0] + dirs[j][0] * t, pa[1] + dirs[j][1] * t))
+    out: List[List[Point3]] = []
     for i in range(n):
         if i in skip:
             continue
-        a, b = outline[i], outline[(i + 1) % n]
-        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        P, Q = corners[i], corners[(i + 1) % n]
+        length = math.hypot(Q[0] - P[0], Q[1] - P[1])
         if length < 1e-9:
             continue
-        ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
-        ox, oy = uy * EDGE, -ux * EDGE  # outward (the outline is counter-clockwise)
+        ux, uy = (Q[0] - P[0]) / length, (Q[1] - P[1]) / length
         keep = [(0.0, length)]
         if cut is not None:
-            p, q = cut
-            off = lambda c: (c[0] - a[0]) * uy - (c[1] - a[1]) * ux  # noqa: E731
-            if abs(off(p)) < 1e-6 and abs(off(q)) < 1e-6:
-                t0, t1 = sorted(((c[0] - a[0]) * ux + (c[1] - a[1]) * uy) for c in (p, q))
+            a = outline[i]
+            off = lambda c: (c[0] - a[0]) * dirs[i][1] - (c[1] - a[1]) * dirs[i][0]  # noqa: E731
+            if abs(off(cut[0])) < 1e-6 and abs(off(cut[1])) < 1e-6:
+                ox, oy = outs[i][0] * EDGE, outs[i][1] * EDGE
+                t0, t1 = sorted(((c[0] + ox - P[0]) * ux + (c[1] + oy - P[1]) * uy) for c in cut)
                 keep = [(s, e) for s, e in ((0.0, min(length, t0)), (max(0.0, t1), length)) if e - s > 0.05]
-        for s, e in keep:
-            out.append([(a[0] + ux * s + ox, a[1] + uy * s + oy, rise), (a[0] + ux * e + ox, a[1] + uy * e + oy, rise)])
+        for s_, e_ in keep:
+            out.append([(P[0] + ux * s_, P[1] + uy * s_, rise), (P[0] + ux * e_, P[1] + uy * e_, rise)])
     return out
+
+
+def _chains(segments: Sequence[Sequence[Point3]], skip: Sequence[int] = ()) -> List[List[Point3]]:
+    """The segments of the guard (not ``skip``) joined where one ends at the start of the next
+    (also the last to the first): one polyline per stretch of rail."""
+    kept = [(k, seg) for k, seg in enumerate(segments) if k not in skip]
+    chains: List[Tuple[List[Point3], int]] = []
+    for k, seg in kept:
+        if chains and chains[-1][1] == k - 1 and _same(chains[-1][0][-1][:2], seg[0][:2]):
+            chains[-1][0].append(seg[1])
+            chains[-1] = (chains[-1][0], k)
+        else:
+            chains.append(([seg[0], seg[1]], k))
+    out = []
+    for chain, last in chains:
+        n_ = len(chain) - 1
+        out.append((chain, last - n_ + 1, last))
+    if len(out) > 1 and kept[0][0] == 0 and out[-1][2] == len(segments) - 1 and \
+            _same(out[-1][0][-1][:2], out[0][0][0][:2]):
+        tail = out.pop()
+        out[0] = (tail[0] + out[0][0][1:], tail[1], out[0][2])
+    n = len(segments)
+    lines = []
+    for chain, k0, k1 in out:
+        # an end next to an edge against a wall (skipped): its post on the floor at the wall face
+        chain = [tuple(p) for p in chain]
+        for end, nxt, idx in ((0, 1, (k0 - 1) % n), (-1, -2, (k1 + 1) % n)):
+            if idx in skip:
+                p, q = chain[end], chain[nxt]
+                length = math.hypot(q[0] - p[0], q[1] - p[1])
+                cut = EDGE + 0.04
+                if length > cut + 0.05:
+                    chain[end] = (p[0] + (q[0] - p[0]) * cut / length, p[1] + (q[1] - p[1]) * cut / length, p[2])
+        lines.append(chain)
+    return lines
 
 
 def plan(type_: str, rise: float, width: float) -> Plan:
@@ -519,6 +574,13 @@ def _rail(out: List[Piece], points: Sequence[Point3], look: Dict, glass: bool, s
     m = lambda part: _shapes.material(look[part], style)  # noqa: E731
     for p in (points[0], points[-1]):
         out.append(_prism(m("post"), _square(p[:2], 0.035), p[2], p[2] + GUARD + 0.04))
+    for i in range(1, len(points) - 1):  # a post at a corner (a turn of more than 30 degrees)
+        a, p, b = points[i - 1], points[i], points[i + 1]
+        la, lb = math.hypot(p[0] - a[0], p[1] - a[1]), math.hypot(b[0] - p[0], b[1] - p[1])
+        if la > 1e-6 and lb > 1e-6:
+            cos = ((p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1])) / (la * lb)
+            if cos < math.cos(math.radians(30)):
+                out.append(_prism(m("post"), _square(p[:2], 0.035), p[2], p[2] + GUARD + 0.04))
     for a, b in zip(points, points[1:]):
         length = math.hypot(b[0] - a[0], b[1] - a[1])
         if length < 1e-6:
@@ -588,7 +650,7 @@ def pieces(p: Plan, style: str = "cottage", skip: Sequence[int] = ()) -> List[Pi
                         quad, zs = quad[::-1], zs[::-1]
                     out.append((m("stringer"), [(x, y, b) for (x, y), (b, _) in zip(quad, zs)],
                                 [(x, y, tz) for (x, y), (_, tz) in zip(quad, zs)]))
-    for line in p.rails + [g for k, g in enumerate(p.guard) if k not in skip]:
+    for line in p.rails + _chains(p.guard, skip):
         _rail(out, line, look, glass, style)
     return out
 
