@@ -85,22 +85,65 @@ function firstOpen(steps, rise) {
   return steps.length - 1;
 }
 function guard(outline, cut, rise, skip = 0) {
-  const out = [], n = outline.length;
+  const n = outline.length, dirs = [], outs = [];
+  for (let i = 0; i < n; i++) {
+    const a = outline[i], b = outline[(i + 1) % n], length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
+    dirs.push([ux, uy]); outs.push([uy, -ux]);
+  }
+  const corners = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i - 1 + n) % n;
+    const pa = [outline[j][0] + outs[j][0] * EDGE, outline[j][1] + outs[j][1] * EDGE];
+    const pb = [outline[i][0] + outs[i][0] * EDGE, outline[i][1] + outs[i][1] * EDGE];
+    const den = dirs[j][0] * dirs[i][1] - dirs[j][1] * dirs[i][0];
+    if (Math.abs(den) < 1e-9) { corners.push(pb); continue; }
+    const t = ((pb[0] - pa[0]) * dirs[i][1] - (pb[1] - pa[1]) * dirs[i][0]) / den;
+    corners.push([pa[0] + dirs[j][0] * t, pa[1] + dirs[j][1] * t]);
+  }
+  const out = [];
   for (let i = skip; i < n; i++) {
-    const a = outline[i], b = outline[(i + 1) % n], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const P = corners[i], Q = corners[(i + 1) % n], length = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
     if (length < 1e-9) continue;
-    const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length, ox = uy * EDGE, oy = -ux * EDGE;
+    const ux = (Q[0] - P[0]) / length, uy = (Q[1] - P[1]) / length;
     let keep = [[0, length]];
     if (cut) {
-      const off = (c) => (c[0] - a[0]) * uy - (c[1] - a[1]) * ux;
+      const a = outline[i], off = (c) => (c[0] - a[0]) * dirs[i][1] - (c[1] - a[1]) * dirs[i][0];
       if (Math.abs(off(cut[0])) < 1e-6 && Math.abs(off(cut[1])) < 1e-6) {
-        const [t0, t1] = cut.map((c) => (c[0] - a[0]) * ux + (c[1] - a[1]) * uy).sort((p, q) => p - q);
+        const ox = outs[i][0] * EDGE, oy = outs[i][1] * EDGE;
+        const [t0, t1] = cut.map((c) => (c[0] + ox - P[0]) * ux + (c[1] + oy - P[1]) * uy).sort((p, q) => p - q);
         keep = [[0, Math.min(length, t0)], [Math.max(0, t1), length]].filter(([s, e]) => e - s > 0.05);
       }
     }
-    for (const [s, e] of keep) out.push([[a[0] + ux * s + ox, a[1] + uy * s + oy, rise], [a[0] + ux * e + ox, a[1] + uy * e + oy, rise]]);
+    for (const [s, e] of keep) out.push([[P[0] + ux * s, P[1] + uy * s, rise], [P[0] + ux * e, P[1] + uy * e, rise]]);
   }
   return out;
+}
+
+// The segments of the guard (not ``skip``) joined where one ends at the start of the next (stairs._chains).
+export function chains(segments, skip = []) {
+  const kept = segments.map((seg, k) => [k, seg]).filter(([k]) => !skip.includes(k)), out = [];
+  for (const [k, seg] of kept) {
+    const last = out[out.length - 1];
+    if (last && last[1] === k - 1 && same(last[0][last[0].length - 1], seg[0])) { last[0].push(seg[1]); last[1] = k; }
+    else out.push([[seg[0], seg[1]], k]);
+  }
+  let ends = out.map(([c, last]) => [c, last - (c.length - 1) + 1, last]);
+  if (ends.length > 1 && kept[0][0] === 0 && ends[ends.length - 1][2] === segments.length - 1 && same(ends[ends.length - 1][0][ends[ends.length - 1][0].length - 1], ends[0][0][0])) {
+    const tail = ends.pop();
+    ends[0] = [[...tail[0], ...ends[0][0].slice(1)], tail[1], ends[0][2]];
+  }
+  const n = segments.length;
+  return ends.map(([c, k0, k1]) => {
+    // an end next to an edge against a wall (skipped): its post on the floor at the wall face
+    const chain = c.map((p) => [...p]);
+    for (const [end, nxt, idx] of [[0, 1, (k0 - 1 + n) % n], [chain.length - 1, chain.length - 2, (k1 + 1) % n]]) {
+      if (!skip.includes(idx)) continue;
+      const p = chain[end], q = chain[nxt], length = Math.hypot(q[0] - p[0], q[1] - p[1]), cut = EDGE + 0.04;
+      if (length > cut + 0.05) chain[end] = [p[0] + ((q[0] - p[0]) * cut) / length, p[1] + ((q[1] - p[1]) * cut) / length, p[2]];
+    }
+    return chain;
+  });
 }
 
 export function plan(type, rise, width) {
@@ -196,6 +239,13 @@ const square = (p, h) => rect(p[0] - h, p[1] - h, p[0] + h, p[1] + h);
 function railPieces(out, points, look, glass, style) {
   const m = (part) => F.material(look[part], style);
   for (const p of [points[0], points[points.length - 1]]) out.push(prism(m("post"), square(p, 0.035), p[2], p[2] + GUARD + 0.04));
+  for (let i = 1; i + 1 < points.length; i++) {  // a post at a corner (a turn of more than 30 degrees)
+    const a = points[i - 1], p = points[i], b = points[i + 1];
+    const la = Math.hypot(p[0] - a[0], p[1] - a[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+    if (la > 1e-6 && lb > 1e-6 && ((p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1])) / (la * lb) < Math.cos((30 * Math.PI) / 180)) {
+      out.push(prism(m("post"), square(p, 0.035), p[2], p[2] + GUARD + 0.04));
+    }
+  }
   for (let i = 0; i + 1 < points.length; i++) {
     const a = points[i], b = points[i + 1], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (length < 1e-6) { out.push(prism(m("post"), square(a, 0.03), Math.min(a[2], b[2]) + GUARD - 0.05, Math.max(a[2], b[2]) + GUARD)); continue; }
@@ -247,7 +297,7 @@ export function pieces(p, style = "cottage", skip = []) {
       }
     }
   }
-  for (const line of [...p.rails, ...p.guard.filter((_, k) => !skip.includes(k))]) railPieces(out, line, look, glass, style);
+  for (const line of [...p.rails, ...chains(p.guard, skip)]) railPieces(out, line, look, glass, style);
   return out;
 }
 
