@@ -3,6 +3,7 @@
 // soft colours, stone courses, rows of roof tiles, planks; one texture spans SPAN metres.
 
 import * as THREE from "three";
+import { MATERIALS as FURNITURE } from "./furniture.js";
 
 export const SPAN = { plaster: 2, stone: 2, roof: 2, timber: 2, floor: 2, door: 1, ground: 8, pad: 3, path: 2, pathstone: 1, plinth: 2, trim: 1 };
 
@@ -138,6 +139,13 @@ export function materials() {
   out.ghost = new THREE.MeshStandardMaterial({ color: "#9fb4c8", roughness: 0.9, transparent: true, opacity: 0.28,
                                               depthWrite: false });
   for (const k of ["ground", "pad", "path", "pathstone"]) out[k].color.set(NATURE[k]);
+  // the furniture (furniture.js MATERIALS): flat colours, "f_<key>"
+  for (const [k, color] of Object.entries(FURNITURE)) {
+    out["f_" + k] = k === "glass"
+      ? new THREE.MeshStandardMaterial({ color, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.4, depthWrite: false })
+      : new THREE.MeshStandardMaterial({ color, roughness: k === "ceramic" || k === "top" ? 0.35 : k === "metal" ? 0.4 : 0.85,
+                                         metalness: k === "metal" ? 0.6 : 0 });
+  }
   return out;
 }
 

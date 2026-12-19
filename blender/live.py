@@ -4,7 +4,7 @@ add-on) takes the house from the MCP tools, and rebuilds it in the open scene.
 The protocol is TCP, one JSON object per line, one JSON reply per line:
 
     {"cmd": "ping"}                       -> {"ok": true, "blender": "5.1.2", "summary": "..."|null,
-                                              "scene": {"windows": n, "doors": n, "objects": n}}
+                                              "scene": {"windows": n, "doors": n, "furniture": n, "objects": n}}
     {"cmd": "get_house"}                  -> {"ok": true, "house": {...}|null}
     {"cmd": "set_house", "house": {...}}  -> {"ok": true, "summary": "...", "objects": N, "seconds": s}
     anything wrong                        -> {"ok": false, "error": "..."}
@@ -350,6 +350,7 @@ def scene_counts(scene) -> Dict[str, int]:
     (one leaf each). A client checks with it that the scene follows the house it sent."""
     kinds = [obj.get("aig_type") for obj in scene.objects if obj.get("aig_type")]
     return {"windows": kinds.count("window_glass"), "doors": kinds.count("door_leaf"),
+            "furniture": kinds.count("furniture"),
             "objects": len(kinds)}
 
 

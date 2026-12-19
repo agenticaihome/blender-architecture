@@ -12,11 +12,15 @@
 // the room; drag a window or a door: slide it; drag the roof: its pitch; click: select, Delete
 // removes); tools window / door: click to place; tree: click the garden = a tree exactly there,
 // click a tree = take it away; right = orbit, middle = pan, wheel = zoom.
+// The interior (cutaway: no roof, the walls cut at CUT, one floor): drag a piece of furniture to
+// move it (snapped to a 5 cm grid and onto the walls, red where it does not fit, into another room
+// too), R turns it, Delete removes it; a room's palette adds pieces; "Amueblar" = auto_furnish.
 
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import * as M from "./model.js";
-import { boxEdges, buildHouse } from "./mesh.js";
+import { CUT, boxEdges, buildHouse } from "./mesh.js";
+import * as F from "./furniture.js";
 import { NATURE, materials, restyle, sky } from "./textures.js";
 
 const POLL_MS = 1500;
@@ -35,6 +39,9 @@ export class Builder {
     this.roofShown = true;
     this.level = 0;  // the floor that drawing and selection work on
     this.view = null;  // the floor selector: null = the whole house (draw on the ground floor), or a level
+    this.cutaway = false;  // the interior view: of the floor this.level
+    this.pieces = [];
+    this.interior = null;
     this.selection = null;
     this.drag = null;
     this.busy = false;
@@ -109,7 +116,7 @@ export class Builder {
     requestAnimationFrame((now) => this.loop(now));
     const moved = this.controls.update();
     if (this.pendingPreview) {
-      this.show(this.pendingPreview.house, this.pendingPreview.env, true, this.pendingPreview.roof);
+      this.show(this.pendingPreview.house, this.pendingPreview.env, true, this.pendingPreview.roof, this.pendingPreview.pieces);
       this.pendingPreview = null;
     }
     if (moved || this.dirty || this.benching) {
@@ -137,10 +144,11 @@ export class Builder {
   }
 
   // The house (or a preview of it) as meshes: one mesh per material.
-  show(house, env = this.env, preview = false, roof = true) {
+  show(house, env = this.env, preview = false, roof = true, pieces = this.pieces) {
     const t0 = performance.now();
     restyle(this.mats, house.house.style);
-    const built = buildHouse(house, env, { roof: this.roofShown && roof, level: this.view });
+    const built = buildHouse(house, env, { roof: this.roofShown && roof, level: this.view, pieces,
+                                           cut: this.cutaway ? CUT : null, top: this.cutaway ? this.level : undefined });
     for (const child of [...this.group.children]) {
       child.geometry.dispose();
       this.group.remove(child);
@@ -151,8 +159,8 @@ export class Builder {
       geo.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
       geo.setAttribute("uv", new THREE.BufferAttribute(p.uvs, 2));
       const mesh = new THREE.Mesh(geo, this.mats[name]);
-      mesh.castShadow = !["ground", "pad", "path", "glass", "ghost"].includes(name);
-      mesh.receiveShadow = !["glass", "ghost"].includes(name);
+      mesh.castShadow = !["ground", "pad", "path", "glass", "ghost", "f_glass"].includes(name);
+      mesh.receiveShadow = !["glass", "ghost", "f_glass"].includes(name);
       this.group.add(mesh);
     }
     if (!preview || env !== this.shownEnv) this.plant(built.trees);
@@ -230,6 +238,8 @@ export class Builder {
     this.house = data.house;
     this.version = data.version;
     this.env = data.environment;
+    this.interior = data.interior || null;
+    this.pieces = this.interior ? this.interior.rooms.flatMap((r) => r.pieces) : [];
     if (this.view !== null && !M.floorAt(this.house, this.view)) this.view = null;
     this.level = this.view ?? 0;
     this.root.dispatchEvent(new CustomEvent("view", { detail: this.view }));  // the floor buttons
@@ -298,8 +308,23 @@ export class Builder {
   pick(event) {
     if (!this.shown) return null;
     const { o, d } = this.ray(event);
-    return M.pick(this.shown, o, d, null, { roofOn: this.tool === "build" && this.roofShown, level: this.view,
-                                            roofFaces: this.env && this.env.roof });
+    let house = this.shown, walls = null;
+    if (this.cutaway) {  // what is drawn: the floors up to this one, the walls cut
+      house = { ...house, floors: house.floors.filter((f) => f.level <= this.level) };
+      walls = M.allWalls(house).map((w) => ({ ...w, height: Math.min(w.height, CUT) }));
+    }
+    const hit = M.pick(house, o, d, walls, { roofOn: this.tool === "build" && this.roofShown && !this.cutaway,
+                                             level: this.view, roofFaces: this.env && this.env.roof });
+    if (this.tool === "build" && (this.cutaway || !this.roofShown || this.view !== null)) {
+      // the pieces drawn: those of the floor of the interior view / of the floor selector
+      const one = this.cutaway ? this.level : this.view;
+      const shown = one === null ? this.pieces : this.pieces.filter((p) => p.level === one);
+      const piece = F.pickPiece(shown, o, d, M.rayBox);
+      if (piece && (!hit || piece.t <= hit.t + 1e-6)) {
+        return { kind: "piece", t: piece.t, piece: piece.piece, point: [o[0] + d[0] * piece.t, o[1] + d[1] * piece.t, o[2] + d[2] * piece.t] };
+      }
+    }
+    return hit;
   }
 
   // Where the ray meets the horizontal plane z.
@@ -335,6 +360,7 @@ export class Builder {
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && this.selection) { e.preventDefault(); this.remove(); }
+      else if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.rotate(); }
       else if (e.key === "Escape") { this.cancel(); this.select(null); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); this.redo(); }
@@ -362,7 +388,8 @@ export class Builder {
     else if (hit.kind === "window" || hit.kind === "door") this.drag.mode = "slide";
     else if (hit.kind === "roof") this.drag.mode = "pitch";
     else if (hit.kind === "room") this.drag.mode = "room";
-    this.drag.z = z;
+    else if (hit.kind === "piece") { this.drag.mode = "piece"; this.drag.rotation = hit.piece.rotation; }
+    this.drag.z = z;  // (a piece: the plane of the point it was grabbed by)
     this.drag.start = hit.kind === "ground" ? hit.point : this.onPlane(e, z) || hit.point;
   }
 
@@ -371,10 +398,13 @@ export class Builder {
     if (!drag) return this.hover(e);
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true;
+    drag.last = { clientX: e.clientX, clientY: e.clientY };
     if (drag.tool !== "build" && drag.tool !== "cut") return;
     const p = this.onPlane(e, drag.mode === "draw" || drag.mode === "cut" ? this.floorZ() : drag.z);
     let result = null;
-    if (drag.mode === "cut" && p) {
+    if (drag.mode === "piece" && p) {
+      result = this.movePiece(drag.hit.piece, drag.hit.piece.x + p[0] - drag.start[0], drag.hit.piece.y + p[1] - drag.start[1], drag.rotation, drag.turned);
+    } else if (drag.mode === "cut" && p) {
       const end = M.snapCorner(drag.start, p, this.house, this.level, e.shiftKey);
       result = M.cutRoom(this.house, drag.start, end.p, this.level);
       const len = Math.hypot(end.p[0] - drag.start[0], end.p[1] - drag.start[1]);
@@ -435,7 +465,8 @@ export class Builder {
       return;
     }
     // drawing or moving rooms and walls: no roof, the walls rise under the mouse
-    if (result.preview) this.pendingPreview = { house: result.preview, env: this.env, roof: !["draw", "wall", "room"].includes(drag.mode) };
+    if (result.pieces) this.pendingPreview = { house: this.house, env: this.env, roof: false, pieces: result.pieces };
+    else if (result.preview) this.pendingPreview = { house: result.preview, env: this.env, roof: !["draw", "wall", "room"].includes(drag.mode) };
     this.showLabel(result.text ? (result.problem ? `${result.text} · ${result.problem}` : result.text) : result.problem, result.at, !!result.problem);
     this.guide(result);
   }
@@ -452,6 +483,88 @@ export class Builder {
              problem: other ? `it would overlap room ${other.name}` : null,
              text: `${room.name} ${dx >= 0 ? "+" : ""}${M.g(dx)}, ${dy >= 0 ? "+" : ""}${M.g(dy)} m`,
              at: [r.x + r.width / 2, r.y + r.depth / 2, 0.3] };
+  }
+
+  // The room of a floor under a point, its plan (furniture.js planRoom: inside, door swings, windows).
+  roomAt(level, x, y) {
+    const f = M.floorAt(this.house, level);
+    const r = f && f.rooms.find((r) => (r.points ? M.inside(r.points, x, y)
+                                                : x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.depth));
+    if (!r) return null;
+    return { floor: f, room: r, plan: F.planRoom(f, r, M.deriveWalls(f, M.baseZ(this.house, level))) };
+  }
+
+  // Drag a piece of furniture to (x, y): snapped (grid, walls), turned to the wall it is against
+  // (unless R turned it), checked (furniture.js problem: the rules of the server); the commands:
+  // move_furniture in its room, remove + add into another room.
+  movePiece(piece, x, y, rotation, turned = false) {
+    const at = this.roomAt(piece.level, x, y);
+    const name = F.spec(piece.type).es;
+    if (!at) return { problem: "fuera de la casa", text: name, at: [x, y, (piece.z || 0) + piece.height + 0.3] };
+    const s = F.spec(piece.type);
+    if (s.wall && !turned) rotation = F.facing(at.plan, x, y);
+    let moved = { ...piece, rotation, room: at.room.name };
+    [moved.x, moved.y] = F.snapPiece(at.plan, moved, x, y, 0.25, [piece.x, piece.y]);
+    const others = this.pieces.filter((q) => q.room === at.room.name && q.level === piece.level && !(q.id === piece.id && q.room === piece.room));
+    if (at.room.name !== piece.room) moved = { ...moved, id: "__moved", parent: "" };
+    const problem = F.problem(at.plan, moved, others);
+    const lx = Math.round((moved.x - at.room.x) * 1000) / 1000, ly = Math.round((moved.y - at.room.y) * 1000) / 1000;
+    let commands;
+    if (at.room.name === piece.room) {
+      if (Math.abs(moved.x - piece.x) < 1e-6 && Math.abs(moved.y - piece.y) < 1e-6 && moved.rotation === piece.rotation) return { idle: true };
+      commands = [{ action: "move_furniture", item: piece.id, room: piece.room, level: piece.level, x: lx, y: ly, rotation: moved.rotation }];
+    } else {
+      const add = { action: "add_furniture", type: piece.type, room: at.room.name, level: piece.level, x: lx, y: ly, rotation: moved.rotation };
+      for (const k of ["width", "depth", "height"]) if (Math.abs(piece[k] - s[k]) > 1e-6) add[k] = piece[k];
+      commands = [{ action: "remove_furniture", item: piece.id, room: piece.room, level: piece.level }, add];
+    }
+    const pieces = this.pieces.map((q) => (q.id === piece.id && q.room === piece.room ? moved : q));
+    return { commands, pieces, problem: problem && problem.replace(/^it /, ""), piece: moved,
+             text: `${name} · ${at.room.name} ${M.g(lx)}, ${M.g(ly)} m`, at: [moved.x, moved.y, (piece.z || 0) + piece.height + 0.35] };
+  }
+
+  // R: turn the piece being dragged (preview), or the selected piece (a change), 90 degrees.
+  async rotate() {
+    if (this.drag && this.drag.mode === "piece") {
+      this.drag.rotation = F.rotation(this.drag.rotation + 90);
+      this.drag.turned = true;
+      if (this.drag.last) this.move(this.drag.last);
+      return;
+    }
+    const sel = this.selection;
+    if (!sel || sel.kind !== "piece" || this.busy) return;
+    const piece = this.pieces.find((p) => p.id === sel.id && p.room === sel.room);
+    if (!piece) return;
+    await this.commit([{ action: "move_furniture", item: piece.id, room: piece.room, level: piece.level, rotation: F.rotation(piece.rotation + 90) }], { what: "turn " + piece.id });
+  }
+
+  // A piece from the palette of a room: the server puts it where it fits best.
+  addPiece(type, room, level = this.level) {
+    return this.commit([{ action: "add_furniture", type, room, level }], { what: type });
+  }
+
+  // "Amueblar": the automatic furniture of a room, or of the whole house (and its interior doors).
+  furnish(room = null, level = this.level) {
+    return this.commit([room ? { action: "auto_furnish", room, level } : { action: "auto_furnish" }], { what: "amueblar" });
+  }
+
+  setKind(room, kind, level = this.level) {
+    return this.commit([{ action: "set_room_kind", room, level, kind }], { what: kind });
+  }
+
+  // The interior view on or off: no roof, the walls cut at CUT, the floor ``level`` (the floor
+  // selector's: P0 when it shows the whole house; the floors below it see-through).
+  toggleCutaway(on = !this.cutaway) {
+    this.cutaway = on;
+    if (this.house) this.show(this.house, this.env);
+    return on;
+  }
+
+  // The floor shown by the interior view: the next one up (round) = the floor selector's.
+  nextLevel() {
+    if (!this.house) return 0;
+    this.setView((this.level + 1) % this.house.floors.length);
+    return this.level;
   }
 
   roofTop(house) {
@@ -516,6 +629,7 @@ export class Builder {
       return;
     }
     if (hit.kind === "ground" || hit.kind === "roof") return this.select(null);
+    if (hit.kind === "piece") return this.select({ kind: "piece", id: hit.piece.id, room: hit.piece.room, level: hit.piece.level, type: hit.piece.type });
     if (hit.kind === "room") return this.select({ kind: "room", name: hit.room.name, level: hit.level });
     if (hit.kind === "wall") return this.select({ kind: "wall", id: hit.wall.id, level: hit.wall.level });
     return this.select({ kind: hit.kind, wall: hit.wall.id, position: hit.opening.position, level: hit.wall.level });
@@ -617,6 +731,7 @@ export class Builder {
     const f = M.floorAt(this.house, sel.level);
     if (!f) return null;
     if (sel.kind === "room") return f.rooms.some((r) => r.name === sel.name) ? sel : null;
+    if (sel.kind === "piece") return this.pieces.some((p) => p.id === sel.id && p.room === sel.room) ? sel : null;
     const walls = M.deriveWalls(f, M.baseZ(this.house, f.level));
     if (sel.kind === "wall") return walls.some((w) => w.id === sel.id) ? sel : null;
     const ops = f[sel.kind + "s"].filter((o) => o.wall === sel.wall);
@@ -640,7 +755,10 @@ export class Builder {
     let box = null;
     if (sel.kind === "room") {
       const r = f.rooms.find((x) => x.name === sel.name);
-      if (r) box = [[r.x, r.y, z], [r.x + r.width, r.y + r.depth, z + f.height]];
+      if (r) box = [[r.x, r.y, z], [r.x + r.width, r.y + r.depth, z + (this.cutaway ? CUT : f.height)]];
+    } else if (sel.kind === "piece") {
+      const p = this.pieces.find((q) => q.id === sel.id && q.room === sel.room);
+      if (p) { const [a, b, c, d] = F.bbox(F.footprint(p)); box = [[a, b, p.z || 0], [c, d, (p.z || 0) + p.height]]; }
     } else {
       const w = M.deriveWalls(f, z).find((x) => x.id === (sel.kind === "wall" ? sel.id : sel.wall));
       if (w) {
@@ -695,6 +813,12 @@ export class Builder {
   }
 
   async remove() {
+    if (this.selection && this.selection.kind === "piece") {
+      const sel = this.selection;
+      this.select(null);
+      await this.commit([{ action: "remove_furniture", item: sel.id, room: sel.room, level: sel.level }], { what: "delete " + sel.id });
+      return;
+    }
     const res = M.deleteCommand(this.house, this.selection);
     if (!res) return;
     if (res.problem) { this.say({ error: res.problem, local: true }); return; }
@@ -713,7 +837,8 @@ export class Builder {
   // What is under a point of the page (tests): {kind, ...} or null.
   pickAt(x, y) {
     const hit = this.pick({ clientX: x, clientY: y });
-    return hit && { kind: hit.kind, wall: hit.wall && hit.wall.id, room: hit.room && hit.room.name, point: hit.point };
+    return hit && { kind: hit.kind, wall: hit.wall && hit.wall.id, room: hit.room ? hit.room.name : hit.piece && hit.piece.room,
+                    piece: hit.piece && hit.piece.id, point: hit.point };
   }
 
   // The base of the floor being drawn on (0 = the ground).

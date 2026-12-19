@@ -85,6 +85,7 @@ def generate_house(
         "floors": [],
         "roof": [],
         "openings": [],
+        "furniture": [],
         "environment": [],
     }
 
@@ -143,6 +144,13 @@ def generate_house(
         part = str(obj.get("aig_type", "")).replace("roof_", "")
         tag([obj], timeline.roof_target(part), top)
         created["roof"].append(obj)
+
+    # the interior (blender/interior/): it appears with the floor of its storey
+    from ..interior import furniture as furniture_mod
+
+    for obj in furniture_mod.build_furniture(house):
+        tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
+        created["furniture"].append(obj)
 
     if environment:
         created["environment"].extend(build_environment(house, scene))
@@ -311,7 +319,7 @@ def setup_camera_and_light(
         for sub in house_coll.children:
             if sub.name.endswith(("Environment", "Rig")):
                 continue  # frame the building, not the terrain
-            objects.extend(sub.objects)
+            objects.extend(o for o in sub.objects if not o.hide_render)  # (a cutaway hides some)
     lo, hi, centre = common.frame_scene(objects)
     radius = max((hi - lo).length / 2.0, 1.0)
 

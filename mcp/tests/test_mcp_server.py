@@ -40,8 +40,9 @@ class FakeRenderer:
     def __init__(self, work):
         self.work, self.count, self.lock, self.calls = work, 0, threading.Lock(), []
 
-    def render(self, house_json, quality="normal", progress=None, cancelled=None):
+    def render(self, house_json, quality="normal", progress=None, cancelled=None, interior=False):
         self.calls.append((json.loads(house_json), quality))
+        self.interior = interior
         self.count += 1
         run = os.path.join(self.work, "render-%03d" % self.count)
         os.makedirs(run)
@@ -92,7 +93,9 @@ def test_initialize_and_list_tools(session):
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
                      "add_tree", "remove_tree", "move_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
-                     "set_structure", "set_vapour_barrier", "set_windows", "set_site", "render_house",
+                     "set_structure", "set_vapour_barrier", "set_windows", "set_site",
+                     "set_room_kind", "auto_furnish", "clear_furniture", "add_furniture", "move_furniture",
+                     "remove_furniture", "render_house",
                      "animate_house",
                      "export_energyplus", "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
@@ -903,3 +906,77 @@ def test_any_plan_through_the_view_and_the_tools(http, session):
     assert not out.get("isError") and out["structuredContent"]["house"]["roof"]["type"] == "flat"
     out = call(session, "add_tree", x=-4.5, y=13)
     assert not out.get("isError") and out["structuredContent"]["house"]["terrain"]["trees"][-1] == {"x": -4.5, "y": 13.0}
+
+
+def test_the_interior_tools(session):
+    """Room kinds and furniture (blender/interior/): tools and commands, in the outputs, undo."""
+    call(session, "create_house", example="cottage")
+    empty = call(session, "get_house")["structuredContent"]
+    assert empty["interior"] == {"rooms": [], "pieces": 0, "missing": []}
+    done = call(session, "auto_furnish")["structuredContent"]
+    assert done["house"]["house"]["furnished"] is True and "interior doors" in done["changes"][0]
+    rooms = {r["room"]: r for r in done["interior"]["rooms"]}
+    assert rooms["cocina"]["kind"] == "kitchen" and rooms["cocina"]["auto"] is True
+    assert {"sink", "stove", "fridge"} <= {p["type"] for p in rooms["cocina"]["pieces"]}
+    bed = next(p for p in rooms["dormitorio"]["pieces"] if p["type"] == "bed")
+    assert set(bed) >= {"id", "type", "x", "y", "z", "rotation", "width", "depth", "height", "auto"}
+    added = call(session, "add_furniture", type="plant", room="dormitorio")["structuredContent"]
+    room = next(r for r in added["house"]["floors"][0]["rooms"] if r["name"] == "dormitorio")
+    assert room["furniture"][-1]["type"] == "plant"
+    refused = call(session, "move_furniture", item="bed", dx=-1)
+    assert refused["isError"] and "overlap" in refused["content"][0]["text"]
+    kind = call(session, "set_room_kind", room="cocina", kind="dining")["structuredContent"]
+    assert next(r for r in kind["interior"]["rooms"] if r["room"] == "cocina")["kind"] == "dining"
+    gone = call(session, "remove_furniture", item="plant", room="dormitorio")["structuredContent"]
+    assert gone["changes"] == ["removed the plant of dormitorio"]
+    cleared = call(session, "clear_furniture")["structuredContent"]
+    assert cleared["house"]["house"].get("furnished") is None and cleared["interior"]["pieces"] == 0
+    back = call(session, "undo", steps=1)["structuredContent"]
+    assert back["interior"]["pieces"] > 0
+    batch = call(session, "execute_commands", commands=[
+        {"action": "clear_furniture", "room": "salon"}, {"action": "add_furniture", "type": "sofa", "room": "salon"}])
+    assert not batch["isError"]
+    salon = next(r for r in batch["structuredContent"]["interior"]["rooms"] if r["room"] == "salon")
+    assert [p["type"] for p in salon["pieces"]] == ["sofa"]
+
+
+def test_the_interior_render_is_a_cutaway(session):
+    call(session, "create_house", example="cottage")
+    call(session, "auto_furnish")
+    shot = call(session, "render_house", quality="draft", interior=True, include_image=False)
+    assert not shot["isError"] and session.renderer.interior is True
+    call(session, "render_house", quality="draft", include_image=False)
+    assert session.renderer.interior is False
+    said = session.command(text="render borrador del interior")
+    assert said["error"] is None and session.renderer.interior is True
+
+
+def test_the_3d_view_gets_the_furniture(http):
+    _, _, furnished = builder(http, commands=[{"action": "auto_furnish"}])
+    assert furnished["error"] is None and furnished["interior"]["pieces"] > 0
+    piece = furnished["interior"]["rooms"][0]["pieces"][0]
+    room = furnished["house"]["floors"][0]["rooms"][0]
+    _, _, moved = builder(http, commands=[{"action": "move_furniture", "item": piece["id"], "room": room["name"],
+                                           "x": round(piece["x"] - room["x"], 3), "y": round(piece["y"] - room["y"], 3),
+                                           "rotation": piece["rotation"]}])
+    assert moved["error"] is None or "fit" in moved["error"]
+    _, _, back = builder(http, undo=1)
+    assert back["error"] is None
+
+
+def test_furniture_in_a_polygon_room_through_the_tools(session):
+    """#23 on #22 round 2: an office whose longest wall is angled; its desk takes that angle (any
+    rotation in the interior output and in the room's own list), the tool schema takes any angle."""
+    call(session, "create_house", example="cottage")
+    out = call(session, "create_room", name="despacho", points=[[12, 0], [17, 0], [17, 1], [12, 5]])
+    assert not out.get("isError"), out
+    done = call(session, "auto_furnish", room="despacho")["structuredContent"]
+    room = next(r for r in done["interior"]["rooms"] if r["room"] == "despacho")
+    desk = next(p for p in room["pieces"] if p["type"] == "desk")
+    assert desk["rotation"] % 90 != 0, desk
+    turned = call(session, "move_furniture", item="desk", room="despacho", rotation=desk["rotation"])
+    assert not turned["isError"]
+    plant = call(session, "add_furniture", type="plant", room="despacho", x=0.5, y=0.5, rotation=12.5)
+    assert not plant["isError"], plant["content"][0]["text"]
+    mine = next(r for r in plant["structuredContent"]["house"]["floors"][0]["rooms"] if r["name"] == "despacho")
+    assert mine["furniture"][-1]["rotation"] == 12.5

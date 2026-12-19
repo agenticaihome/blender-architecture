@@ -1483,6 +1483,11 @@ cottage) y se manda al soltar:
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
 | 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
+| ▤ Interior | la vista en corte: sin tejado, las paredes cortadas a 1,15 m, la planta del selector Casa · P0 · P1 (Casa: la baja; las de abajo transparentes); se llega a los muebles | — |
+| 🛋 Amueblar | los muebles automáticos de toda la casa (o de la habitación elegida) y las puertas interiores que falten | `auto_furnish` |
+| arrastrar un mueble (vista Interior) | lo mueve: rejilla de 5 cm, la espalda se pega a la pared cercana y se gira hacia ella, rojo donde no cabe; a otra habitación también | `move_furniture` (otra habitación: `remove_furniture` + `add_furniture`) |
+| R / clic + Supr | gira 90° el mueble (al arrastrarlo o elegido) / lo borra; arrastrado junto a una pared inclinada se pone de espaldas a ella, con su ángulo | `move_furniture rotation` / `remove_furniture` |
+| clic en el suelo de una habitación (vista Interior) | su paleta: qué es (salón, cocina…), *+ mueble* de su tipo, *Amueblar* esa habitación, lo que no cabe | `set_room_kind` / `add_furniture` / `auto_furnish` |
 | botón derecho / central / rueda | girar / desplazar / zoom | — |
 
 ```text
@@ -2116,6 +2121,99 @@ docker compose run --rm blender pytest service/tests/test_intents.py service/tes
 
 ---
 
+## Interiores (habitaciones y muebles)
+
+![el cottage amueblado en la vista Interior: paredes cortadas, sin tejado](docs/preview_interior.png)
+
+`blender/interior/` es una capa propia (Python puro salvo las mallas), dentro del mismo modelo:
+
+**Decisiones de #23 (2026-12-16):** se enriquecerá el catálogo propio compartido por Blender
+y la vista web; **no** se integrarán armarios de Home Builder en esta capa (el addon sigue
+disponible en el editor). `create_house` **sigue sin muebles**: Amueblar / `auto_furnish` los
+activa explícitamente. #22 se fusionó el 2026-12-16 y ya no es un bloqueo para #23.
+
+Esta etapa incorpora el punto 5: luz y acústica usan `room.kind` cuando está indicado y
+solo recurren al nombre si falta. Conserva las fórmulas, los límites y la clasificación
+previos de cada estudio; no cambia las casas sin `kind` ni añade muebles por defecto.
+Pendientes para PRs separados, sin bloquear #23: **estilo** de los muebles según la casa
+(medieval: madera oscura y bancos; moderna: lacado blanco; fantasía: su paleta), **escaleras**
+rectas/en L/en U/de caracol con hueco en el suelo superior y **movimiento de grupos**
+(la cama con sus mesitas). No están implementados aquí.
+
+* **Tipo de habitación** (`rooms[].kind`): `living`, `kitchen`, `dining`, `bedroom`,
+  `bathroom`, `hall`, `garage`, `office`, `storage`, `porch` u `other` (sin muebles). Sin
+  `kind`, sale del nombre en español o inglés (`cocina_2`, `dormitorio`, `baño`, `despacho`,
+  `garaje`, `recibidor`, `trastero`, `main` = salón…: `catalogue.kind_of`).
+* **Muebles**: `house.furnished` enciende la capa. Una habitación **sin** lista `furniture`
+  tiene la distribución automática de su tipo (derivada como las paredes: sigue a la
+  habitación si cambia de tamaño o se mueve una puerta); **con** lista (`[]` = vacía) tiene los
+  muebles puestos o movidos a mano: `{id, type, x, y, rotation, width?, depth?, height?,
+  parent?}`, (x, y) el centro en coordenadas de la habitación (desde su `x, y`: en una
+  habitación polígono, la esquina de su caja), `rotation` en grados (0, 90, 180, 270 en las
+  paredes de un rectángulo; cualquier ángulo, a 0,001°, contra una pared inclinada). El primer cambio a
+  mano de una habitación guarda sus muebles automáticos como su lista; `auto_furnish` la
+  devuelve a automática.
+* **Reglas** (`blender/interior/layout.py`, deterministas, sin azar): nada fuera de la
+  habitación ni encima de otro mueble; cada mueble deja libre su espacio delante (sentarse,
+  abrir, pasar) o alrededor (mesa, isla, coche); el **barrido de las puertas** (un cuadrado del
+  ancho de la puerta, a los dos lados de una puerta interior) siempre libre; **delante de una
+  ventana** nada más alto que su alféizar (una cama, un sofá, una encimera o un escritorio sí;
+  un armario o una nevera no). Por tipo:
+  dormitorio: cama de matrimonio contra la pared opuesta a la puerta, centrada, mesitas a los
+  lados, armario en una esquina de otra pared, escritorio bajo la ventana si hay sitio (una
+  habitación estrecha: cama individual); cocina: fregadero bajo la ventana, fuegos a ~1 m,
+  nevera en una esquina, encimeras en todo lo que queda de esa pared y un tramo en L, isla si
+  es grande (≥ 3,4 m de lado), si no una mesa; salón: sofá de cara a la ventana con mesa baja,
+  sillón y mueble de la tele enfrente, estantería, comedor si pasa de 30 m²; comedor: mesa con
+  sillas y aparador; baño: bañera (o ducha si es pequeño), inodoro, lavabo; recibidor,
+  despacho, garaje (coche + banco de trabajo), trastero (estantes), porche. Lo que no cabe se
+  dice (`missing`) y se intenta antes una versión más pequeña.
+* **Puertas interiores**: `auto_furnish` pone primero una puerta a cada habitación a la que no
+  se llega (desde las que tienen puerta a la calle; en una planta alta, desde la mayor, donde
+  llegaría la escalera), en la pared más larga que comparte con una a la que sí se llega
+  (`doors: false` no las pone). Los ejemplos no tenían ninguna. También en una pared
+  inclinada compartida.
+* **Habitaciones polígono** (una L, un mirador, una esquina cortada: docs/FREE_FORM.md): su
+  interior es el polígono de las caras interiores de sus paredes y tiene un lado por arista
+  (`e0`, `e1`…, en el orden de `points`). Las mismas reglas: un mueble de pared se apoya en
+  cualquier arista recta y **toma su ángulo** (su planta es entonces un rectángulo girado, no se
+  encaja a los ejes); «dentro», «solapa», el barrido de las puertas y el frente de las ventanas
+  se comprueban con esos polígonos (en una L nada cruza la esquina interior; el frente de una
+  ventana en una pared inclinada es un rectángulo girado). «La pared de enfrente» de una arista
+  es la que más la mira. Al cambiar la forma de la habitación sus muebles a mano se quedan
+  donde están en la casa (sus x, y se recalculan) y se quita el que quedaría fuera; lo que no
+  cabe se dice en `missing`. En la web el arrastre pega el mueble a la pared inclinada más
+  cercana (y a una segunda en una esquina); en Blender se gira la malla con su ángulo.
+
+  ![un despacho con una pared inclinada: escritorio, sillón y estantería de espaldas a ella](docs/preview_interior_polygon.png)
+
+Herramientas (MCP y órdenes estructuradas): `set_room_kind`, `auto_furnish` (`room` o toda la
+casa), `clear_furniture`, `add_furniture` (sin `x`/`y`: donde mejor cabe; sin `room`: en la
+primera habitación de un tipo que lo tiene), `move_furniture` (`x`/`y` o `dx`/`dy`,
+`rotation`), `remove_furniture` (`item`: su id o su tipo). Las salidas traen `interior`: cada
+mueble donde está (centro en la casa, giro, tamaño) y lo que no cupo. Frases:
+
+| frase | órdenes |
+| --- | --- |
+| amuebla la casa · furnish the house | `auto_furnish` |
+| amuebla el salón | `auto_furnish room=salon` |
+| pon una isla en la cocina | `add_furniture type=island room=cocina` |
+| añade una cama al dormitorio · add a bed to the bedroom | `add_furniture type=bed room=dormitorio` |
+| pon dos sillones en el salón | 2 × `add_furniture type=armchair` |
+| quita el sofá · remove the sofa | `remove_furniture item=sofa` |
+| mueve la cama 50 cm al oeste · gira la cama | `move_furniture dx=-0.5` · `rotation` +90 |
+| el despacho es un dormitorio · the kitchen is a dining room | `set_room_kind kind=bedroom` |
+| vacía el salón · quita todos los muebles | `clear_furniture` |
+| render del interior | `render_house interior=true` |
+
+En Blender (`blender/interior/furniture.py`) cada mueble es una malla de pocas caras hecha de
+las mismas cajas que dibuja la web (`blender/interior/shapes.py` ↔ `web/builder/furniture.js`,
+iguales por el test de `web/tests/fixtures/furniture.json`), con materiales de la paleta
+(`FURNITURE` es el sombreador de madera de los suelos en roble claro, tela, lino, cerámica,
+metal, encimera…), `aig_type: furniture`; aparece con el suelo en la animación y va en el glTF.
+`render_house interior: true` (`build_house.py --interior`) hace un **corte**: sin tejado ni
+plantas altas en el render, cámara a 62°.
+
 ## Construcción y emplazamiento
 
 `blender/model/construction.py` (Python puro) dice de qué está hecha la casa, dentro del mismo
@@ -2324,7 +2422,10 @@ tienen límites entre viviendas distintas (se dan como información).
   Por eso un SATE de EPS bajo un revoco fino pierde algún dB y un trasdosado de lana mineral
   gana. Por debajo de ~50 kg/m² la ley de masa se queda corta: se marca *ligero*.
 * **Fachada y cubierta de cada habitación protegida** (dormitorios y estancias; no cocinas,
-  baños, pasillos): `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
+  baños, pasillos): el uso viene de `room.kind`, con el nombre como respaldo solo si falta.
+  Se conserva la clasificación del estudio: `dining`, `office` y el uso genérico `other`
+  son estancias protegidas; `kitchen`, `bathroom`, `hall`, `garage`, `storage` y `porch` no.
+  `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
   transmisiones indirectas ni forma de fachada), con el R_A,tr de muro (R_A − 4), ventanas
   (sencillo 24, doble 28, bajo emisivo 29, triple 31 dBA) y puertas (20) combinado por áreas.
   Límite de la **tabla 2.1** según el ruido exterior `Ld` del emplazamiento (`set_site ld`; sin
@@ -2364,7 +2465,10 @@ viviendas, así que la referencia son las recomendaciones habituales.
   superficies y `R` su reflectancia media según el acabado interior (yeso pintado claro 0,7,
   baldosa 0,4, madera 0,3–0,4, vidrio 0,1…).
 * **Mínimos** de BS 8206-2: cocinas 2 %, estancias 1,5 %, dormitorios 1 % (baños, pasillos,
-  trasteros: ninguno; el tipo sale del nombre de la habitación). UNE-EN 17037 (que sustituyó a
+  trasteros, garajes y porches: ninguno). El uso viene de `room.kind`, con el nombre como
+  respaldo solo si falta; se conserva el mínimo de estancia para `dining`, `office` y el
+  uso genérico `other` (no tener muebles automáticos no exime de estos estudios).
+  UNE-EN 17037 (que sustituyó a
   BS 8206-2) pide una iluminancia en una parte de la habitación y de las horas de luz que
   depende del clima del lugar; el factor medio es su primera aproximación habitual. La
   iluminancia media con 10 000 lx fuera se da como orientación.
