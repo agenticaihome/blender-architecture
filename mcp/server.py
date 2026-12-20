@@ -446,7 +446,8 @@ class HouseSession:
 
     def state(self, changes=None, building=None):
         house = self.plan.building(building).house
-        data = {"summary": self.summary(building), "house": house.to_dict(),
+        # (of a site: the building as a house of its own, the site's terrain and climate)
+        data = {"summary": self.summary(building), "house": self.subject(building).to_dict(),
                 "walls": edits.walls(house), "history": self.history.state(),
                 "interior": interior.furnish(house).to_dict()}
         if house.stairs:

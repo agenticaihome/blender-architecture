@@ -439,8 +439,9 @@ class RuleParser(Parser):
         m = BUILDING_REMOVE.search(low)
         if m and not re.search(r"\b(ventana|puerta|window|door|habitacion|room|arbol|tree)\w*", low[:m.start()]):
             return done("remove_building", building=m.group(1))
-        side = re.search(SIDE + r"|\b(?:hacia el|towards the)\s+(norte|sur|este|oeste|north|south|east|west)\b", low)
-        side = SIDES[side.group(1) or side.group(2)] if side else None
+        side = re.search(SIDE + r"|\b(?:hacia el|towards the)\s+(norte|sur|este|oeste|north|south|east|west)\b"
+                         r"|\b(north|south|east|west)\b", low)  # (Spanish "este" is also "this")
+        side = SIDES[next(g for g in side.groups() if g)] if side else None
         of = re.search(r"\b(?:de|of|junto a|next to)\s+" + BUILDING_REF, low)
         m = BUILDING_COPY.search(low)
         if m:
