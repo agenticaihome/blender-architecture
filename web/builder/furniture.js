@@ -62,12 +62,15 @@ export const MATERIALS = {
   modern_linen: "#f6f6f4", modern_metal: "#c9ccd0", modern_top: "#ececea",
   fantasy_wood: "#a0663f", fantasy_dark_wood: "#5a3b56", fantasy_fabric: "#2f8079", fantasy_cushion: "#d9a441",
   fantasy_linen: "#f2e1ee", fantasy_metal: "#c8a24a", fantasy_top: "#b9d3c9",
+  scandinavian_wood: "#d9bf94", scandinavian_dark_wood: "#efebe3", scandinavian_fabric: "#a9aba6",
+  scandinavian_cushion: "#e2dacb", scandinavian_linen: "#f4f1ea", scandinavian_metal: "#2c2c2c", scandinavian_top: "#eeebe4",
 };
 //: The styles of a house (shapes.py STYLES); any other: cottage.
-export const STYLES = ["cottage", "medieval", "modern", "fantasy"];
+export const STYLES = ["cottage", "medieval", "modern", "fantasy", "scandinavian"];
 //: [roughness, metalness] of the materials of a style that differ from their base (shapes.py FINISH)
 export const FINISH = {
   modern_wood: [0.25, 0], modern_dark_wood: [0.3, 0], modern_top: [0.2, 0], medieval_metal: [0.6, 0.7], fantasy_metal: [0.3, 0.8],
+  scandinavian_metal: [0.45, 0.6],
 };
 export const styleOf = (style) => (STYLES.includes(style) ? style : "cottage");
 // The material of ``key`` in ``style``: ``<style>_<key>`` when the style has its own.
@@ -108,7 +111,8 @@ function shapeBoxes(type, w, d, h, style) {
   const legs = (mat, a, b, p, q, top, s = 0.05) => {
     for (const x of [a, p - s]) for (const y of [b, q - s]) box(mat, x, y, 0, x + s, y + s, top);
   };
-  // what a top stands on: 4 legs (cottage), 2 solid ends (medieval), slim metal legs (modern), chunky legs (fantasy)
+  // what a top stands on: 4 legs (cottage), 2 solid ends (medieval), slim metal legs (modern), chunky legs (fantasy),
+  // slim light wood legs (scandinavian)
   const support = (a, b, p, q, top, s = 0.05) => {
     if (style === "medieval") {
       const e = Math.min(0.06, (p - a) / 4);
@@ -116,6 +120,7 @@ function shapeBoxes(type, w, d, h, style) {
       box("dark_wood", p - e, b, 0, p, q, top);
     } else if (style === "modern") legs("metal", a, b, p, q, top, Math.min(s, 0.03));
     else if (style === "fantasy") legs("dark_wood", a, b, p, q, top, Math.min(s * 1.4, (p - a) / 3, (q - b) / 3));
+    else if (style === "scandinavian") legs("wood", a, b, p, q, top, Math.min(s, 0.035));
     else legs("dark_wood", a, b, p, q, top, s);
   };
   const chair = (cx, cy, facing, mat = "wood") => {
@@ -123,6 +128,15 @@ function shapeBoxes(type, w, d, h, style) {
     if (style === "medieval") {  // a stool
       box(mat, cx - 0.17, cy - 0.17, 0.42, cx + 0.17, cy + 0.17, 0.46);
       box("dark_wood", cx - 0.12, cy - 0.12, 0, cx + 0.12, cy + 0.12, 0.42);
+      return;
+    }
+    if (style === "scandinavian") {  // an open back: two posts and a rail
+      const t = 0.03;
+      legs(mat, cx - s, cy - s, cx + s, cy + s, 0.43, t);
+      box(mat, cx - s, cy - s, 0.43, cx + s, cy + s, 0.46);
+      const back = cy - facing * s, ya = Math.min(back, back + facing * t), yb = Math.max(back, back + facing * t);
+      for (const px of [cx - s, cx + s - t]) box(mat, px, ya, 0.46, px + t, yb, 0.8);
+      box(mat, cx - s, ya, 0.7, cx + s, yb, 0.8);
       return;
     }
     const modern = style === "modern", seat = modern ? 0.44 : 0.43;
@@ -147,6 +161,7 @@ function shapeBoxes(type, w, d, h, style) {
       for (const px of [x0, x1 - p]) box("dark_wood", px, y0, 0, px + p, y0 + p, top);
       box("dark_wood", x0, y1 - 0.06, 0, x1, y1, h + 0.12);
     } else if (style === "modern") box("fabric", x0, y0, 0.08, x1, y0 + 0.1, top - 0.1);
+    else if (style === "scandinavian") box("wood", x0, y0, 0, x1, y0 + 0.05, top - 0.2);
     else if (style === "fantasy") {
       box("dark_wood", x0, y0, 0, x1, y0 + 0.06, top - 0.3);
       box("dark_wood", x0 + (x1 - x0) * 0.2, y0, top - 0.3, x1 - (x1 - x0) * 0.2, y0 + 0.06, top - 0.12);
@@ -159,6 +174,9 @@ function shapeBoxes(type, w, d, h, style) {
       frame = Math.min(0.24, h * 0.45);
       box("dark_wood", x0 + 0.08, y0 + 0.08, 0, x1 - 0.08, y1 - 0.08, 0.08);
       box("wood", x0, y0, 0.08, x1, y1, frame);
+    } else if (style === "scandinavian") {  // a light frame on legs
+      legs("wood", x0 + 0.04, y0 + 0.04, x1 - 0.04, y1 - 0.04, 0.12, 0.05);
+      box("wood", x0, y0, 0.12, x1, y1, frame);
     } else box("wood", x0, y0, 0, x1, y1, frame);
     box("linen", x0 + 0.04, y0 + 0.06, frame, x1 - 0.04, y1 - 0.04, h - 0.04);
     box("fabric", x0 + 0.02, y0 + Math.min(0.62, d * 0.32), h - 0.12, x1 - 0.02, y1 - 0.02, h);
@@ -219,6 +237,9 @@ function shapeBoxes(type, w, d, h, style) {
       if (style === "modern") {
         arm = Math.min(0.1, w * 0.12);
         legs("metal", x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06, 0.1, 0.03);
+      } else if (style === "scandinavian") {  // slim arms, on light wood legs
+        arm = Math.min(0.12, w * 0.12);
+        legs("wood", x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06, 0.1, 0.04);
       } else box("dark_wood", x0 + 0.05, y0 + 0.05, 0, x1 - 0.05, y1 - 0.05, 0.1);
       box("fabric", x0, y0, 0.1, x1, y1, 0.42);
       box("fabric", x0, y0, 0.42, x1, y0 + 0.22, h);

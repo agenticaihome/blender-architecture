@@ -201,7 +201,9 @@ function hash(i, seed = 0) {
 export function look(house) {
   const style = house.house.style;
   const stone = style === "medieval" || !!house.house.stone_walls;
-  return { style, wall: stone ? "stone" : "plaster", gable: style === "modern" ? (stone ? "stone" : "plaster") : "timber",
+  // the gable ends: timber-framed, but the wall itself in a modern or scandinavian house
+  const plain = style === "modern" || style === "scandinavian";
+  return { style, wall: stone ? "stone" : "plaster", gable: plain ? (stone ? "stone" : "plaster") : "timber",
            muntins: style !== "modern", lintels: stone, plinth: !stone };
 }
 
