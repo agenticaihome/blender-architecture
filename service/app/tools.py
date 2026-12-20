@@ -8,7 +8,7 @@ input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 
 from blender.interior import catalogue
 from blender.interior import edits as interior_edits
-from blender.model import construction, edits, stairs
+from blender.model import construction, edits, rules, stairs
 from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
@@ -64,7 +64,12 @@ HOUSE_OUT = {"type": "object", "properties": {
                               "room, levels, the room of the floor above their opening is in, "
                               "their rules (risers, riser, going, 2R+T...), footprint, free "
                               "space and opening (world x, y) and its area."},
-    "render": {"type": "object", "description": "With render: quality, seconds and files."}},
+    "render": {"type": "object", "description": "With render: quality, seconds and files."},
+    "warnings": {"type": "array", "items": {"type": "object"},
+                 "description": "After a change: the problems of the soft rules (check_house) it "
+                                "added. They never refuse a change; the hard rules do."},
+    "problems": {"type": "object", "description": "After a change: how many problems the house has "
+                                                  "now, per severity (error, warning, info)."}},
     "required": ["summary", "house", "walls"]}
 FILES_OUT = {"type": "object", "properties": {
     "summary": {"type": "string"}, "quality": {"type": "string"}, "seconds": {"type": "number"},
@@ -82,6 +87,24 @@ TOOLS = [
      "description": "The current house: a summary and its JSON model (mcp/schemas/house_schema.json).",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
      "outputSchema": HOUSE_OUT, "annotations": {"readOnlyHint": True}},
+    {"name": "check_house", "title": "Check the house (architectural rules)",
+     "description": "What is wrong with the house, and where (README section 21; "
+                    "blender/model/rules.py). Hard rules refuse an edit (rooms overlapping, "
+                    "openings off their wall or overlapping, stairs that do not fit...): a kept "
+                    "house never breaks them; a house given here that does gets an 'invalid' "
+                    "error. Soft rules only warn: " + "; ".join(
+                        "%s (%s): %s" % (code, sev, what) for code, (sev, what) in rules.RULES.items()
+                        if code != "invalid") + ". Each problem has code, severity, message "
+                    "(English), es (Spanish), and where: level, room, wall, opening {kind, index "
+                    "in floors[].doors / windows}, stair, at [x, y] (world), value and limit. "
+                    "house: check this house JSON instead of the session's (nothing changes).",
+     "inputSchema": {"type": "object", "properties": {"house": {"type": "object"}},
+                     "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "ok": {"type": "boolean"}, "text": {"type": "string"},
+         "counts": {"type": "object"}, "problems": {"type": "array", "items": {"type": "object"}}},
+         "required": ["summary", "ok", "counts", "problems"]},
+     "annotations": {"readOnlyHint": True}},
     {"name": "get_construction", "title": "Get the construction",
      "description": "What the house is made of: the layers of each element (exterior and "
                     "interior walls, roof, ground floor, floors between storeys) with their "

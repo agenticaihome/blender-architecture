@@ -86,6 +86,11 @@ CREATE_HOUSE = re.compile(r"\b(?:(?:crea|create|quiero|i want|i would like|i'd l
 MERGE = ("create_terrain", "modify_roof", "add_vegetation", "set_site", "set_windows")
 UNITS = {"cm": 0.01, "mm": 0.001, "m": 1.0}
 #: Questions about the house that a study answers (the *_study tools of the MCP server), no change.
+#: "revisa la casa", "check the house", "¿qué problemas tiene?": the architectural rules.
+CHECK = re.compile(r"\b(revisa\w*|comprueba\w*|valida\w*|check\w*|validate|review|inspect\w*)\b"
+                   r"(?:\s+\w+){0,3}?\s+\b(casa|house|plano|plan|planos|vivienda|diseno|design)\b"
+                   r"|\b(que problemas|problemas tiene|what(?:'s| is)? wrong|any problems|problems with|"
+                   r"errores de la casa|esta bien la casa|is the house ok)\b")
 STUDIES = [
     ("construction", r"\b(de que esta hecha|de que esta construida|materiales|envolvente|transmitancias?|valores u|"
                      r"u[- ]values?|what is it made of|what's it made of|construction report|capas|layers|"
@@ -231,6 +236,8 @@ class Understanding:
     study: Optional[str] = None
     #: A file of the house to export: energyplus (house.idf).
     export: Optional[str] = None
+    #: "revisa la casa": the architectural rules (check_house, blender/model/rules.py)
+    check: bool = False
     focus: Optional[str] = None  # the room the message was last about
     raw: str = ""  # the text, for the sentences of a question
 
@@ -238,7 +245,7 @@ class Understanding:
         other = {k: v for k, v in (("render", self.render), ("interior", self.interior),
                                    ("animate", self.animate),
                                    ("json", self.json), ("help", self.help), ("undo", self.undo),
-                                   ("study", self.study), ("export", self.export),
+                                   ("study", self.study), ("export", self.export), ("check", self.check),
                                    ("redo", self.redo)) if v}
         if self.notes:
             other["notes"] = [n[self.lang] for n in self.notes]
@@ -388,6 +395,8 @@ class RuleParser(Parser):
             if re.search(pattern, low):
                 u.study = study
                 break
+        if not u.study and CHECK.search(low):
+            u.check = True
         if re.search(r"\b(tower|torre)\b", low):
             u.notes.append(("Towers do not exist yet (roofs: gable, hip, flat).",
                             "Las torres no existen todavía (tejados: a dos aguas, a cuatro aguas, plano)."))

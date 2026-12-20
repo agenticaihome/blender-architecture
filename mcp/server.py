@@ -48,13 +48,13 @@ from app import commands, intents, tools  # noqa: E402
 from blender import live  # noqa: E402
 from blender.environment import layout  # noqa: E402  (pure Python: where the path and trees are)
 from blender.interior import layout as interior  # noqa: E402  (pure Python: where the furniture is)
-from blender.model import roofs, stairs  # noqa: E402  (pure Python: the roof of any plan, the stairs)
+from blender.model import roofs, rules, stairs  # noqa: E402  (pure Python: the roof of any plan, the rules, the stairs)
 from blender.model import House, construction, edits  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 log = logging.getLogger("mcp")
 
@@ -104,6 +104,11 @@ class HouseSession:
         self._house.validate()
         self.history = commands.History()
         self.lock = threading.Lock()
+        # the soft rules (blender/model/rules.py) of the last houses: id -> (house, problems); a
+        # house is never changed in place (the executor works on a copy), so its id is its version
+        self._checked = {}
+        #: the problems the last change added (its warnings)
+        self.warnings = []
 
     @property
     def house(self):
@@ -146,18 +151,41 @@ class HouseSession:
 
     def execute(self, batch, who=""):
         """Run structured commands, all or nothing (app/commands.py); one undo step.
-        Return the list of changes; raise CommandError (the house stays) if one is refused."""
+        Return the list of changes; raise CommandError (the house stays) if one is refused.
+        ``self.warnings``: the problems of the soft rules (blender/model/rules.py) the change
+        added; they never refuse it."""
         house, changes = commands.execute(self.house, batch, self.examples)
+        self.warnings = []
         if house is not self.house:
+            before = self.problems()
             self.history.push(self.house, who + commands.label(batch))
             self.house = house
+            self.warnings = rules.added(before, self.problems())
         return [c for done in changes for c in done]
 
+    def problems(self, house=None):
+        """The soft rules of ``house`` (default: the current one), cached per house."""
+        house = self.house if house is None else house
+        hit = self._checked.get(id(house))
+        if hit is None or hit[0] is not house:
+            hit = (house, rules.check(house))
+            if len(self._checked) >= 8:
+                self._checked.pop(next(iter(self._checked)))
+            self._checked[id(house)] = hit
+        return hit[1]
+
+    def check(self):
+        """rules.report of the current house, with the summary line."""
+        problems = self.problems()
+        return dict(rules.report(self.house, problems), text=rules.summary(problems))
+
     def undo_steps(self, steps=1):
+        self.warnings = []
         self.house, names = self.history.back(self.house, steps)
         return names
 
     def redo_steps(self, steps=1):
+        self.warnings = []
         self.house, names = self.history.forward(self.house, steps)
         return names
 
@@ -212,7 +240,7 @@ class HouseSession:
                                          "Eso lo hacen los agentes (herramientas MCP): %s.")
                                         % ", ".join(left))
                 if not (understood.commands or understood.question or undo or redo or left
-                        or understood.render):
+                        or understood.render or understood.check):
                     out["error"] = ("I did not understand it. Try: \"add a window to the kitchen\", "
                                     "\"make the house 12 m wide\", \"add 3 trees\"." if lang == 0 else
                                     "No lo he entendido. Prueba: \"añade una ventana a la cocina\", "
@@ -220,6 +248,7 @@ class HouseSession:
             try:
                 if text and understood.commands and not understood.question:
                     out["changes"] = self.execute(understood.commands, who="web: ")
+                    out["warnings"] = [p.to_dict() for p in self.warnings]
                 if undo:
                     names = self.undo_steps(undo)
                     out["changes"].append("undone: " + ", ".join(names) if names else "")
@@ -239,6 +268,9 @@ class HouseSession:
             except RenderError as error:
                 out["error"] = "the render failed: %s" % error
             out["changes"] = [c for c in out["changes"] if c]
+            if text and understood.check:  # "revisa la casa": every problem of the house
+                out["check"] = self.check()
+                out["check"]["text"] = rules.summary(self.problems(), lang)
             out.update(language=("en", "es")[lang], summary=self.summary(),
                        history=self.history.state())
             return out
@@ -261,6 +293,7 @@ class HouseSession:
                 self.from_editor(settle=SETTLE if (batch or undo or redo) else 0)
                 if batch:
                     out["changes"] = self.execute(batch, who="web: ")
+                    out["warnings"] = [p.to_dict() for p in self.warnings]
                 for steps, move, word in ((undo, self.undo_steps, "undo"), (redo, self.redo_steps, "redo")):
                     if steps:
                         names = move(steps)
@@ -296,7 +329,9 @@ class HouseSession:
             # these faces instead of computing a roof itself
             "roof": roofs.geometry(self.house).to_dict()},
             interior=interior.furnish(self.house).to_dict(),
-            stairs=[p.to_dict() for p in stairs.placed(self.house)])
+            stairs=[p.to_dict() for p in stairs.placed(self.house)],
+            # the soft rules: markers on the offending elements and the list of problems
+            problems=self.check())
         return data
 
     def state(self, changes=None):
@@ -307,6 +342,9 @@ class HouseSession:
             data["stairs"] = [p.to_dict() for p in stairs.placed(self.house)]
         if changes is not None:
             data["changes"] = changes
+            # what the change broke of the soft rules (never refused: check_house lists them all)
+            data["warnings"] = [p.to_dict() for p in self.warnings]
+            data["problems"] = rules.counts(self.problems())
         return data
 
     def run(self, batch, render=None):
@@ -336,6 +374,17 @@ class HouseSession:
 
     def tool_get_house(self):
         return self.state()
+
+    def tool_check_house(self, house=None):
+        if house is None:
+            return dict({"summary": self.summary()}, **self.check())
+        try:
+            other = House.from_dict(house)
+        except (ValueError, KeyError, TypeError) as error:
+            raise ToolError("not a house: %s" % error) from error
+        problems = rules.check(other)
+        return dict({"summary": "%s (the house given, not the session's)" % other.name},
+                    text=rules.summary(problems), **rules.report(other, problems))
 
     def tool_condensation_study(self):
         return dict({"summary": self.summary()}, **condensation.study(self.house))

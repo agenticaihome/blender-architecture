@@ -46,3 +46,7 @@ lenguaje natural (`execute_commands`: varias órdenes, todo o nada; `interpret`:
 salen de una frase) y las de §18:
 habitaciones, paredes, huecos, tejado y entorno (`create_room` … `add_path`). La tabla con sus
 argumentos está en el [README principal](../README.md#servidor-mcp).
+
+`check_house` (1.3.0) revisa la casa con las reglas de arquitectura (blender/model/rules.py):
+los problemas con su gravedad y dónde; las herramientas que cambian la casa traen `warnings`
+(lo que el cambio añadió). Ver [Reglas de arquitectura](../README.md#reglas-de-arquitectura-revisar-la-casa).
