@@ -197,16 +197,16 @@ def shift_to_origin(h: House) -> Tuple[float, float]:
                 r.x, r.y = float(r.x) + dx, float(r.y) + dy
         _shift_trees(h, dx, dy)
         h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
-        # a building of a site moves back by as much (siteplan.Building.absorb_shift): not saved
-        sx, sy = h.__dict__.get("_shift", (0.0, 0.0))
-        h.__dict__["_shift"] = (sx + dx, sy + dy)
     return dx, dy
 
 
 def _shift_trees(h: House, dx: float, dy: float) -> None:
-    """Trees placed by hand stay where they are on the ground when the house coordinates move."""
+    """Trees placed by hand stay where they are on the ground when the house coordinates move.
+    So does a building of a site (siteplan.Building.absorb_shift; the shift is not saved)."""
     for tree in h.terrain.trees or []:
         tree.x, tree.y = float(tree.x) + dx, float(tree.y) + dy
+    sx, sy = h.__dict__.get("_shift", (0.0, 0.0))
+    h.__dict__["_shift"] = (sx + dx, sy + dy)
 
 
 def _fit_footprint(h: House) -> None:
