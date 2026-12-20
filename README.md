@@ -2545,6 +2545,48 @@ Con el editor de Blender abierto, cada cambio de un sitio de 100 edificios le cu
 la web espera a que lo tenga (`SETTLE`, 5 s como mucho): ver las preguntas abiertas en
 [docs/MULTI_BUILDING.md](docs/MULTI_BUILDING.md).
 
+## Sonidos
+
+La vista 3D suena al construir (`web/builder/sound.js`): un sintetizador mínimo de Web Audio
+(osciladores, un buffer de ruido, filtros y envolventes). **Sin ficheros de audio**: nada que
+descargar ni licenciar; cada sonido son unas pocas notas programadas al tocarlo. Cálidos y bajos:
+cortos (< 250 ms; un estilo toca un acorde de ese estilo, < 1 s), volumen maestro bajo y un
+compresor antes de los altavoces (no satura aunque se solapen).
+
+* El **altavoz** de la barra silencia (también la tecla **M**) y el deslizador pone el volumen;
+  los dos se guardan en `localStorage` (`ba.sound.muted`, `ba.sound.volume`; por defecto 0,4).
+* El `AudioContext` se crea con el primer sonido tras un gesto del usuario (la política de
+  autoplay de los navegadores) y se suspende con la pestaña oculta. Silenciado: no se crea.
+* `app.js` llama a `sfx(nombre)` una vez por evento; el sonido de un cambio sale de sus órdenes
+  (`cueOf(commands)`: la última manda; mover una ventana = quitar + poner → ventana). La caja de
+  órdenes suena igual (y "render listo" cuando termina un render).
+
+| sonido | cuándo |
+| --- | --- |
+| `draw` | empieza un gesto: dibujar una habitación, coger una pared, una habitación, un mueble, una escalera, un edificio |
+| `tick` | cambia la etiqueta del gesto (pasos de 5 cm; como mucho uno cada 45 ms; más agudo cuanto más largo) |
+| `snap` | el gesto se engancha a una línea (pared, esquina) |
+| `commit` | una habitación, una pared, un movimiento, la pendiente del tejado |
+| `refuse` | rechazado (por la vista antes de enviar, o por el servidor): un "no" suave y grave |
+| `undo` / `redo` | deshacer / rehacer |
+| `delete` | quitar una habitación, una ventana, una puerta, un mueble, una escalera, un árbol, un edificio |
+| `window` / `door` | poner o mover una ventana (cristal) / una puerta (madera) |
+| `furniture` / `rotate` | poner, mover o amueblar / girar 90° (R, girar un edificio) |
+| `stair` / `floor` | una escalera (o su tipo) / una planta más |
+| `tree` / `roof` | plantar un árbol / el tipo de tejado |
+| `style` | el estilo: un acorde de cottage, medieval, modern, fantasy o scandinavian |
+| `select` | elegir algo con un clic |
+| `building_add` / `building_copy` / `building_move` / `building_select` | un edificio más / una copia / moverlo / elegir otro |
+| `warning` | el cambio añadió un aviso de las reglas |
+| `render` | un render de Blender está listo |
+
+Tests: `web/tests/sound.test.mjs` (un `AudioContext` falso: cada orden de la vista tiene su
+sonido, todos cortos, los `tick` limitados, silencio y volumen guardados, sin `AudioContext`
+antes de un gesto ni silenciado, todo pasa por el compresor). Si `window.__sfx` es un array, cada
+sonido pedido se apunta en él (`{cue, muted}`): lo usa el e2e.
+
+![el altavoz y el volumen en la barra](docs/preview_sounds_toolbar.png)
+
 
 ## Construcción y emplazamiento
 

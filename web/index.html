@@ -76,10 +76,15 @@
   .toast.show { opacity:1; } .toast.err { border-left-color:#c55; } .toast.warn { border-left-color:#e0a020; }
   /* the architectural rules (blender/model/rules.py): a button with the count, a list */
   /* the sounds (web/builder/sound.js): mute (M) and the volume */
-  .tools .snd { display:flex; align-items:center; gap:2px; }
-  .tools .snd button { min-width:0; padding:5px 6px; }
-  .tools .snd input { width:64px; accent-color:#b5893b; }
-  .tools .snd.muted input { opacity:.4; }
+  .tools .snd { position:relative; display:flex; }
+  .tools .snd button { min-width:0; padding:6px 6px; }
+  .tools .snd svg { display:block; }
+  .tools .snd.muted .on, .tools .snd:not(.muted) .off { display:none; }
+  /* the volume: over the speaker while the pointer (or the focus) is on it */
+  .tools .snd .vol { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); padding:6px 8px 8px; display:none; }
+  .tools .snd:hover .vol, .tools .snd:focus-within .vol { display:block; }
+  .tools .snd input { width:96px; accent-color:#b5893b; background:rgba(255,252,246,.96); border-radius:8px; padding:6px 8px; box-shadow:0 2px 10px rgba(60,50,30,.22); }
+  .tools .snd.muted input { opacity:.5; }
   .tools button#b-check .n { font-size:10px; line-height:1; min-width:14px; padding:1px 3px; border-radius:7px; background:#cfe0c3; color:#35512a; }
   .tools button#b-check.error .n { background:#c8423a; color:#fff; } .tools button#b-check.warning .n { background:#e0a020; color:#fff; }
   .probs { position:absolute; right:12px; bottom:84px; width:min(380px, 46%); max-height:calc(100% - 220px); overflow:auto; background:rgba(255,252,246,.96); color:#43392c; border-radius:10px; padding:6px 8px; font-size:12px; box-shadow:0 2px 12px rgba(60,50,30,.22); display:none; }
@@ -159,8 +164,7 @@
         <i class="sep"></i>
         <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
         <button id="b-check" title="revisar la casa: las reglas de arquitectura (tamaños, accesos, huecos, escaleras, voladizos); clic: la lista"><span class="n">0</span>Revisar</button>
-        <i class="sep"></i>
-        <span class="snd" id="snd"><button id="b-sound" title="sonido: silenciar (M)" aria-pressed="false"><span>🔊</span></button><input id="sound-vol" type="range" min="0" max="1" step="0.05" title="volumen" aria-label="volumen"></span>
+        <span class="snd" id="snd"><button id="b-sound" title="sonido: silenciar (M)" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path class="on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="off" d="M16 9l6 6M22 9l-6 6"/></svg></button><span class="vol"><input id="sound-vol" type="range" min="0" max="1" step="0.05" title="volumen" aria-label="volumen"></span></span>
       </div>
       <div class="sitebar" id="sitebar" title="los edificios del sitio: clic en uno (o en la vista 3D) para trabajar en él">
         <b>Edificios</b><span id="blist"></span><span class="sep"></span>
@@ -419,7 +423,6 @@ document.getElementById("b-redo").onclick = () => builder.redo();
 // the sounds: the speaker mutes (M too), the slider sets the volume; both kept in localStorage
 const sndBox = document.getElementById("snd"), sndButton = document.getElementById("b-sound"), sndVol = document.getElementById("sound-vol");
 function soundUi() {
-  sndButton.querySelector("span").textContent = sound.muted ? "🔇" : "🔊";
   sndButton.title = sound.muted ? "sonido: activar (M)" : "sonido: silenciar (M)";
   sndButton.setAttribute("aria-pressed", String(sound.muted));
   sndBox.classList.toggle("muted", sound.muted);
