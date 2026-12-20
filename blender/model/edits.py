@@ -197,6 +197,9 @@ def shift_to_origin(h: House) -> Tuple[float, float]:
                 r.x, r.y = float(r.x) + dx, float(r.y) + dy
         _shift_trees(h, dx, dy)
         h.width, h.depth = float(h.width) + dx, float(h.depth) + dy
+        # a building of a site moves back by as much (siteplan.Building.absorb_shift): not saved
+        sx, sy = h.__dict__.get("_shift", (0.0, 0.0))
+        h.__dict__["_shift"] = (sx + dx, sy + dy)
     return dx, dy
 
 
@@ -869,6 +872,8 @@ def create_terrain(h: House, size: float = 50.0, resolution: int = 64, relief: f
 
 
 def _layout(h: House):
+    if hasattr(h, "layout"):  # the shared ground of a site of many buildings (siteplan.Ground)
+        return h.layout()
     from ..environment import layout  # pure Python; imported late (it reads the model)
     return layout.Layout(h)
 

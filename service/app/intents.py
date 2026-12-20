@@ -19,6 +19,7 @@ nothing, undo). Another parser (an LLM behind it, for example) only has to give 
 """
 
 import copy
+import inspect
 import json
 import re
 import unicodedata
@@ -87,6 +88,36 @@ MERGE = ("create_terrain", "modify_roof", "add_vegetation", "set_site", "set_win
 UNITS = {"cm": 0.01, "mm": 0.001, "m": 1.0}
 #: Questions about the house that a study answers (the *_study tools of the MCP server), no change.
 #: "revisa la casa", "check the house", "¿qué problemas tiene?": the architectural rules.
+# -- a site of many buildings (docs/MULTI_BUILDING.md) --------------------------------------
+BUILDING_NOUN = r"(?:casa|edificio|vivienda|cabana|house|building|home|cabin)"
+#: "la casa 2", "el edificio b3", "house 2", "building #2"
+BUILDING_REF = (r"(?:(?:la|el|the)\s+)?" + BUILDING_NOUN + r"\s*(?:n(?:umero|o\.?|º)?\s*|#\s*)?(\d+|b\d+)\b")
+#: the same, the number optional ("mueve la casa diez metros": the active one)
+BUILDING_OPT = (r"(?:(?:la|el|the|this|esta|este)\s+)?" + BUILDING_NOUN + r"(?:\s*(?:#\s*)?(\d+|b\d+)\b)?")
+BUILDING_WORK = re.compile(r"^\s*(?:trabaj\w*|cambia\w*(?:\s+a)?|selecciona\w*|elige|activa\w*|edita\w*|"
+                           r"ve\s+a|vamos\s+a|work|switch(?:\s+to)?|select|edit|go\s+to|activate)"
+                           r"\s+(?:en|con|sobre|on|with|to)?\s*" + BUILDING_REF + r"\s*[.!]?\s*$")
+BUILDING_IN = re.compile(r"^\s*(?:en|in|on|para|for)\s+" + BUILDING_REF + r"\s*[,:]?\s+")
+BUILDING_ADD = re.compile(r"\b(?:(?:anade\w*|agrega\w*|pon|ponme|add|put|place)\s+(?:otra|otro|una|un|another|"
+                          r"a|an|one more)|(?:crea\w*|construye\w*|haz\w*|levanta\w*|create|build|make)\s+"
+                          r"(?:otra|otro|another|one more|una segunda|un segundo|a second))\s+(?:(?:nueva|nuevo|new|"
+                          r"segunda|segundo|second)\s+)?" + BUILDING_NOUN + r"\b")
+BUILDING_COPY = re.compile(r"\b(?:copia\w*|duplica\w*|clona\w*|repite|copy|duplicate|clone|repeat)\s+" + BUILDING_OPT)
+BUILDING_MOVE = re.compile(r"\b(?:mueve\w*|desplaza\w*|lleva\w*|move|shift)\s+" + BUILDING_OPT +
+                           r"\s+(?:(?:unos|some|about)\s+)?(\d+(?:[.,]\d+)?|" +
+                           "|".join(sorted(WORDS, key=len, reverse=True)) + r")\s*(?:m|metros?|metres?|meters?)\b"
+                           r"\s*(?:(?:hacia|para|towards?|to)\s+)?(?:(?:al|el|the|a la)\s+)?"
+                           r"(norte|sur|este|oeste|north|south|east|west)\b")
+BUILDING_TURN = re.compile(r"\b(?:gira\w*|rota\w*|voltea\w*|rotate|turn|spin)\s+" + BUILDING_OPT +
+                           r"(?:\s+(-?\d+(?:[.,]\d+)?)\s*(?:grados|degrees|deg|º)?)?"
+                           r"(?:\s+(?:a la |to the |hacia la )?(derecha|right|clockwise|izquierda|left|"
+                           r"counter-?clockwise|anticlockwise))?\s*[.!]?\s*$")
+BUILDING_REMOVE = re.compile(r"\b(?:borra\w*|elimina\w*|quita\w*|derriba\w*|remove|delete|demolish|"
+                             r"take away)\s+" + BUILDING_REF)
+BUILDING_LIST = re.compile(r"\b(?:lista\w*|list|muestra\w*|show|ensename|cuantas|cuantos|how many|which)\s+"
+                           r"(?:me\s+)?(?:las\s+|los\s+|the\s+)?(?:casas|edificios|viviendas|buildings|houses)\b")
+DIRECTION = {"north": (0, 1), "south": (0, -1), "east": (1, 0), "west": (-1, 0)}
+
 CHECK = re.compile(r"\b(revisa\w*|comprueba\w*|valida\w*|check\w*|validate|review|inspect\w*)\b"
                    r"(?:\s+\w+){0,3}?\s+\b(casa|house|plano|plan|planos|vivienda|diseno|design)\b"
                    r"|\b(que problemas|problemas tiene|what(?:'s| is)? wrong|any problems|problems with|"
@@ -238,6 +269,8 @@ class Understanding:
     export: Optional[str] = None
     #: "revisa la casa": the architectural rules (check_house, blender/model/rules.py)
     check: bool = False
+    #: "lista las casas": the buildings of the site (list_buildings)
+    buildings: bool = False
     focus: Optional[str] = None  # the room the message was last about
     raw: str = ""  # the text, for the sentences of a question
 
@@ -246,6 +279,7 @@ class Understanding:
                                    ("animate", self.animate),
                                    ("json", self.json), ("help", self.help), ("undo", self.undo),
                                    ("study", self.study), ("export", self.export), ("check", self.check),
+                                   ("buildings", self.buildings),
                                    ("redo", self.redo)) if v}
         if self.notes:
             other["notes"] = [n[self.lang] for n in self.notes]
@@ -262,7 +296,9 @@ class Parser:
     returns an Understanding. Whatever it returns goes through the executor, so a parser
     cannot do more than the tools of the house allow."""
 
-    def understand(self, text, house, lang=0, focus=None, examples=None):
+    def understand(self, text, house, lang=0, focus=None, examples=None, plan=None):
+        """``plan``: the site plan the house is the active building of (docs/MULTI_BUILDING.md),
+        for the sentences about buildings; None = a house alone."""
         raise NotImplementedError
 
 
@@ -325,10 +361,27 @@ def split(text, low):
 class RuleParser(Parser):
     """The rules of the parser, in English and Spanish."""
 
-    def understand(self, text, house, lang=0, focus=None, examples=None):
+    def understand(self, text, house, lang=0, focus=None, examples=None, plan=None):
         u = Understanding(lang=lang, focus=focus, raw=text)
         low = fold(text)
         self.examples = examples
+        if self.buildings(u, text, low, plan):
+            return u
+        m = BUILDING_IN.match(low)
+        if m:  # "en la casa 2, añade una ventana a la cocina": the rest is about building 2
+            ref = m.group(1)
+            if plan is not None:
+                try:
+                    house = plan.building(ref).house
+                    ref = plan.building(ref).id
+                except ValueError:
+                    pass
+            inner = self.understand(text[m.end():], house, lang=lang, focus=focus, examples=examples)
+            for command in inner.commands:
+                if command.get("action") not in ("set_house_json",):
+                    command.setdefault("building", ref)
+            inner.raw = text
+            return inner
         if re.fullmatch(r"\s*(help|ayuda|hola|hi|hello|hey|start|menu|\?|que puedes hacer\??|"
                         r"what can you do\??)\s*[.!]?\s*", low):
             u.help = True
@@ -365,6 +418,53 @@ class RuleParser(Parser):
         except Ask as ask:
             u.question, u.commands = ask.question, []
         return u
+
+    # -- buildings (a site of many) ------------------------------------------------------------
+
+    def buildings(self, u, text, low, plan):
+        """The sentences about the buildings of a site; True if this was one (``u`` has it)."""
+        def done(name, **slots):
+            slots = {k: v for k, v in slots.items() if v is not None}
+            u.intents.append(Intent(name, slots, text.strip()))
+            u.commands.append(dict({"action": name}, **slots))
+            return True
+
+        if BUILDING_LIST.search(low):
+            u.buildings = True
+            u.intents.append(Intent("list_buildings", {}, text.strip()))
+            return True
+        m = BUILDING_WORK.match(low)
+        if m:
+            return done("set_active_building", building=m.group(1))
+        m = BUILDING_REMOVE.search(low)
+        if m and not re.search(r"\b(ventana|puerta|window|door|habitacion|room|arbol|tree)\w*", low[:m.start()]):
+            return done("remove_building", building=m.group(1))
+        side = re.search(SIDE + r"|\b(?:hacia el|towards the)\s+(norte|sur|este|oeste|north|south|east|west)\b", low)
+        side = SIDES[side.group(1) or side.group(2)] if side else None
+        of = re.search(r"\b(?:de|of|junto a|next to)\s+" + BUILDING_REF, low)
+        m = BUILDING_COPY.search(low)
+        if m:
+            return done("add_building", copy=m.group(1) or (None if plan is None else plan.active),
+                        side=side, of=of.group(1) if of else None)
+        m = BUILDING_ADD.search(low)
+        if m:
+            style = next((STYLES[k] for k in sorted(STYLES, key=len, reverse=True)
+                          if re.search(r"\b%s\b" % re.escape(k), low[m.end():])), None)
+            example = next((PRESETS[k] for k in ("medieval", "cottage") if re.search(r"\b(?:como|like|tipo|ejemplo)\s+(?:la |el |the |a )?%s\b" % k, low)), None)
+            return done("add_building", side=side, of=of.group(1) if of else None, style=style,
+                        example=example)
+        m = BUILDING_MOVE.search(low)
+        if m:
+            dx, dy = DIRECTION[SIDES[m.group(3)]]
+            d = amount(m.group(2)) if m.group(2) in WORDS or m.group(2) in AMOUNTS else num(m.group(2))
+            return done("move_building", building=m.group(1), dx=dx * d or None, dy=dy * d or None)
+        m = BUILDING_TURN.search(low)
+        if m and (m.group(1) or plan is not None and not plan.single or m.group(2)):
+            by = num(m.group(2)) if m.group(2) else 90.0
+            if m.group(3) in ("derecha", "right", "clockwise"):
+                by = -abs(by)
+            return done("rotate_building", building=m.group(1), by=by)
+        return False
 
     # -- whole message ------------------------------------------------------------------------
 
@@ -1374,6 +1474,11 @@ def value_after(c, names):
     return num(m.group(1))
 
 
-def understand(text, house, lang=0, focus=None, examples=None, parser=None):
-    """``parser`` (RuleParser by default) on the text: an Understanding."""
-    return (parser or RuleParser()).understand(text, house, lang=lang, focus=focus, examples=examples)
+def understand(text, house, lang=0, focus=None, examples=None, parser=None, plan=None):
+    """``parser.understand`` (default the RuleParser); ``plan`` (the site plan) only goes to a
+    parser that takes it, so a parser written before the sites keeps working."""
+    parser = parser or RuleParser()
+    kwargs = dict(lang=lang, focus=focus, examples=examples)
+    if plan is not None and "plan" in inspect.signature(parser.understand).parameters:
+        kwargs["plan"] = plan
+    return parser.understand(text, house, **kwargs)

@@ -890,7 +890,8 @@ Objetivo:
 
 sin convertir Blender en una presentación de diapositivas.
 
-Hecho en parte (diciembre de 2026): el modelo sigue siendo **una** casa; un *sitio* (muchas casas,
+Hecho (diciembre de 2026): el modelo es un plan de **varios edificios**
+([Varios edificios](#varios-edificios)); además, un *sitio* de prueba (muchas casas,
 árboles y elementos decorativos) existe para medir y renderizar, en Blender
 (`blender/geometry/site.py`) y en la vista 3D (`web/builder/village.js`), con caché de la
 geometría de cada casa distinta, instancias, colecciones, LOD (casas lejanas como un prisma y
@@ -2468,6 +2469,50 @@ Medidas (Alienware, ejemplos en 6 variantes de estilo; render 640×360, 4 muestr
 
 En la GPU manda el número de llamadas (instanciar basta); en SwiftShader (sin GPU) mandan los
 triángulos, y ahí ayuda el LOD.
+
+## Varios edificios
+
+Josemi (#30): «yes, we want a multi-building model!!». Diseño completo en
+[docs/MULTI_BUILDING.md](docs/MULTI_BUILDING.md). Un **plan de sitio** (`blender/model/siteplan.py`,
+Python puro) es una lista de edificios (`Building`: `id` `b1`, `b2`…, la `House` de siempre, `x`,
+`y` del origen de la casa en el sitio y `rotation` en grados en sentido antihorario) sobre un
+**terreno compartido** (`Ground`: terreno, árboles, jardín, semilla y el clima `site` de
+siempre: zona, norte, ruido).
+
+* **Un edificio = una casa**: un JSON de una casa (todos los de antes) se carga como un sitio de
+  un edificio `b1` y se guarda **idéntico, byte a byte**; un sitio de un edificio no tiene terreno
+  propio (el de la casa es el del sitio) y su casa está siempre en el origen. Con 2+ edificios el
+  JSON es `{"site_plan": {...}, "terrain": {...}, "site": {...}, "buildings": [{"id", "x", "y",
+  "rotation", "house"}]}` (cada `house` sin `terrain`, `site`, `tree_count` ni `terrain_margin`:
+  son del terreno). Añadir un edificio y quitarlo devuelve el mismo JSON.
+* **Edificio activo**: todas las herramientas de antes trabajan en él (o en el que diga su
+  argumento opcional `building`: `b2`, su nombre o su número `2`); las del entorno
+  (`create_terrain`, `add_tree`…, `set_site`) cambian el terreno compartido. Elegir el activo no
+  es un paso de deshacer; **un solo historial** para todo el sitio (deshacer quita el último
+  cambio, sea del edificio que sea; las etiquetas dicen dónde: `b2: create_room`).
+* **Herramientas nuevas**: `add_building` (ejemplo, estilo, tamaño o `copy` de otro; al `side`
+  norte/sur/este/oeste de otro, a 6 m y más allá si ese sitio está ocupado, o su centro en `x, y`),
+  `remove_building`, `move_building` (`dx, dy` o centro `x, y`), `rotate_building` (`by` o
+  `rotation`, sobre su centro), `set_active_building`, `list_buildings`, `get_site`;
+  `render_house` / `animate_house` con `site: true` (todo el sitio; la animación construye el
+  edificio activo entre los demás). Los estudios (energía, acústica, luz, condensaciones,
+  EnergyPlus, construcción) son por edificio, con el clima del sitio y **su propio norte** (el
+  del sitio girado con el edificio).
+* **Reglas**: duras (se rechaza): cada casa válida, ids y nombres únicos, como mucho 200 edificios
+  y **dos edificios no se solapan** (sus muros no se cruzan). Blandas (avisos): las de cada casa,
+  con `building`, y entre edificios `buildings_too_close` (menos de 3 m entre muros) y
+  `roofs_overlap` (los aleros se tocan).
+* **Frases**: «añade otra casa al norte», «copia la casa», «mueve la casa 2 diez metros al
+  este», «gira la casa 2 90 grados», «trabaja en la casa 2», «en la casa 2, añade una ventana a la
+  cocina», «borra la casa 2», «lista las casas» (y en inglés).
+* **Blender** (`blender/geometry/siteplan.py`): cada casa distinta se genera una vez y cada
+  edificio es una instancia (el caché de #30); el enlace en vivo regenera solo las casas cuya
+  clave cambió (mover o girar un edificio solo mueve su instancia) y el terreno
+  (`blender/environment/site_layout.py`: una explanada por edificio, un camino desde cada
+  puerta, árboles, piedras y hierba alrededor de todos) solo cuando cambia.
+* **Vista 3D**: se dibujan todos los edificios (los demás con `InstancedMesh` por casa distinta);
+  clic en otro edificio = activo (resaltado); la barra *Edificios*: añadir, copiar, borrar, girar
+  90° y mover arrastrando. Las herramientas de siempre y el selector de plantas son del activo.
 
 ## Construcción y emplazamiento
 

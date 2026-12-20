@@ -14,8 +14,11 @@ one step. Nothing here builds Blender code: the operations are blender.model.edi
 """
 
 import copy
+import json
 
-from blender.model import House, edits
+from blender.model import House, Terrain, edits, siteplan
+from blender.model.construction import Site
+from blender.model.siteplan import SitePlan
 
 from . import tools
 
@@ -66,12 +69,74 @@ def run(h, action, arguments, examples):
     return [done] if done else []
 
 
+#: The environment commands: in a site of several buildings they change the shared ground.
+GROUND_ACTIONS = ("create_terrain", "add_tree", "remove_tree", "move_tree", "add_vegetation",
+                  "add_path", "set_site")
+#: The changes of create_house / modify_house that are the ground's in a site.
+GROUND_OPS = ("trees", "seed")
+
+
+def run_on(plan, action, arguments, examples, touched):
+    """One checked command on the site plan ``plan`` (in place): the list of what changed.
+    ``touched`` collects the ids of the buildings it changed (they are validated)."""
+    if action in siteplan.SITE_EDITS:
+        ref = arguments.get("building")
+        before = {b.id: b for b in plan.buildings}
+        moved = plan.building(ref).id if action in ("move_building", "rotate_building") else None
+        if action == "add_building":
+            done = siteplan.add_building(plan, examples, **arguments)
+        else:
+            done = siteplan.SITE_EDITS[action](plan, **arguments)
+        plan.normalize()
+        touched.update(b.id for b in plan.buildings if b.id not in before or before[b.id] is not b)
+        if moved:
+            touched.add(moved)
+        if action == "remove_building" and plan.single:
+            touched.add(plan.buildings[0].id)
+        return [done] if done else []
+    if action == "set_house_json" and siteplan.is_site(arguments["house"]):
+        loaded = SitePlan.from_dict(arguments["house"])
+        loaded.validate()
+        plan.buildings, plan.active, plan.name, plan.ground = (
+            loaded.buildings, loaded.active, loaded.name, loaded.ground)
+        if plan.ground is not None:
+            plan.ground.plan = plan
+        touched.update(b.id for b in plan.buildings)
+        return ["loaded site %s (%d buildings)" % (plan.name, len(plan.buildings))]
+    b = plan.building(arguments.pop("building", None))
+    done = []
+    if not plan.single:
+        if action in GROUND_ACTIONS:
+            text = run(plan.ground, action, arguments, examples)
+            plan.ground.validate()
+            return text
+        if action in ("create_house", "modify_house"):
+            for k in GROUND_OPS:
+                if arguments.get(k) is not None:
+                    done.append((edits.set_trees if k == "trees" else edits.set_seed)(plan.ground, arguments[k]))
+                arguments.pop(k, None)
+            plan.ground.validate()
+            if not [k for k, v in arguments.items() if v is not None]:
+                return [c for c in done if c]
+    done += run(plan.own(b), action, arguments, examples)
+    if done:
+        edits.snap(b.house)
+        dx, dy = b.house.__dict__.pop("_shift", (0.0, 0.0))
+        if not plan.single and (dx or dy):
+            b.absorb_shift(dx, dy)
+        touched.add(b.id)
+        plan.normalize()
+    return [c for c in done if c]
+
+
 def execute(house, commands, examples):
     """Run ``commands`` (a list, or one command) on a copy of ``house``, all or nothing.
 
-    Return (the new house, the changes of each command); the new house is ``house`` itself
-    when nothing changed. Raise CommandError (and leave ``house`` as it was) if a command is
-    malformed or refused, or if the house it makes is not valid."""
+    ``house`` is a House or a SitePlan (docs/MULTI_BUILDING.md): a command names its building
+    (``building``) or works on the active one. Return (the new house or site plan, the changes
+    of each command); it is ``house`` itself when nothing changed; a House stays a House while
+    the site has one building. Raise CommandError (and leave ``house`` as it was) if a command
+    is malformed or refused, or if the house / site it makes is not valid."""
     if isinstance(commands, dict):
         commands = [commands]
     if not isinstance(commands, list) or not commands:
@@ -84,14 +149,16 @@ def execute(house, commands, examples):
             raise CommandError(error.reason, i, command.get("action") if isinstance(command, dict) else None)
         except ValueError as error:
             raise CommandError(error, i, command.get("action")) from None
-    work = copy.deepcopy(house)
-    changes = []
+    plain = isinstance(house, House)
+    work = (SitePlan.of(house) if plain else house).shallow()
+    changes, touched = [], set()
     for i, (action, arguments) in enumerate(checked):
         try:
-            done = run(work, action, copy.deepcopy(arguments), examples)
+            now = set()
+            done = run_on(work, action, copy.deepcopy(arguments), examples, now)
             if done:
-                edits.snap(work)
-                work.validate()
+                work.validate(only=now)
+            touched |= now
         except (ValueError, KeyError, TypeError) as error:  # ValidationError is a ValueError
             reason = error.args[0] if isinstance(error, KeyError) and error.args else error
             raise CommandError(reason, i, action) from error
@@ -99,19 +166,51 @@ def execute(house, commands, examples):
     if not any(changes):
         return house, changes
     try:  # Blender gets the JSON (rounded to 5 decimals): it must be valid too
-        work = House.from_json(work.to_json())
-        work.validate()
+        work = round_trip(work, touched)
     except ValueError as error:
         raise CommandError(error, len(checked) - 1, checked[-1][0]) from error
-    return work, changes
+    return (work.house if plain and work.single else work), changes
 
 
-def label(commands):
-    """A short name of a change for the history: its actions."""
+def round_trip(plan, touched=None):
+    """The plan after its JSON (5 decimals), validated: of a site, the ground and the buildings
+    in ``touched`` (None: all) go through it; the others are kept as they are."""
+    if plan.single:
+        h = House.from_json(plan.buildings[0].house.to_json())
+        h.validate()
+        return SitePlan.of(h)
+    g = plan.ground
+    terrain = Terrain.from_dict(json.loads(json.dumps(g.terrain.to_dict())))
+    site = Site.from_dict(json.loads(json.dumps(g.site.to_dict()))) if g.site is not None else None
+    ground = siteplan.Ground(terrain, len(terrain.trees) if terrain.trees is not None else int(g.tree_count),
+                             int(g.seed), round(float(g.terrain_margin), 5), site)
+    buildings = []
+    for b in plan.buildings:
+        if touched is None or b.id in touched:
+            h = House.from_dict(json.loads(json.dumps(siteplan.building_house(b.house))))
+            siteplan._blank_environment(h)
+            b = siteplan.Building(b.id, h, round(float(b.x), 5), round(float(b.y), 5),
+                                  round(float(b.rotation), 5))
+        buildings.append(b)
+    again = SitePlan(buildings, plan.active, ground, plan.name)
+    again.validate(only=touched)
+    return again
+
+
+def label(commands, plan=None):
+    """A short name of a change for the history: its actions (in a site of several buildings,
+    with the building of the first one: ``b2: create_room``)."""
     if isinstance(commands, dict):
         commands = [commands]
     names = [c.get("action", "?") for c in commands]
-    return names[0] if len(names) == 1 else "%s (+%d)" % (names[0], len(names) - 1)
+    text = names[0] if len(names) == 1 else "%s (+%d)" % (names[0], len(names) - 1)
+    if plan is not None and not plan.single and names[0] not in siteplan.SITE_EDITS \
+            and names[0] not in GROUND_ACTIONS:
+        try:
+            text = "%s: %s" % (plan.building(commands[0].get("building")).id, text)
+        except ValueError:
+            pass
+    return text
 
 
 class History:

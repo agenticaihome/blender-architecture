@@ -96,11 +96,14 @@ def test_initialize_and_list_tools(session):
                      "set_structure", "set_vapour_barrier", "set_windows", "set_site",
                      "set_room_kind", "auto_furnish", "clear_furniture", "add_furniture", "move_furniture",
                      "remove_furniture", "add_stair", "move_stair", "remove_stair", "set_stair_type",
+                     # a site of many buildings (docs/MULTI_BUILDING.md)
+                     "add_building", "remove_building", "move_building", "rotate_building",
+                     "set_active_building",
                      "render_house",
                      "animate_house",
-                     "export_energyplus", "export_house"]
+                     "export_energyplus", "export_house", "list_buildings", "get_site"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[15:-4]:  # the tools of README 18 can render after the change
+    for name in names[15:-6]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}

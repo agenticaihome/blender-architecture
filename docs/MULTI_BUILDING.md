@@ -106,8 +106,8 @@ west of x = 0), the building's `x, y` absorb the shift, so nothing moves on the 
   * `buildings_too_close` (warning): less than `MIN_GAP` = 3 m between the walls of two buildings
     (the usual minimum separation of Spanish planning rules; a local plan may ask for more);
   * `roofs_overlap` (error severity, still not refused): the eaves of two buildings overlap
-    (gap < overhang A + overhang B);
-  * `building_off_terrain` (info): a building outside the detailed terrain.
+    (gap < overhang A + overhang B).
+  (The detailed terrain grows to hold every building, so no building is ever off it.)
 
 ## 3. Tools (MCP), commands and the parser
 

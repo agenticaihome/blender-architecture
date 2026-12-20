@@ -92,6 +92,11 @@ RULES: Dict[str, Tuple[str, str]] = {
     "stair_blocked": ("warning", "furniture placed by hand stands on a stair, its free space "
                                  "or its opening upstairs"),
     "overhang": ("warning", "part of an upper room has no floor below it (a cantilever)"),
+    # a site of several buildings (docs/MULTI_BUILDING.md; the overlap of two is a hard rule)
+    "buildings_too_close": ("warning", "less than siteplan.MIN_GAP between the walls of two "
+                                       "buildings"),
+    "roofs_overlap": ("error", "the eaves of two buildings overlap (gap < the sum of their "
+                               "roof overhangs)"),
 }
 
 
@@ -109,16 +114,20 @@ class Problem:
     at: Optional[Tuple[float, float]] = None  # where to put a marker (world x, y)
     value: Optional[float] = None  # the number that is wrong (m, m2)
     limit: Optional[float] = None  # the rule's number
+    #: in a site of several buildings: the building (its id) and, for a rule between two, the
+    #: other one; ``at`` is then in the coordinates of ``building`` (site ones for two)
+    building: Optional[str] = None
+    other: Optional[str] = None
 
     @property
     def key(self) -> Tuple:
         """The same problem in two versions of the house (to tell which ones an edit added)."""
         op = (self.opening or {}).get("kind"), (self.opening or {}).get("index")
-        return (self.code, self.level, self.room, self.wall, op, self.stair)
+        return (self.code, self.level, self.room, self.wall, op, self.stair, self.building, self.other)
 
     def to_dict(self) -> Dict:
         out = {"code": self.code, "severity": self.severity, "message": self.message, "es": self.es}
-        for k in ("level", "room", "wall", "opening", "stair", "value", "limit"):
+        for k in ("level", "room", "wall", "opening", "stair", "value", "limit", "building", "other"):
             v = getattr(self, k)
             if v is not None:
                 out[k] = round(v, 3) if isinstance(v, float) else v
@@ -470,6 +479,57 @@ def check(house) -> List[Problem]:
         except (ValueError, KeyError, ZeroDivisionError, TypeError, AttributeError):
             if not out or out[0].code != "invalid":
                 raise
+    order = {s: i for i, s in enumerate(SEVERITIES)}
+    return sorted(out, key=lambda p: (order[p.severity], p.level if p.level is not None else -1))
+
+
+def check_site(plan, cache=None) -> List[Problem]:
+    """Every problem of a site plan: of one building, exactly :func:`check` of its house; of
+    several, each house's problems (with ``building``) and the rules between buildings.
+    ``cache``: a dict id(house) -> (house, problems) to reuse the checks of unchanged houses."""
+    from . import siteplan
+
+    def one(house):
+        if cache is None:
+            return check(house)
+        hit = cache.get(id(house))
+        if hit is None or hit[0] is not house:
+            hit = (house, check(house))
+            cache[id(house)] = hit
+        return hit[1]
+
+    if plan.single:
+        return one(plan.buildings[0].house)
+    out: List[Problem] = []
+    for b in plan.buildings:
+        for p in one(b.house):
+            q = Problem(**{k: getattr(p, k) for k in p.__dataclass_fields__})
+            q.building = b.id
+            out.append(q)
+    bs = plan.buildings
+    for i, a in enumerate(bs):
+        for b in bs[i + 1:]:
+            d = siteplan.gap(a, b)
+            if d >= siteplan.MIN_GAP:
+                continue
+            (ax, ay), (bx, by) = a.centre(), b.centre()
+            at = ((ax + bx) / 2.0, (ay + by) / 2.0)
+            eaves = max(0.0, float(a.house.roof.overhang)) + max(0.0, float(b.house.roof.overhang))
+            if d < eaves:
+                out.append(_p("roofs_overlap",
+                              "the roofs of %s and %s overlap (%s m between their walls, %s m of eaves)"
+                              % (a.name, b.name, _g(max(d, 0.0)), _g(eaves)),
+                              "los tejados de %s y %s se solapan (%s m entre sus muros, %s m de aleros)"
+                              % (a.name, b.name, _g(max(d, 0.0)), _g(eaves)),
+                              at=at, value=round(max(d, 0.0), 3), limit=round(eaves, 3),
+                              building=a.id, other=b.id))
+            out.append(_p("buildings_too_close",
+                          "%s and %s are %s m apart (at least %s m)" % (a.name, b.name, _g(max(d, 0.0)),
+                                                                     _g(siteplan.MIN_GAP)),
+                          "%s y %s están a %s m (al menos %s m)" % (a.name, b.name, _g(max(d, 0.0)),
+                                                                 _g(siteplan.MIN_GAP)),
+                          at=at, value=round(max(d, 0.0), 3), limit=siteplan.MIN_GAP,
+                          building=a.id, other=b.id))
     order = {s: i for i, s in enumerate(SEVERITIES)}
     return sorted(out, key=lambda p: (order[p.severity], p.level if p.level is not None else -1))
 
