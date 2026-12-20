@@ -804,6 +804,10 @@ Ejemplos:
 
 Esto convierte el proyecto progresivamente en una herramienta arquitectónica y no solamente visual.
 
+Hecho (diciembre de 2026): reglas duras (rechazan el cambio) y blandas (avisan, con dónde),
+`check_house` en MCP, avisos con cada cambio, marcas y lista en la vista 3D, "revisa la casa" en
+la caja de órdenes. Ver [Reglas de arquitectura](#reglas-de-arquitectura-revisar-la-casa).
+
 ---
 
 # 22. Fase 13 — UI estilo Tiny Glade
@@ -2303,7 +2307,7 @@ Todo lo demás sale de la altura entre plantas (la altura de la planta de abajo)
   (`level`, por defecto la baja). Quitar la planta de arriba o la habitación quita la escalera;
   hacer la habitación demasiado pequeña se rechaza.
 
-Herramientas (MCP 1.2.0 y órdenes estructuradas, un paso de deshacer cada una): `add_stair`
+Herramientas (MCP 1.2.0+ y órdenes estructuradas, un paso de deshacer cada una): `add_stair`
 (`type`, `room`, `level`, `x`/`y`, `rotation`, `width`), `move_stair` (`item`, `x`/`y` o
 `dx`/`dy`, `rotation`, `room`: a otra habitación de la misma planta), `remove_stair`,
 `set_stair_type` (`type`, `width`: en su sitio si cabe, si no donde quepa en la habitación).
@@ -2344,6 +2348,60 @@ acústica y la luz natural siguen tratando cada habitación por separado (el hue
 se modela). EnergyPlus no cambia.
 
 ![los cuatro tipos: recta, en L, en U y de caracol, con su hueco arriba](docs/preview_stairs.png)
+
+## Reglas de arquitectura (revisar la casa)
+
+Fase 12 (§21). Dos capas (`blender/model/rules.py`, Python puro):
+
+* **Reglas duras: rechazan el cambio.** Son `House.validate` (y `stairs.check`), que el ejecutor
+  pasa después de cada orden: habitaciones que se solapan, demasiado pequeñas para sus paredes o
+  fuera de la huella, huecos fuera de su pared, más altos que ella o solapados, escaleras que no
+  caben (tabica, huella, 2T + H, altura libre, el hueco de arriba dentro de una habitación, lejos
+  de las puertas y de otras escaleras). Una casa que las rompe no se guarda nunca: ni la vista 3D,
+  ni Blender, ni los estudios la ven. No cambian con esta fase.
+* **Reglas blandas: solo avisan.** Una casa que las rompe se puede construir, pero no es (todavía)
+  una buena casa; a menudo es el estado normal a mitad de un diseño (dibujas la habitación, luego
+  su puerta), así que nunca rechazan un cambio.
+
+| código | gravedad | qué |
+| --- | --- | --- |
+| `invalid` | error | la casa rompe una regla dura (solo una casa dada a `check_house`) |
+| `no_entrance` | error | ninguna puerta en una pared exterior de la planta baja |
+| `room_unreachable` | error | ninguna puerta (ni escalera) lleva a la habitación desde la entrada (búsqueda en anchura por puertas y escaleras) |
+| `floor_unreachable` | error | ninguna escalera llega a la planta |
+| `room_too_small` / `room_too_narrow` | aviso | menos que el mínimo habitual de su tipo (`MIN_SIZE`: salón 10 m² y 2,5 m, cocina 5 y 1,6, comedor 7 y 2,2, dormitorio 6 y 2, baño 2,5 y 1,2, recibidor 0,9 m, garaje 12 y 2,4, despacho 5 y 1,8) |
+| `span_too_long` | aviso | más de `MAX_SPAN` (8 m) en las dos direcciones: el techo necesita una viga o pilares |
+| `walls_overlap` | aviso | dos habitaciones a menos de un grueso de pared: sus paredes se solapan |
+| `narrow_gap` | nota | dos habitaciones a menos de `MIN_GAP` (0,6 m): un hueco que no se puede usar |
+| `opening_near_corner` | aviso | una puerta o ventana a menos de medio grueso + `JAMB` (0,10 m) del final de su pared (la esquina o la pared que llega) |
+| `openings_too_close` | aviso | dos huecos de una pared a menos de `PIER` (0,20 m) |
+| `door_too_narrow` / `door_too_low` | aviso | una puerta de menos de 0,70 m de ancho o 1,90 m de alto |
+| `door_to_void` | aviso | una puerta en una pared exterior de una planta alta (no hay balcón) |
+| `window_interior` | nota | una ventana en una pared interior |
+| `stair_blocked` | aviso | un mueble colocado a mano encima de una escalera, su espacio libre o su hueco de arriba |
+| `overhang` | aviso | parte de una habitación de arriba sin planta debajo (un voladizo necesita estructura) |
+
+Cada problema trae `code`, `severity` (`error`, `warning`, `info`), `message` (inglés), `es`, y
+dónde: `level`, `room`, `wall`, `opening` (`kind` e índice en `doors`/`windows` de su planta),
+`stair`, `at` (x, y del mundo: donde va la marca), `value` y `limit`.
+
+* **MCP 1.3.0**: `check_house` (solo lectura) da `ok`, `counts` por gravedad, `text` ("2 errors,
+  1 warning") y la lista; con `house` revisa ese JSON en vez del de la sesión (sin cambiar nada).
+  Cada herramienta que cambia la casa trae `warnings` (los problemas que ese cambio añadió) y
+  `problems` (cuántos hay ahora, por gravedad).
+* **Web**: una marca (roja error, ámbar aviso, azul nota) sobre cada problema de las plantas que
+  se ven, y el botón **Revisar** de la barra con la cuenta; clic: la lista; clic en un problema:
+  selecciona lo que lo causa (habitación, pared, puerta, ventana, escalera) y la cámara va allí.
+  Tras un cambio con el ratón, el aviso sale en el mensaje (⚠).
+* **Caja de órdenes**: "revisa la casa", "comprueba el plano", "¿qué problemas tiene la casa?",
+  "check the house", "is the house ok?" listan los problemas; y cada orden que cambia la casa
+  dice los avisos que añadió.
+
+Los ejemplos (`examples/`) no tienen puertas interiores: dan `room_unreachable` (y el medieval
+`floor_unreachable`) hasta que *Amueblar* (`auto_furnish`, que añade las puertas que faltan) o
+una puerta a mano los arregla.
+
+![un aviso: una habitación sin puerta, su marca y la lista](docs/preview_rules.png)
 
 ## Construcción y emplazamiento
 
