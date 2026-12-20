@@ -46,7 +46,7 @@ function geometry(p) {
 }
 
 // The proxy of a house: a prism over its footprint box as high as its walls, a pyramid roof.
-function proxy(house) {
+export function proxy(house) {
   const xs = house.floors.flatMap((f) => f.rooms.flatMap((r) => [r.x, r.x + r.width]));
   const ys = house.floors.flatMap((f) => f.rooms.flatMap((r) => [r.y, r.y + r.depth]));
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];

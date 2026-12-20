@@ -63,6 +63,13 @@
   .tools button.level.on { background:#cfe0c3; }
   .tip { position:absolute; left:12px; top:10px; background:rgba(255,252,246,.85); color:#5a4e3d; border-radius:8px; padding:5px 9px; font-size:12px; max-width:min(520px, 70%); pointer-events:none; }
   .tip b { color:#3d3326; }
+  /* a site of many buildings (docs/MULTI_BUILDING.md): the buildings bar, left under the tip */
+  .sitebar { position:absolute; left:12px; top:44px; display:flex; gap:4px; align-items:center; flex-wrap:wrap; max-width:min(560px, 70%); background:rgba(255,252,246,.92); border-radius:10px; padding:4px 6px; font:12px system-ui, sans-serif; color:#43392c; box-shadow:0 2px 10px rgba(60,40,10,.12); }
+  .sitebar b { padding:0 4px; }
+  .sitebar button { border:0; background:none; border-radius:7px; padding:3px 7px; font:12px system-ui, sans-serif; color:#43392c; cursor:pointer; }
+  .sitebar button:hover { background:#f5e7c8; } .sitebar button.on { background:#f0d9a8; }
+  .sitebar button.b.on { background:#f0a800; color:#fff; }
+  .sitebar .sep { width:1px; align-self:stretch; background:#e2d6c0; margin:1px 2px; }
   .dims { position:absolute; left:0; top:0; display:none; background:#3d3326; color:#fff; font:600 12px system-ui, sans-serif; padding:3px 8px; border-radius:10px; pointer-events:none; white-space:nowrap; z-index:3; }
   .dims.bad { background:#b8473d; }
   .toast { position:absolute; right:12px; top:10px; max-width:min(420px, 60%); background:rgba(255,252,246,.95); color:#43392c; border-left:4px solid #6fae5f; border-radius:8px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px rgba(60,50,30,.2); opacity:0; transition:opacity .25s; pointer-events:none; }
@@ -147,6 +154,17 @@
         <i class="sep"></i>
         <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
         <button id="b-check" title="revisar la casa: las reglas de arquitectura (tamaños, accesos, huecos, escaleras, voladizos); clic: la lista"><span class="n">0</span>Revisar</button>
+      </div>
+      <div class="sitebar" id="sitebar" title="los edificios del sitio: clic en uno (o en la vista 3D) para trabajar en él">
+        <b>Edificios</b><span id="blist"></span><span class="sep"></span>
+        <button id="b-addn" title="otra casa al norte del edificio activo">+N</button>
+        <button id="b-adde" title="otra casa al este">+E</button>
+        <button id="b-adds" title="otra casa al sur">+S</button>
+        <button id="b-addw" title="otra casa al oeste">+O</button>
+        <button id="b-copy" title="copiar el edificio activo (al este)">Copiar</button>
+        <button id="b-turn" title="girar el edificio activo 90° sobre su centro">Girar 90°</button>
+        <button id="b-move" data-tool="building" title="arrastrar un edificio por el terreno (Esc cancela)">Mover</button>
+        <button id="b-del" title="quitar el edificio activo">Quitar</button>
       </div>
       <div class="probs" id="probs"></div>
       <div class="sel" id="sel"><span id="seltext"></span><span id="selextra"></span><button id="seldel" title="Supr">Borrar</button></div>
@@ -333,9 +351,37 @@ function levels() {
   for (const b of box.querySelectorAll(".level")) b.classList.toggle("on", b.id === "lv-" + (builder.view === null ? "all" : builder.view));
 }
 document.getElementById("design").addEventListener("view", levels);
+// the buildings bar (docs/MULTI_BUILDING.md): one button per building (the active one lit)
+function buildings(info) {
+  const box = document.getElementById("blist");
+  const want = info.buildings.map((b) => b.id + ":" + b.name).join(",") + "|" + info.active;
+  if (box.dataset.n === want) return;
+  box.dataset.n = want;
+  box.innerHTML = "";
+  for (const b of info.buildings) {
+    const el = document.createElement("button");
+    el.className = "b" + (b.id === info.active ? " on" : "");
+    el.id = "bld-" + b.id; el.textContent = b.id.slice(1); el.title = `${b.id} · ${b.name}`;
+    el.onclick = () => b.id !== info.active && builder.setActive(b.id);
+    box.append(el);
+  }
+  for (const id of ["b-turn", "b-move", "b-del"]) document.getElementById(id).disabled = info.count < 2;
+}
+document.getElementById("design").addEventListener("site", (e) => buildings(e.detail));
+for (const [id, side] of [["b-addn", "north"], ["b-adde", "east"], ["b-adds", "south"], ["b-addw", "west"]]) document.getElementById(id).onclick = () => builder.addBuilding(side);
+document.getElementById("b-copy").onclick = () => builder.copyBuilding();
+document.getElementById("b-turn").onclick = () => builder.rotateBuilding(90);
+document.getElementById("b-del").onclick = () => builder.removeBuilding();
+document.getElementById("b-move").onclick = (ev) => {
+  const on = builder.tool !== "building";
+  builder.setTool(on ? "building" : "build");
+  ev.currentTarget.classList.toggle("on", on);
+  for (const x of document.querySelectorAll(".tools [data-tool]")) x.classList.toggle("on", !on && x.dataset.tool === "build");
+};
 for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () => {
   builder.setTool(b.dataset.tool);
   for (const o of document.querySelectorAll(".tools [data-tool]")) o.classList.toggle("on", o === b);
+  document.getElementById("b-move").classList.remove("on");
 };
 for (const b of document.querySelectorAll(".tools .style")) b.onclick = () => builder.setStyle(b.dataset.style);
 for (const b of document.querySelectorAll(".tools .rooftype")) b.onclick = () => builder.setRoofType(b.dataset.roof);

@@ -27,6 +27,8 @@ import { CUT, boxEdges, buildHouse } from "./mesh.js";
 import * as F from "./furniture.js";
 import * as S from "./stairs.js";
 import { NATURE, materials, restyle, sky } from "./textures.js";
+import * as SITE from "./site.js";
+import { proxy } from "./village.js";
 
 const POLL_MS = 1500;
 // The badges of the problems (blender/model/rules.py): size on screen, colour per severity.
@@ -34,6 +36,17 @@ const BADGE = 0.05;
 const SEVERITY = { error: ["#c8423a", "!"], warning: ["#e0a020", "!"], info: ["#3f7fc4", "i"] };
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
 const toModel = (v) => [v.x, -v.z, v.y];
+// a site of many buildings (docs/MULTI_BUILDING.md): past this many other buildings, the ones
+// farther than SITE_LOD metres from the camera are drawn as a proxy (#30's LOD)
+const SITE_LOD_MIN = 40, SITE_LOD = 150;
+const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
+function geometryOf(p) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(p.positions, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
+  g.setAttribute("uv", new THREE.BufferAttribute(p.uvs, 2));
+  return g;
+}
 
 export class Builder {
   constructor(root, { onChange = () => {}, say = () => {} } = {}) {
@@ -59,6 +72,10 @@ export class Builder {
     this.lastMesh = 0;
     this.scale = 1;  // of the pixel ratio (adapt)
     this.adaptive = !/[?&]adaptive=0/.test(location.search);
+    // a site of many buildings: the server's "site" (null: a house alone) and the frame of the
+    // active building in the site (the view draws everything in its coordinates)
+    this.site = null;
+    this.frame = SITE.frame(null);
     this.setup();
     this.listen();
     this.loop();
@@ -105,6 +122,11 @@ export class Builder {
     scene.add(this.overlay);
     this.marks = new THREE.Group();  // a badge over every problem of the house
     scene.add(this.marks);
+    this.others = new THREE.Group();  // the other buildings of a site (instanced per house)
+    scene.add(this.others);
+    this.siteMarks = new THREE.Group();  // the outline of the active building (and of a move)
+    scene.add(this.siteMarks);
+    this.controls.addEventListener("change", () => this.siteLod());
     this.problems = null;
     this.raycaster = new THREE.Raycaster();
     this.label = document.createElement("div");
@@ -247,6 +269,20 @@ export class Builder {
     // (after the house is taken: the style and roof buttons read this.house)
     const changed = () => { if (data.history) this.onChange({ history: data.history, summary: data.summary, agent: data.agent }); };
     if (!data.house) { changed(); return false; }
+    // the frame of the view: the active building's; when it changes (another building chosen,
+    // the active one moved or turned, a building added or the last but one removed) the camera
+    // keeps its place on the site
+    const site = data.site || null;
+    let next = SITE.frame(null), inOld = next;
+    if (site) next = inOld = SITE.frame(site.buildings.find((b) => b.id === site.active));
+    else if (this.site) {  // a house again: the building left was somewhere on the old site
+      const was = this.site.buildings.find((b) => b.name === data.house.house.name);
+      if (was) inOld = SITE.frame(was);
+    }
+    if (this.house) this.refit(this.frame, inOld);
+    const changedSite = JSON.stringify(site) !== JSON.stringify(this.site);
+    this.frame = next;
+    this.site = site;
     this.house = data.house;
     this.version = data.version;
     this.env = data.environment;
@@ -259,9 +295,165 @@ export class Builder {
     if (!this.drag) this.show(this.house, this.env);
     this.outline();
     if (data.problems) this.mark(data.problems);
+    if (changedSite || !this.site) this.drawSite(); else this.markActive();
+    this.root.dispatchEvent(new CustomEvent("site", { detail: this.siteInfo() }));
     changed();
     return true;
   }
+
+  // -- a site of many buildings (docs/MULTI_BUILDING.md) ----------------------------------------
+
+  // The camera (and what it looks at) from the coordinates of frame f0 to those of f1 (both in
+  // the same site): it stays where it is on the site.
+  refit(f0, f1) {
+    if (Math.abs(f0.x - f1.x) < 1e-9 && Math.abs(f0.y - f1.y) < 1e-9 && Math.abs(f0.r - f1.r) < 1e-12) return;
+    for (const v of [this.camera.position, this.controls.target]) v.copy(toThree(SITE.toLocal(f1, SITE.toWorld(f0, toModel(v)))));
+    this.controls.update();
+    this.dirty = true;
+  }
+
+  siteInfo() {
+    if (!this.site) return { count: 1, active: "b1", buildings: [{ id: "b1", name: this.house ? this.house.house.name : "" }] };
+    return { count: this.site.buildings.length, active: this.site.active,
+             buildings: this.site.buildings.map((b) => ({ id: b.id, name: b.name })) };
+  }
+
+  styleMats(style) {
+    this.matsBy ||= {};
+    if (!this.matsBy[style]) { this.matsBy[style] = materials(); restyle(this.matsBy[style], style); }
+    return this.matsBy[style];
+  }
+
+  // The other buildings: each distinct house meshed once (mesh.js), one InstancedMesh per
+  // material with an instance per building, placed in the active building's coordinates.
+  drawSite() {
+    for (const c of [...this.others.children]) this.others.remove(c);
+    this.otherAt = [];
+    this.siteGeo ||= new Map();
+    if (!this.site) {
+      for (const parts of this.siteGeo.values()) for (const p of parts.full.concat(parts.far)) p.geo.dispose();
+      this.siteGeo.clear();
+      this.markActive();
+      return;
+    }
+    const a = this.site.buildings.find((b) => b.id === this.site.active);
+    const byKey = new Map();
+    for (const b of this.site.buildings) {
+      const entry = this.site.houses[b.key];
+      if (b.id === this.site.active || !entry) continue;
+      const o = { id: b.id, name: b.name, key: b.key, rel: SITE.relative(a, b), house: entry.house, meshes: [] };
+      o.matrix = new THREE.Matrix4().compose(toThree([o.rel.x, o.rel.y, 0]), new THREE.Quaternion().setFromAxisAngle(UP, o.rel.r), ONE);
+      o.centre = toThree([...SITE.toLocal(SITE.frame(a), b.centre), 0]);
+      this.otherAt.push(o);
+      if (!byKey.has(b.key)) byKey.set(b.key, []);
+      byKey.get(b.key).push(o);
+    }
+    for (const key of [...this.siteGeo.keys()]) {
+      if (byKey.has(key)) continue;
+      for (const p of this.siteGeo.get(key).full.concat(this.siteGeo.get(key).far)) p.geo.dispose();
+      this.siteGeo.delete(key);
+    }
+    this.siteGroups = [];
+    for (const [key, list] of byKey) {
+      let parts = this.siteGeo.get(key);
+      if (!parts) {
+        const entry = this.site.houses[key];
+        const built = buildHouse(entry.house, { roof: entry.roof }, { ground: false });
+        const mats = this.styleMats(entry.house.house.style);
+        const px = proxy(entry.house);
+        parts = { full: Object.entries(built.parts).map(([name, p]) => ({ name, geo: geometryOf(p), mat: mats[name] })),
+                  far: [{ name: "plaster", geo: px.walls, mat: mats.plaster }, { name: "roof", geo: px.roof, mat: mats.roof }] };
+        this.siteGeo.set(key, parts);
+      }
+      const make = (p, far) => {
+        const im = new THREE.InstancedMesh(p.geo, p.mat, list.length);
+        im.castShadow = !far && !["glass", "ghost"].includes(p.name);
+        im.receiveShadow = !["glass"].includes(p.name);
+        im.frustumCulled = false;
+        im.userData.ids = [];
+        this.others.add(im);
+        return im;
+      };
+      this.siteGroups.push({ list, full: parts.full.map((p) => make(p, false)), far: parts.far.map((p) => make(p, true)) });
+    }
+    this.lastLod = null;
+    this.siteLod(true);
+    this.markActive();
+  }
+
+  // Full detail near the camera, the proxy far (only with many buildings): instance matrices.
+  siteLod(force = false) {
+    if (!this.siteGroups || !this.site) return;
+    const cam = this.camera.position;
+    if (!force && (this.otherAt.length <= SITE_LOD_MIN || (this.lastLod && this.lastLod.distanceTo(cam) < 4))) return;
+    this.lastLod = cam.clone();
+    const lod = this.otherAt.length > SITE_LOD_MIN;
+    for (const g of this.siteGroups) {
+      let n = 0, f = 0;
+      for (const o of g.list) {
+        const near = !lod || cam.distanceTo(o.centre) <= SITE_LOD;
+        const meshes = near ? g.full : g.far, i = near ? n++ : f++;
+        o.meshes = meshes.map((im) => [im, i]);
+        for (const im of meshes) { im.setMatrixAt(i, o.matrix); im.userData.ids[i] = o.id; }
+      }
+      for (const im of g.full) { im.count = n; im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); }
+      for (const im of g.far) { im.count = f; im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); }
+    }
+    this.dirty = true;
+  }
+
+  // The outline of the active building on the ground (gold), and of a building being moved.
+  markActive(moving = null) {
+    for (const c of [...this.siteMarks.children]) { c.geometry.dispose(); this.siteMarks.remove(c); }
+    if (!this.site || !this.house) return;
+    const loop = (pts, color) => {
+      const g = new THREE.BufferGeometry().setFromPoints([...pts, pts[0]].map(([x, y]) => toThree([x, y, 0.06])));
+      const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color, depthTest: false }));
+      line.renderOrder = 10;
+      this.siteMarks.add(line);
+    };
+    const [x0, y0, x1, y1] = SITE.footprint(this.house), m = 0.6;
+    loop(SITE.corners([x0 - m, y0 - m, x1 + m, y1 + m]), 0xf0a800);
+    if (moving) {
+      const { house, rel, delta } = moving;
+      const [a0, b0, a1, b1] = SITE.footprint(house);
+      const f = { x: rel.x + delta[0], y: rel.y + delta[1], r: rel.r };
+      loop(SITE.corners([a0 - m, b0 - m, a1 + m, b1 + m]).map((p) => SITE.toWorld(f, p)), 0x2f7fd0);
+    }
+    this.dirty = true;
+  }
+
+  // The building under the pointer (another one than the active): {kind: "building", id, t, point}.
+  pickBuilding(event) {
+    if (!this.site || !this.others.children.length) return null;
+    this.ray(event);
+    for (const h of this.raycaster.intersectObjects(this.others.children, false)) {
+      if (h.instanceId == null || h.instanceId >= h.object.count) continue;
+      const id = h.object.userData.ids[h.instanceId];
+      if (id) return { kind: "building", id, t: h.distance, point: toModel(h.point) };
+    }
+    return null;
+  }
+
+  // While a building is dragged: its instances (or the active one's outline) moved by delta.
+  previewBuilding(id, delta) {
+    const o = this.otherAt.find((b) => b.id === id);
+    if (o) {
+      const m = new THREE.Matrix4().makeTranslation(toThree([delta[0], delta[1], 0])).multiply(o.matrix);
+      for (const [im, i] of o.meshes) { im.setMatrixAt(i, m); im.instanceMatrix.needsUpdate = true; }
+      this.markActive({ house: o.house, rel: o.rel, delta });
+    } else {
+      this.markActive({ house: this.house, rel: { x: 0, y: 0, r: 0 }, delta });
+    }
+  }
+
+  setActive(id) { return this.commit([{ action: "set_active_building", building: id }], { what: "edificio " + id }); }
+  addBuilding(side = "east") { return this.commit([{ action: "add_building", side }], { what: "edificio" }); }
+  copyBuilding(side = "east") {
+    return this.commit([{ action: "add_building", copy: this.site ? this.site.active : "b1", side }], { what: "copia" });
+  }
+  removeBuilding() { return this.commit([{ action: "remove_building" }], { what: "edificio borrado" }); }
+  rotateBuilding(by = 90) { return this.commit([{ action: "rotate_building", by }], { what: "giro " + by + "°" }); }
 
   async refresh() {
     if (this.drag || this.busy) return;
@@ -295,7 +487,8 @@ export class Builder {
       if (!this.take(data) && this.house) this.show(this.house, this.env);  // snap back
       return false;
     }
-    if (shift && (shift.dx || shift.dy)) {  // the house moved to start at (0, 0): so does the camera
+    if (shift && (shift.dx || shift.dy) && !this.site) {  // the house moved to start at (0, 0): so does the camera
+      // (in a site the building absorbs the shift: take() keeps the camera through its frame)
       const d = new THREE.Vector3(shift.dx, 0, -shift.dy);
       this.camera.position.add(d);
       this.controls.target.add(d);
@@ -389,10 +582,21 @@ export class Builder {
   down(e) {
     if (e.button !== 0 || !this.house || this.busy) return;
     if (this.tool === "poly") return this.polyClick(e);
-    const hit = this.pick(e);
+    let hit = this.pick(e);
+    // another building of the site, in front of what the active one has there
+    const other = this.tool === "build" || this.tool === "building" ? this.pickBuilding(e) : null;
+    if (other && (!hit || hit.kind === "ground" || other.t < hit.t)) hit = other;
     if (!hit) return;
     this.renderer.domElement.setPointerCapture(e.pointerId);
     this.drag = { hit, x: e.clientX, y: e.clientY, moved: false, result: null, tool: this.tool, ray: this.ray(e) };
+    if (this.tool === "building") {  // Mover: drag a building (the active one or another)
+      const id = hit.kind === "building" ? hit.id : hit.kind !== "ground" && this.site ? this.site.active : null;
+      const start = this.onPlane(e, 0);
+      if (!id || !start) { this.drag = null; this.say({ error: this.site ? "arrastra un edificio" : "solo hay un edificio", local: true }); return; }
+      Object.assign(this.drag, { mode: "building", building: id, start, delta: [0, 0] });
+      return;
+    }
+    if (hit.kind === "building") { this.drag.mode = "pick-building"; return; }
     if (this.tool === "cut") {  // a wall across a room, at any angle
       const p = this.onPlane(e, this.floorZ());
       if (!p) { this.drag = null; return; }
@@ -419,6 +623,15 @@ export class Builder {
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true;
     drag.last = { clientX: e.clientX, clientY: e.clientY };
+    if (drag.mode === "pick-building") return;
+    if (drag.mode === "building") {
+      const p = this.onPlane(e, 0);
+      if (!p) return;
+      drag.delta = [Math.round((p[0] - drag.start[0]) * 10) / 10, Math.round((p[1] - drag.start[1]) * 10) / 10];
+      this.previewBuilding(drag.building, drag.delta);
+      this.showLabel(`${M.g(Math.hypot(...drag.delta))} m`, [p[0], p[1], 0.5]);
+      return;
+    }
     if (drag.tool !== "build" && drag.tool !== "cut") return;
     const p = this.onPlane(e, drag.mode === "draw" || drag.mode === "cut" ? this.floorZ() : drag.z);
     let result = null;
@@ -666,6 +879,13 @@ export class Builder {
     this.guide(null);
     this.line(null);
     if (!drag.moved) return this.click(drag.hit, drag.tool, drag.ray);
+    if (drag.mode === "pick-building") return;
+    if (drag.mode === "building") {  // the drop: one move_building (site coordinates)
+      const [dx, dy] = SITE.turn(this.frame, drag.delta).map((v) => Math.round(v * 1000) / 1000);
+      if (!dx && !dy) { this.markActive(); return; }
+      await this.commit([{ action: "move_building", building: drag.building, dx, dy }], { what: "edificio movido" });
+      return;
+    }
     const res = drag.result;
     if (!res || res.idle) return;
     if (res.problem) {
@@ -686,6 +906,8 @@ export class Builder {
   }
 
   async click(hit, tool, ray = null) {
+    if (hit.kind === "building") return this.setActive(hit.id);  // another building: work on it
+    if (tool === "building") return;
     if (tool === "tree") {
       // a click on the ground: a tree exactly there (terrain.trees); on a tree: take it away
       const trees = (this.env && this.env.trees) || [];
@@ -696,7 +918,10 @@ export class Builder {
       const env = { ...this.env, trees: trees.filter((_, i) => i !== near) };
       if (!t) env.trees.push({ kind: "tree_round", x, y, scale: 1, rotation: 0 });
       this.pendingPreview = { house: this.house, env };
-      const command = t ? { action: "remove_tree", x: t.x, y: t.y, reach: 0.5 } : { action: "add_tree", x, y };
+      // (in a site the trees are the site's: its coordinates)
+      const [sx, sy] = t ? SITE.toWorld(this.frame, [t.x, t.y]) : SITE.toWorld(this.frame, [x, y]);
+      const r3 = (v) => Math.round(v * 1000) / 1000;
+      const command = t ? { action: "remove_tree", x: r3(sx), y: r3(sy), reach: 0.5 } : { action: "add_tree", x: r3(sx), y: r3(sy) };
       await this.commit([command], { what: near !== null ? "tree removed" : "tree" });
       return;
     }
