@@ -19,6 +19,8 @@
 // Stairs (stairs.js): the palette of a room adds one (recta, en L, en U, de caracol: add_stair, the
 // server puts it where it fits); drag a stair to move it (5 cm steps, into another room of its floor
 // too; red where it does not fit), R turns it, Delete removes it; the floor above shows its opening.
+// Sounds (sound.js): one sfx(cue) per event - a gesture starts, its label changes (tick) or catches
+// a line (snap), a change is made (its cue: cueOf(commands)) or refused, a rule warns; M mutes.
 
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
@@ -29,6 +31,7 @@ import * as S from "./stairs.js";
 import { NATURE, materials, restyle, sky } from "./textures.js";
 import * as SITE from "./site.js";
 import { proxy } from "./village.js";
+import { cueOf, sfx, sound } from "./sound.js";
 
 const POLL_MS = 1500;
 // The badges of the problems (blender/model/rules.py): size on screen, colour per severity.
@@ -52,7 +55,7 @@ export class Builder {
   constructor(root, { onChange = () => {}, say = () => {} } = {}) {
     this.root = root;
     this.onChange = onChange;
-    this.say = say;
+    this.say = (a) => { if (a.error && !a.quiet) sfx("refuse"); say(a); };  // (every refusal said)
     this.house = null;
     this.version = null;
     this.env = null;
@@ -494,6 +497,8 @@ export class Builder {
       this.controls.target.add(d);
     }
     this.take(data);
+    sfx(...cueOf(commands));
+    if (data.warnings && data.warnings.length) sfx("warning");
     this.say({ changes: data.changes, what, warnings: data.warnings });
     return true;
   }
@@ -574,6 +579,7 @@ export class Builder {
       if ((e.key === "Delete" || e.key === "Backspace") && this.selection) { e.preventDefault(); this.remove(); }
       else if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this.rotate(); }
       else if (e.key === "Escape") { this.cancel(); this.select(null); }
+      else if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); sound.toggle(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); this.redo(); }
     });
@@ -621,6 +627,7 @@ export class Builder {
     const drag = this.drag;
     if (!drag) return this.hover(e);
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+    if (!drag.moved && drag.mode !== "pick-building") sfx("draw");
     drag.moved = true;
     drag.last = { clientX: e.clientX, clientY: e.clientY };
     if (drag.mode === "pick-building") return;
@@ -630,6 +637,7 @@ export class Builder {
       drag.delta = [Math.round((p[0] - drag.start[0]) * 10) / 10, Math.round((p[1] - drag.start[1]) * 10) / 10];
       this.previewBuilding(drag.building, drag.delta);
       this.showLabel(`${M.g(Math.hypot(...drag.delta))} m`, [p[0], p[1], 0.5]);
+      sfx("tick", { key: this.label.textContent });
       return;
     }
     if (drag.tool !== "build" && drag.tool !== "cut") return;
@@ -644,6 +652,7 @@ export class Builder {
       result = M.cutRoom(this.house, drag.start, end.p, this.level);
       const len = Math.hypot(end.p[0] - drag.start[0], end.p[1] - drag.start[1]);
       result.text = `${M.g(len)} m${end.angle !== undefined ? ` · ${end.angle}°` : ""}${result.room ? " · " + result.room : ""}`;
+      result.snapped = end.snapped === "corner";
       result.at = [(drag.start[0] + end.p[0]) / 2, (drag.start[1] + end.p[1]) / 2, this.floorZ() + 0.3];
       this.line([drag.start, end.p], !!result.problem);
     } else if (drag.mode === "draw" && p) {
@@ -666,8 +675,9 @@ export class Builder {
     } else if (drag.mode === "wall" && p) {
       const w = drag.hit.wall, axis = w.orient === "H" ? 1 : 0;
       const lines = M.edgeLines(this.house, w.level)[axis ? "ys" : "xs"].filter((v) => Math.abs(v - w.fixed) > 1e-6);
-      const [to] = M.snap(w.fixed + p[axis] - drag.start[axis], lines);
+      const [to, line] = M.snap(w.fixed + p[axis] - drag.start[axis], lines);
       result = M.moveWall(this.house, w, to - w.fixed);
+      result.snapped = line !== null;
       result.text = `${to - w.fixed >= 0 ? "+" : ""}${M.g(to - w.fixed)} m`;
       result.at = axis ? [(w.lo + w.hi) / 2, to, w.base + w.height + 0.3] : [to, (w.lo + w.hi) / 2, w.base + w.height + 0.3];
       if (Math.abs(to - w.fixed) < 1e-6) result = { idle: true };
@@ -681,6 +691,7 @@ export class Builder {
       const dx = sx[1][1] !== null && sx[0][1] === null ? sx[1][0] - room.x - room.width : sx[0][0] - room.x;
       const dy = sy[1][1] !== null && sy[0][1] === null ? sy[1][0] - room.y - room.depth : sy[0][0] - room.y;
       result = this.moveRoom(room, drag.hit.level, dx, dy);
+      result.snapped = [...sx, ...sy].some((s) => s[1] !== null);
     } else if (drag.mode === "slide" && p) {
       const w = drag.hit.wall;
       const u = M.wallU(w, p);
@@ -703,6 +714,7 @@ export class Builder {
     if (result.pieces) this.pendingPreview = { house: this.house, env: this.env, roof: false, pieces: result.pieces };
     else if (result.preview) this.pendingPreview = { house: result.preview, env: this.env, roof: !["draw", "wall", "room", "stair"].includes(drag.mode) };
     this.showLabel(result.text ? (result.problem ? `${result.text} · ${result.problem}` : result.text) : result.problem, result.at, !!result.problem);
+    sfx("tick", { key: this.label.textContent, snapped: result.rect ? result.rect.snapped > 0 : result.snapped });
     this.guide(result);
   }
 
@@ -809,6 +821,7 @@ export class Builder {
   async rotate() {
     if (this.drag && this.drag.mode === "stair") {
       this.drag.rotation = F.rotation(this.drag.rotation + 90);
+      sfx("rotate");
       if (this.drag.last) this.move(this.drag.last);
       else { this.drag.moved = true; this.drag.result = this.moveStair(this.drag.hit.stair, 0, 0, this.drag.rotation); }
       return;
@@ -816,6 +829,7 @@ export class Builder {
     if (this.drag && this.drag.mode === "piece") {
       this.drag.rotation = F.rotation(this.drag.rotation + 90);
       this.drag.turned = true;
+      sfx("rotate");
       if (this.drag.last) this.move(this.drag.last);
       return;
     }
@@ -934,6 +948,7 @@ export class Builder {
       return;
     }
     if (hit.kind === "ground" || hit.kind === "roof") return this.select(null);
+    sfx("select");
     if (hit.kind === "piece") return this.select({ kind: "piece", id: hit.piece.id, room: hit.piece.room, level: hit.piece.level, type: hit.piece.type });
     if (hit.kind === "stair") return this.select({ kind: "stair", id: hit.stair.id, room: hit.stair.room, level: hit.stair.from_level, type: hit.stair.type });
     if (hit.kind === "room") return this.select({ kind: "room", name: hit.room.name, level: hit.level });
@@ -966,6 +981,7 @@ export class Builder {
     const last = this.polyPts && this.polyPts[this.polyPts.length - 1];
     if (last && Math.hypot(last[0] - c.p[0], last[1] - c.p[1]) < 1e-6) return;  // the 2nd click of a double-click
     this.polyPts = [...(this.polyPts || []), c.p];
+    sfx(this.polyPts.length === 1 ? "draw" : c.snapped === "corner" ? "snap" : "tick", { key: String(this.polyPts.length) });
     this.polyHover(e);
   }
 
