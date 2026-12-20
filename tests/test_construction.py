@@ -185,6 +185,18 @@ def test_new_floors_get_the_thickness_of_the_construction():
     assert h.floors[1].interior_wall_thickness == pytest.approx(0.10)
 
 
+def test_the_scandinavian_preset_is_a_timber_house():
+    h = House.simple(10, 8)
+    h.style = "scandinavian"
+    c = C.effective(h)  # the default of the style, fitted to the 25 cm walls
+    assert abs(c.exterior_wall.thickness - 0.25) < 1e-6
+    assert [l.material for l in c.exterior_wall.layers][:3] == ["softwood", "air_gap", "mineral_wool"]
+    assert c.window.glazing == "triple_low_e"
+    assert "scandinavian" in C.PRESETS
+    assert edits.set_assembly(h, preset="scandinavian")
+    h.validate()
+
+
 def test_presets_and_layers():
     h = House.simple()
     assert "medieval" in edits.set_assembly(h, preset="medieval")

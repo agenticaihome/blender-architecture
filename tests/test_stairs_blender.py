@@ -87,7 +87,7 @@ def test_the_floor_above_has_the_opening():
 
 def test_the_stairs_take_the_style_of_the_house():
     looks = {"cottage": "AIG_LINEN", "medieval": "AIG_FURNITURE_medieval_top", "modern": "AIG_GLASS",
-             "fantasy": "AIG_FURNITURE_fantasy_fabric"}
+             "fantasy": "AIG_FURNITURE_fantasy_fabric", "scandinavian": "AIG_FURNITURE_scandinavian_wood"}
     for style, wanted in looks.items():
         with_stair("U", style)
         (obj,) = stair_objects()

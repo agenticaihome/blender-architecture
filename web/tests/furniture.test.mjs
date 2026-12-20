@@ -256,8 +256,8 @@ test("the style of the house dresses the furniture in the view (materials and sh
     return Object.keys(buildHouse(h, null, { pieces, roof: false }).parts).filter((m) => m.startsWith("f_")).sort();
   };
   const cottage = mats("cottage");
-  assert.ok(cottage.includes("f_wood") && !cottage.some((m) => /f_(medieval|modern|fantasy)_/.test(m)), cottage.join());
-  for (const style of ["medieval", "modern", "fantasy"]) {
+  assert.ok(cottage.includes("f_wood") && !cottage.some((m) => /f_(medieval|modern|fantasy|scandinavian)_/.test(m)), cottage.join());
+  for (const style of ["medieval", "modern", "fantasy", "scandinavian"]) {
     const m = mats(style);
     assert.ok(m.includes(`f_${style}_wood`) && !m.includes("f_wood"), `${style}: ${m.join()}`);
   }
@@ -268,12 +268,15 @@ test("the style of the house dresses the furniture in the view (materials and sh
   assert.equal(seats(table("medieval")), 2);
   assert.ok(table("cottage").length > table("medieval").length);
   assert.ok(F.boxes("sofa", 2, 0.9, 0.8, "modern").some(([m]) => m === "modern_metal"));
+  // scandinavian: open-backed chairs (2 posts of 3 cm each), a sofa on 4 birch legs
+  assert.equal(table("scandinavian").filter(([m, a, b]) => m === "scandinavian_wood" && close(b[2], 0.8) && b[0] - a[0] <= 0.03 + 1e-6).length, 8);
+  assert.equal(F.boxes("sofa", 2, 0.9, 0.8, "scandinavian").filter(([m]) => m === "scandinavian_wood").length, 4);
   // the footprint never changes: the layout is the same in every style
   for (const t of Object.keys(F.TYPES)) {
     const [w, d, h] = F.TYPES[t];
     const bb = (bs) => [0, 1, 2].map((i) => Math.min(...bs.map((b) => b[1][i]))).concat([0, 1, 2].map((i) => Math.max(...bs.map((b) => b[2][i]))));
     const c = bb(F.boxes(t, w, d, h));
-    for (const style of ["medieval", "modern", "fantasy"]) {
+    for (const style of ["medieval", "modern", "fantasy", "scandinavian"]) {
       const o = bb(F.boxes(t, w, d, h, style));
       assert.ok(o.every((v, i) => (i < 3 ? v >= c[i] - 1e-6 : v <= c[i] + 1e-6)), `${t} ${style}: ${o} in ${c}`);
     }

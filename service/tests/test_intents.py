@@ -95,6 +95,10 @@ TABLE = [
     ("quita 2 árboles", ES, [{"action": "remove_tree", "count": 2}]),
     ("estilo fantasía", ES, [{"action": "modify_house", "style": "fantasy"}]),
     ("make it a fairy tale house", EN, [{"action": "modify_house", "style": "fantasy"}]),
+    ("estilo escandinavo", ES, [{"action": "modify_house", "style": "scandinavian"}]),
+    ("hazla nórdica", ES, [{"action": "modify_house", "style": "scandinavian"}]),
+    ("scandinavian style", EN, [{"action": "modify_house", "style": "scandinavian"}]),
+    ("usa los materiales del estilo escandinavo", ES, [{"action": "set_assembly", "preset": "scandinavian"}]),
     ("ejemplo medieval, añade una planta", ES,
      [{"action": "create_house", "example": "medieval_house", "floors": 3}]),
 ]

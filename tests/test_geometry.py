@@ -744,6 +744,27 @@ def test_fantasy_style_palette_and_shape():
     assert "AIG_PLASTER" in names and not any(n.endswith("_fantasy") for n in names), sorted(names)
 
 
+def test_scandinavian_style_palette_and_shape():
+    """README section 23: scandinavian = Falu red plaster, near-black tiles, white frames, a grey-blue
+    door, plain gables (no timber frame), glazing bars."""
+    reset_scene()
+    house = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    house.style = "scandinavian"
+    generator.generate_house(house, environment=False)
+    names = {m.name for m in bpy.data.materials}
+    for key in ("AIG_PLASTER_scandinavian", "AIG_ROOF_scandinavian", "AIG_WOOD_scandinavian", "AIG_FRAME_scandinavian"):
+        assert key in names, (key, sorted(names))
+    red = bpy.data.materials["AIG_PLASTER_scandinavian"].diffuse_color
+    assert red[0] > 5 * red[2] and red[0] > 5 * red[1], tuple(red)
+    white = bpy.data.materials["AIG_FRAME_scandinavian"].diffuse_color
+    assert min(white[:3]) > 0.5, tuple(white)
+    walls = [m.name for o in objects_of_type("wall") for m in o.data.materials]
+    assert "AIG_PLASTER_scandinavian" in walls and not any(n.startswith("AIG_STONE") for n in walls), set(walls)
+    assert objects_of_type("window_muntin")
+    for gable in objects_of_type("roof_gable"):
+        assert "AIG_BEAM" not in [m.name for m in gable.data.materials]
+
+
 def test_placed_trees_stand_where_the_model_says():
     """PR #22 review point 5: terrain.trees -> the trees exactly there."""
     from blender.model.house import Tree
