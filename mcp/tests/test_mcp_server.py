@@ -86,7 +86,7 @@ def test_initialize_and_list_tools(session):
         == server.PROTOCOLS[0]
     assert server.handle(session, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in rpc(session, "tools/list")["result"]["tools"]]
-    assert names == ["get_house", "get_construction", "energy_study", "condensation_study", "daylight_study",
+    assert names == ["get_house", "check_house", "get_construction", "energy_study", "condensation_study", "daylight_study",
                      "acoustic_study",
                      "create_house", "delete_house", "modify_house", "set_house_json",
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
@@ -100,7 +100,7 @@ def test_initialize_and_list_tools(session):
                      "animate_house",
                      "export_energyplus", "export_house"]
     tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
-    for name in names[14:-4]:  # the tools of README 18 can render after the change
+    for name in names[15:-4]:  # the tools of README 18 can render after the change
         assert tools[name]["inputSchema"]["properties"]["render"]["enum"] == ["draft", "normal", "high"]
         assert tools[name]["outputSchema"]["required"] == ["summary", "house", "walls"]
     assert rpc(session, "ping")["result"] == {}
@@ -1041,3 +1041,54 @@ def test_stair_tools_one_undo_step_each(session):
     assert back["house"]["stairs"][0]["type"] == "spiral"
     view = session.view()
     assert view["stairs"][0]["type"] == "spiral"
+
+
+# -- the architectural rules (README section 21, blender/model/rules.py) -------------------------
+
+def test_check_house_and_the_warnings_of_each_change(session):
+    clean = call(session, "check_house")["structuredContent"]
+    assert clean["ok"] is True and clean["problems"] == [] and clean["text"] == "no problems"
+    # the cottage has no interior doors: two rooms nobody reaches (warned by the change itself)
+    made = call(session, "create_house", example="cottage")["structuredContent"]
+    assert sorted((w["code"], w["room"]) for w in made["warnings"]) == \
+        [("room_unreachable", "cocina"), ("room_unreachable", "dormitorio")]
+    assert made["problems"] == {"error": 2, "warning": 0, "info": 0}
+    checked = call(session, "check_house")["structuredContent"]
+    assert checked["ok"] is False and checked["counts"]["error"] == 2 and checked["text"] == "2 errors"
+    p = checked["problems"][0]
+    assert p["severity"] == "error" and p["es"].startswith("ninguna puerta lleva a") and len(p["at"]) == 2
+    # a door between the salon and the kitchen: one error less, no new warning
+    wall = [w for w in session.state()["walls"] if sorted(w["rooms"]) == ["cocina", "salon"]][0]
+    fixed = call(session, "add_door", wall=wall["id"])["structuredContent"]
+    assert fixed["warnings"] == [] and fixed["problems"]["error"] == 1
+    # a warning never refuses a change: a bathroom of 1.5 x 1.6 m is made, and said
+    small = call(session, "create_room", name="bano", x=12, y=0, width=1.5, depth=1.6)["structuredContent"]
+    assert {w["code"] for w in small["warnings"]} == {"room_too_small", "room_unreachable"}
+    # undo says nothing new
+    back = call(session, "undo")["structuredContent"]
+    assert back["warnings"] == [] and back["problems"]["error"] == 1
+
+
+def test_check_house_of_a_house_given(session):
+    other = House.simple(10, 8, floors=2).to_dict()
+    data = call(session, "check_house", house=other)["structuredContent"]
+    assert data["ok"] is False and [p["code"] for p in data["problems"]] == ["floor_unreachable"]
+    broken = House.simple(10, 8).to_dict()
+    broken["floors"][0]["rooms"].append({"name": "x", "x": 5, "y": 2, "width": 4, "depth": 4})
+    data = call(session, "check_house", house=broken)["structuredContent"]
+    assert data["problems"][0]["code"] == "invalid" and "overlap" in data["problems"][0]["message"]
+    assert session.house.to_dict() != broken  # the session's house did not change
+    assert call(session, "check_house", house={"floors": 3})["isError"] is True
+
+
+def test_the_command_box_and_the_3d_view_get_the_problems(session):
+    said = session.command(text="revisa la casa")
+    assert said["error"] is None and said["check"]["ok"] is True and said["check"]["text"] == "sin problemas"
+    said = session.command(text="ejemplo cottage")
+    assert said["error"] is None and len(said["warnings"]) == 2
+    said = session.command(text="check the house")
+    assert said["check"]["text"] == "2 errors" and len(said["check"]["problems"]) == 2
+    view = session.builder()
+    assert view["problems"]["counts"]["error"] == 2 and view["problems"]["problems"][0]["room"] in ("cocina", "dormitorio")
+    built = session.builder([{"action": "auto_furnish"}])  # connects the rooms with doors
+    assert built["error"] is None and built["warnings"] == [] and built["problems"]["ok"] is True

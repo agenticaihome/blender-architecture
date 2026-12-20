@@ -387,3 +387,20 @@ def test_turn_the_stair_from_its_rotation():
     edits.add_stair(h, type="spiral", room="salon")
     u = understand("gira la escalera", ES, h=h)
     assert u.commands == [{"action": "move_stair", "rotation": (h.stairs[0].rotation + 90) % 360}]
+
+
+# -- the architectural rules (blender/model/rules.py) -------------------------------------------
+
+
+@pytest.mark.parametrize("text,lang", [("revisa la casa", ES), ("Revisa la casa, por favor", ES),
+                                       ("¿qué problemas tiene la casa?", ES), ("comprueba el plano", ES),
+                                       ("check the house", EN), ("is the house ok?", EN)])
+def test_check_the_house(text, lang):
+    u = understand(text, lang)
+    assert u.check and not u.commands and not u.question and u.to_dict()["other"]["check"] is True
+
+
+def test_a_study_is_not_a_check():
+    u = understand("revisa la condensación", ES)
+    assert u.study == "condensation" and not u.check
+    assert not understand("añade una ventana al salón", ES).check
