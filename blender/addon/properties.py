@@ -88,6 +88,8 @@ class AIG_HouseProperties(PropertyGroup):
             ("cottage", "Cottage", "Sandstone walls, terracotta tiles, timber-framed gables"),
             ("medieval", "Medieval", "Grey stone walls, slate tiles, timber-framed gables"),
             ("modern", "Modern", "Plaster walls, dark tiles, single-pane windows"),
+            ("fantasy", "Fantasy", "Pastel render, blue tiles, red door, teal frames, a steep roof"),
+            ("scandinavian", "Scandinavian", "Falu red walls, white frames, black tiles, birch furniture"),
         ],
         default="cottage",
     )

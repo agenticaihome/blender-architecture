@@ -35,6 +35,9 @@ STYLE_COLORS = {
     # fantasy: a red door and teal window frames
     "fantasy": {"WOOD": ((0.26, 0.035, 0.03, 1.0), (0.48, 0.08, 0.06, 1.0)),
                 "FRAME": ((0.02, 0.15, 0.14, 1.0), (0.05, 0.30, 0.27, 1.0))},
+    # scandinavian: white window frames and corners, a pale grey-blue door
+    "scandinavian": {"WOOD": ((0.20, 0.27, 0.31, 1.0), (0.30, 0.40, 0.45, 1.0)),
+                     "FRAME": ((0.62, 0.61, 0.58, 1.0), (0.86, 0.85, 0.82, 1.0))},
 }
 
 

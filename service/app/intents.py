@@ -525,7 +525,8 @@ class RuleParser(Parser):
         # the construction of a style: "usa los materiales del estilo modern"
         m = c.take(r"\b(?:materiales|capas|materials|layers|construction)\s+(?:del estilo|de estilo|de la casa|of the|of|"
                    r"of a|like a|como (?:una casa|la casa)?)\s*(?:style\s+)?(cottage|medieval|modern|moderno|moderna|"
-                   r"rustico|rustica|de campo)\b(?:\s+(?:style|house))?")
+                   r"rustico|rustica|de campo|scandinavian|escandinavo|escandinava|nordic|nordico|nordica)\b"
+                   r"(?:\s+(?:style|house))?")
         if m:
             add("set_assembly", preset=STYLES[m.group(1)])
         # a vapour barrier: "pon barrera de vapor en la cubierta", "no vapour barrier"
@@ -1046,9 +1047,11 @@ class RuleParser(Parser):
         if height:
             ops["floor_height"] = height
         m = c.take(r"\b(?:style|estilo)\s*[:=]?\s*(cottage|rustic|rustico|rustica|medieval|modern|moderno|moderna|"
-                   r"fantasy|fantasia|fantastica|fantastico)\b") \
+                   r"fantasy|fantasia|fantastica|fantastico|scandinavian|escandinavo|escandinava|nordic|nordico|"
+                   r"nordica)\b") \
             or c.take(r"\b(medieval|modern|moderno|moderna|rustic|rustico|rustica|de campo|campestre|"
-                      r"fantasy|fantasia|fantastica|fantastico|de cuento|fairy tale)\b")
+                      r"fantasy|fantasia|fantastica|fantastico|de cuento|fairy tale|scandinavian|escandinavo|"
+                      r"escandinava|nordic|nordico|nordica)\b")
         if m:
             ops["style"] = STYLES[m.group(1)]
         m = c.take(r"\b(?:stone walls?|muros? de piedra|paredes de piedra)\s*[:=]?\s*(on|off|yes|no|si)?\b")
