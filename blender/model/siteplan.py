@@ -542,9 +542,12 @@ def building_house(h: House) -> Dict[str, Any]:
 
 
 def key(h: House) -> str:
-    """The cache key of a building's geometry: a hash of its house JSON without the ground, so a
-    change of the terrain or the trees regenerates no building."""
-    return hashlib.sha1(json.dumps(building_house(h), sort_keys=True).encode()).hexdigest()[:12]
+    """The cache key of a building's geometry: a hash of its house JSON without the ground (a
+    change of the terrain or the trees regenerates no building) and without its name (a copy
+    is the same geometry: one source, instanced twice)."""
+    data = building_house(h)
+    data["house"].pop("name", None)
+    return hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()[:12]
 
 
 # ---------------------------------------------------------------------------------------------

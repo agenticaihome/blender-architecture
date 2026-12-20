@@ -136,8 +136,7 @@ def test_copy_is_the_same_house():
     plan = run(village(2), {"action": "rotate_building", "building": "b2", "by": 90},
                {"action": "add_building", "copy": "b2", "side": "north", "of": "b2"})
     b2, b3 = plan.building("b2"), plan.building("b3")
-    assert siteplan.key(b2.house) != siteplan.key(b3.house)  # (its own name)
-    b3.house.name = b2.house.name
+    assert b2.name != b3.name  # its own name, the same geometry (one source in Blender)
     assert siteplan.key(b2.house) == siteplan.key(b3.house) and b3.rotation == b2.rotation
 
 
