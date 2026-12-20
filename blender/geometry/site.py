@@ -78,7 +78,14 @@ def generate_cached(house, name: str, scene) -> "bpy.types.Collection":
     scene.collection.children.unlink(coll)
     _rename_tree(coll, name + "_")
     _sources().children.link(coll)
+    _centre(coll, house)
     return coll
+
+
+def _centre(coll, house) -> None:
+    """Instances of ``coll`` are centred on the middle of the house (its placement point)."""
+    x0, y0, x1, y1 = house.footprint()
+    coll.instance_offset = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0)
 
 
 def generate_proxy(house, name: str) -> "bpy.types.Collection":
@@ -119,6 +126,7 @@ def generate_proxy(house, name: str) -> "bpy.types.Collection":
     roof.data.materials.append(roof_mat)
     for obj in (walls, roof):
         obj["aig_type"] = "proxy"
+    _centre(coll, house)
     return coll
 
 
