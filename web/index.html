@@ -296,8 +296,8 @@ function problems(report) {
   const c = report ? report.counts : { error: 0, warning: 0, info: 0 };
   check.querySelector(".n").textContent = c.error + c.warning || (c.info ? "i" : "✓");
   check.className = c.error ? "error" : c.warning ? "warning" : "";
-  check.title = report ? `revisar la casa: ${report.text}` : "revisar la casa";
-  probs.innerHTML = `<h3>${esc(report ? report.text : "")}</h3>` + list.map((p, i) =>
+  check.title = report ? `revisar la casa: ${report.es || report.text}` : "revisar la casa";
+  probs.innerHTML = `<h3>${esc(report ? report.es || report.text : "")}</h3>` + list.map((p, i) =>
     `<div class="p ${p.severity}${i === builder.focused ? " on" : ""}" data-i="${i}" title="${esc(p.code)}"><i>${p.severity === "info" ? "i" : "!"}</i><span>${esc(p.es)}</span></div>`).join("");
   probs.querySelectorAll(".p").forEach(d => d.onclick = () => builder.showProblem(+d.dataset.i));
 }

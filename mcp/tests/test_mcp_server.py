@@ -1089,6 +1089,7 @@ def test_the_command_box_and_the_3d_view_get_the_problems(session):
     said = session.command(text="check the house")
     assert said["check"]["text"] == "2 errors" and len(said["check"]["problems"]) == 2
     view = session.builder()
+    assert view["problems"]["es"] == "2 errores"
     assert view["problems"]["counts"]["error"] == 2 and view["problems"]["problems"][0]["room"] in ("cocina", "dormitorio")
     built = session.builder([{"action": "auto_furnish"}])  # connects the rooms with doors
     assert built["error"] is None and built["warnings"] == [] and built["problems"]["ok"] is True
