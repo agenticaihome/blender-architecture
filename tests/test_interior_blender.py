@@ -196,8 +196,9 @@ def test_the_furniture_takes_the_style_of_the_house():
             assert {"AIG_FURNITURE_%s_wood" % style, "AIG_FURNITURE_%s_linen" % style} <= used, used
             assert "AIG_FURNITURE" not in used
         assert live.scene_counts(bpy.context.scene)["furniture_style"] == style
-    wood = bpy.data.materials["AIG_FURNITURE_fantasy_wood"]
-    assert any(n.bl_idname == "ShaderNodeAttribute" for n in wood.node_tree.nodes), "the wood shader in honey"
+    # (the materials of the last style built are left: the scandinavian birch)
+    wood = bpy.data.materials["AIG_FURNITURE_%s_wood" % shapes.STYLES[-1]]
+    assert any(n.bl_idname == "ShaderNodeAttribute" for n in wood.node_tree.nodes), "the wood shader in birch"
 
 
 def test_a_modern_house_has_white_lacquer():
