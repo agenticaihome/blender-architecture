@@ -23,6 +23,7 @@ export const LOOK = {
   medieval: { tread: "top", riser: null, stringer: null, baluster: "metal", rail: "dark_wood", post: "dark_wood", column: "top" },
   modern: { tread: "wood", riser: null, stringer: "dark_wood", baluster: "glass", rail: "metal", post: "metal", column: "metal" },
   fantasy: { tread: "wood", riser: "fabric", stringer: "dark_wood", baluster: "metal", rail: "dark_wood", post: "dark_wood", column: "dark_wood" },
+  scandinavian: { tread: "wood", riser: null, stringer: "dark_wood", baluster: "dark_wood", rail: "wood", post: "dark_wood", column: "dark_wood" },
 };
 export const NAMES = { straight: ["straight stair", "escalera recta"], L: ["L-shaped stair", "escalera en L"],
                        U: ["U-shaped stair", "escalera en U"], spiral: ["spiral stair", "escalera de caracol"] };

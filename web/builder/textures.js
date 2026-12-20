@@ -14,6 +14,8 @@ export const PALETTES = {
               frame: "#5d4532", door: "#6c4b31", floor: "#9f7952", plinth: "#9f9686" },
   fantasy: { plaster: "#ead3e4", stone: "#c9c1d2", trim: "#f4ead9", timber: "#5a3b56", roof: "#4469b4", ridge: "#30508e",
              frame: "#2f8079", door: "#b8423c", floor: "#b98b62", plinth: "#9d94ab" },
+  scandinavian: { plaster: "#8f2f22", stone: "#c9c2b5", trim: "#f2efe8", timber: "#f2efe8", roof: "#2f2e2d", ridge: "#232221",
+                  frame: "#f4f2ec", door: "#8fa3ad", floor: "#dcc39c", plinth: "#6f6c68" },
   modern: { plaster: "#f5f4f0", stone: "#d2ccc1", trim: "#e9e7e2", timber: "#c9a47c", roof: "#4b5158", ridge: "#3c4146",
             frame: "#30353a", door: "#c9a47c", floor: "#d8c5a7", plinth: "#8f9398" },
 };
