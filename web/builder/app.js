@@ -29,6 +29,9 @@ import * as S from "./stairs.js";
 import { NATURE, materials, restyle, sky } from "./textures.js";
 
 const POLL_MS = 1500;
+// The badges of the problems (blender/model/rules.py): size on screen, colour per severity.
+const BADGE = 0.05;
+const SEVERITY = { error: ["#c8423a", "!"], warning: ["#e0a020", "!"], info: ["#3f7fc4", "i"] };
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
 const toModel = (v) => [v.x, -v.z, v.y];
 
@@ -100,6 +103,9 @@ export class Builder {
     scene.add(this.trees);
     this.overlay = new THREE.Group();
     scene.add(this.overlay);
+    this.marks = new THREE.Group();  // a badge over every problem of the house
+    scene.add(this.marks);
+    this.problems = null;
     this.raycaster = new THREE.Raycaster();
     this.label = document.createElement("div");
     this.label.className = "dims";
@@ -251,6 +257,7 @@ export class Builder {
     this.selection = this.selection && this.find(this.selection);
     if (!this.drag) this.show(this.house, this.env);
     this.outline();
+    if (data.problems) this.mark(data.problems);
     return true;
   }
 
@@ -292,7 +299,7 @@ export class Builder {
       this.controls.target.add(d);
     }
     this.take(data);
-    this.say({ changes: data.changes, what });
+    this.say({ changes: data.changes, what, warnings: data.warnings });
     return true;
   }
 
@@ -940,8 +947,80 @@ export class Builder {
     this.cancel();
     this.select(null);
     if (this.house) this.show(this.house, this.env);
+    this.mark();
     this.root.dispatchEvent(new CustomEvent("view", { detail: this.view }));
     return this.view;
+  }
+
+  // -- the architectural rules (blender/model/rules.py, the server checks them) -------------------
+
+  // A badge (sprite, always in front, same size on screen) over each problem of the floors shown;
+  // the page lists them (event "problems").
+  mark(report = this.problems) {
+    if (report !== this.problems) this.focused = null;
+    for (const c of [...this.marks.children]) this.marks.remove(c);
+    this.problems = report;
+    if (report && this.house) {
+      report.problems.forEach((p, i) => {
+        const f = p.at && p.level !== undefined ? M.floorAt(this.house, p.level) : null;
+        if (!f || (this.view !== null && p.level !== this.view)) return;
+        const s = new THREE.Sprite(this.badge(p.severity));
+        s.position.copy(toThree([p.at[0], p.at[1], M.baseZ(this.house, p.level) + Math.min(f.height, 2.2)]));
+        s.scale.setScalar(i === this.focused ? BADGE * 1.6 : BADGE);
+        s.renderOrder = 10;
+        s.userData.problem = i;
+        this.marks.add(s);
+      });
+    }
+    this.dirty = true;
+    this.root.dispatchEvent(new CustomEvent("problems", { detail: report }));
+  }
+
+  badge(severity) {
+    this.badges ||= {};
+    if (!this.badges[severity]) {
+      const [color, glyph] = SEVERITY[severity] || SEVERITY.info;
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff";
+      g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
+      g.fillStyle = color;
+      g.beginPath(); g.arc(32, 32, 25, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#fff";
+      g.font = "bold 40px system-ui, sans-serif";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(glyph, 32, 34);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      this.badges[severity] = new THREE.SpriteMaterial({ map: t, depthTest: false, depthWrite: false, sizeAttenuation: false });
+    }
+    return this.badges[severity];
+  }
+
+  // A problem of the list: select what it is about (its outline), look at it, a bigger badge.
+  showProblem(i) {
+    const p = this.problems && this.problems.problems[i];
+    if (!p) return null;
+    if (p.level !== undefined && this.view !== null && p.level !== this.view) this.setView(p.level);
+    const f = p.level !== undefined ? M.floorAt(this.house, p.level) : null;
+    let sel = null;
+    if (f && p.stair) sel = { kind: "stair", id: p.stair, level: p.level };
+    else if (f && p.opening) {
+      const op = f[p.opening.kind + "s"][p.opening.index];
+      if (op) sel = { kind: p.opening.kind, wall: op.wall, position: op.position, level: p.level };
+    } else if (f && p.wall) sel = { kind: "wall", id: p.wall, level: p.level };
+    else if (f && p.room) sel = { kind: "room", name: p.room, level: p.level };
+    this.select(this.find(sel));
+    if (f && p.at) {
+      const to = toThree([p.at[0], p.at[1], M.baseZ(this.house, p.level) + 1]);
+      const d = to.clone().sub(this.controls.target);
+      this.controls.target.add(d);
+      this.camera.position.add(d);
+    }
+    this.focused = i;
+    this.mark();
+    return this.selection;
   }
 
   addFloor() {
