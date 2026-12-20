@@ -17,7 +17,8 @@ principles of README section 24:
   (``decor``: rocks, bushes, path stones, mushrooms): one points object each, the prototypes
   of blender/environment/assets.py instanced on them (never realized).
 * ``mode="naive"`` (for the "before" numbers) generates every placement on its own (no cache,
-  no proxy): what N calls of ``generate_house`` cost.
+  no proxy) and realizes the trees and stones (real geometry, like the garden props of a house):
+  what N calls of ``generate_house`` and a realized scatter cost.
 
 Where things go (``placements``, ``scatter``, ``lod_split``, ``key``) is pure Python:
 blender/model/site.py (tests/test_site.py).
@@ -184,12 +185,12 @@ def build_site(places: Sequence[Placement], trees: int = 0, decor: int = 0, mode
         root.name = common.ASSETS_COLLECTION + "_site"  # the next generate_house keeps it
         if trees:
             pts = scatter(trees, ("tree_round", "tree_round_b", "tree_pine"), places, 3.0, seed)
-            obj = vegetation._points("AIG_site_trees", pts, protos, site, realize=False)
+            obj = vegetation._points("AIG_site_trees", pts, protos, site, realize=mode == "naive")
             stats["trees"] = len(pts)
             obj["aig_type"] = "site_trees"
         if decor:
             pts = scatter(decor, ("rock", "rock_b", "bush", "path_stone", "mushroom"), places, 1.5, seed + 1)
-            obj = vegetation._points("AIG_site_decor", pts, protos, site, realize=False)
+            obj = vegetation._points("AIG_site_decor", pts, protos, site, realize=mode == "naive")
             stats["decor"] = len(pts)
             obj["aig_type"] = "site_decor"
     return stats
