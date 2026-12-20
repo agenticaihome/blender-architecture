@@ -244,8 +244,9 @@ export class Builder {
   }
 
   take(data) {
-    if (data.history) this.onChange({ history: data.history, summary: data.summary, agent: data.agent });
-    if (!data.house) return false;
+    // (after the house is taken: the style and roof buttons read this.house)
+    const changed = () => { if (data.history) this.onChange({ history: data.history, summary: data.summary, agent: data.agent }); };
+    if (!data.house) { changed(); return false; }
     this.house = data.house;
     this.version = data.version;
     this.env = data.environment;
@@ -258,6 +259,7 @@ export class Builder {
     if (!this.drag) this.show(this.house, this.env);
     this.outline();
     if (data.problems) this.mark(data.problems);
+    changed();
     return true;
   }
 
