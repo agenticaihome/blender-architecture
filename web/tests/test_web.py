@@ -352,6 +352,14 @@ def test_the_command_box_goes_to_the_mcp_server(web, monkeypatch):
     assert get(web + "/api/command")[0] == 404
 
 
+def test_the_page_shows_the_problems_of_the_house(web):
+    """The architectural rules (README section 21): the Revisar button, its list, the badges."""
+    body = get(web + "/")[2]
+    assert b'id="b-check"' in body and b'id="probs"' in body and b"showProblem" in body
+    app = open(os.path.join(WEB, "builder", "app.js"), encoding="utf-8").read()
+    assert "mark(report" in app and "data.problems" in app and "warnings: data.warnings" in app
+
+
 def test_the_page_has_the_command_box(web):
     body = get(web + "/")[2]
     assert b'id="cmd"' in body and b"api/command" in body and b'id="undo"' in body and b'id="redo"' in body

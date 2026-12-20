@@ -66,7 +66,17 @@
   .dims { position:absolute; left:0; top:0; display:none; background:#3d3326; color:#fff; font:600 12px system-ui, sans-serif; padding:3px 8px; border-radius:10px; pointer-events:none; white-space:nowrap; z-index:3; }
   .dims.bad { background:#b8473d; }
   .toast { position:absolute; right:12px; top:10px; max-width:min(420px, 60%); background:rgba(255,252,246,.95); color:#43392c; border-left:4px solid #6fae5f; border-radius:8px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px rgba(60,50,30,.2); opacity:0; transition:opacity .25s; pointer-events:none; }
-  .toast.show { opacity:1; } .toast.err { border-left-color:#c55; }
+  .toast.show { opacity:1; } .toast.err { border-left-color:#c55; } .toast.warn { border-left-color:#e0a020; }
+  /* the architectural rules (blender/model/rules.py): a button with the count, a list */
+  .tools button#b-check .n { font-size:10px; line-height:1; min-width:14px; padding:1px 3px; border-radius:7px; background:#cfe0c3; color:#35512a; }
+  .tools button#b-check.error .n { background:#c8423a; color:#fff; } .tools button#b-check.warning .n { background:#e0a020; color:#fff; }
+  .probs { position:absolute; right:12px; top:52px; width:min(380px, 46%); max-height:calc(100% - 140px); overflow:auto; background:rgba(255,252,246,.96); color:#43392c; border-radius:10px; padding:6px 8px; font-size:12px; box-shadow:0 2px 12px rgba(60,50,30,.22); display:none; }
+  .probs.on { display:block; }
+  .probs h3 { font-size:12px; margin:2px 0 6px; font-weight:600; }
+  .probs .p { display:flex; gap:6px; align-items:flex-start; padding:4px 4px; border-radius:6px; cursor:pointer; }
+  .probs .p:hover, .probs .p.on { background:#f3e6c8; }
+  .probs .p i { flex:none; width:15px; height:15px; border-radius:50%; color:#fff; font:bold 11px/15px system-ui, sans-serif; text-align:center; font-style:normal; }
+  .probs .p.error i { background:#c8423a; } .probs .p.warning i { background:#e0a020; } .probs .p.info i { background:#3f7fc4; }
   .sel { position:absolute; left:12px; bottom:16px; background:rgba(255,252,246,.92); color:#43392c; border-radius:10px; padding:5px 10px; font-size:12px; display:none; gap:8px; align-items:center; box-shadow:0 2px 10px rgba(60,50,30,.18); }
   .sel button { border:0; background:#f3d6cf; color:#8c3328; border-radius:6px; padding:2px 8px; cursor:pointer; font:12px system-ui, sans-serif; }
   .sel .pal { display:flex; flex-wrap:wrap; gap:4px; max-width:560px; }
@@ -135,7 +145,9 @@
         <button id="b-redo" title="rehacer (Ctrl+Shift+Z)"><span>↷</span></button>
         <i class="sep"></i>
         <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
+        <button id="b-check" title="revisar la casa: las reglas de arquitectura (tamaños, accesos, huecos, escaleras, voladizos); clic: la lista"><span class="n">0</span>Revisar</button>
       </div>
+      <div class="probs" id="probs"></div>
       <div class="sel" id="sel"><span id="seltext"></span><span id="selextra"></span><button id="seldel" title="Supr">Borrar</button></div>
       <div class="toast" id="toast"></div>
     </div>
@@ -227,8 +239,12 @@ function show(a) {
     : (a.changes || []).length ? `<div>✓ ${esc(a.changes.join(" · "))}</div>` : "";
   const notes = (a.notes || []).map(n => `<div class="hint">${esc(n)}</div>`).join("");
   const shot = a.render ? `<div>✓ render ${esc(a.render.quality)} ${esc(a.render.seconds)} s (Ficheros)</div>` : "";
+  const warns = (a.warnings || []).map(w => `<div class="hint">⚠ ${esc(w.es)}</div>`).join("");
+  const checked = a.check ? `<div>${a.check.ok ? "✓" : "⚠"} ${esc(a.check.text)}</div>` +
+    a.check.problems.slice(0, 8).map(p => `<div class="hint">${p.severity === "error" ? "✗" : p.severity === "warning" ? "⚠" : "·"} ${esc(p.es)}</div>`).join("") +
+    (a.check.problems.length > 8 ? `<div class="hint">… (${a.check.problems.length - 8} más: botón Revisar)</div>` : "") : "";
   const sum = a.summary && !a.error && !a.question ? `<div class="hint">${esc(a.summary)}${a.agent ? " · con la sesión del agente" : ""}</div>` : "";
-  card.innerHTML = `<button class="x" title="cerrar">×</button>${said}${cmds}${what}${shot}${notes}${sum}` +
+  card.innerHTML = `<button class="x" title="cerrar">×</button>${said}${cmds}${what}${shot}${warns}${checked}${notes}${sum}` +
     (a.question ? `<div class="opts">${a.question.options.map((o, i) => `<button data-i="${i}">${esc(o.label)}</button>`).join("")}</div>` : "");
   card.querySelector(".x").onclick = () => card.remove();
   if (a.question) card.querySelectorAll(".opts button").forEach(b => b.onclick = () => { card.remove(); send({text: a.question.options[+b.dataset.i].say}); });
@@ -264,13 +280,29 @@ async function refreshHistory() {
 const toast = document.getElementById("toast");
 let toastTimer = null;
 function say(a) {
-  const text = a.error ? "✗ " + a.error : (a.changes || []).length ? "✓ " + a.changes.join(" · ") : "";
+  let text = a.error ? "✗ " + a.error : (a.changes || []).length ? "✓ " + a.changes.join(" · ") : "";
+  const warn = !a.error && (a.warnings || []).length;
+  if (warn) text += (text ? " · " : "") + "⚠ " + a.warnings.map(w => w.es).join(" · ");
   if (!text || a.quiet) return;
   toast.textContent = text;
-  toast.className = "toast show" + (a.error ? " err" : "");
+  toast.className = "toast show" + (a.error ? " err" : warn ? " warn" : "");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("show"), a.error ? 6000 : 3000);
 }
+// the architectural rules: the count on the Revisar button, the list (click: show it in the view)
+const probs = document.getElementById("probs"), check = document.getElementById("b-check");
+function problems(report) {
+  const list = report ? report.problems : [];
+  const c = report ? report.counts : { error: 0, warning: 0, info: 0 };
+  check.querySelector(".n").textContent = c.error + c.warning || (c.info ? "i" : "✓");
+  check.className = c.error ? "error" : c.warning ? "warning" : "";
+  check.title = report ? `revisar la casa: ${report.text}` : "revisar la casa";
+  probs.innerHTML = `<h3>${esc(report ? report.text : "")}</h3>` + list.map((p, i) =>
+    `<div class="p ${p.severity}${i === builder.focused ? " on" : ""}" data-i="${i}" title="${esc(p.code)}"><i>${p.severity === "info" ? "i" : "!"}</i><span>${esc(p.es)}</span></div>`).join("");
+  probs.querySelectorAll(".p").forEach(d => d.onclick = () => builder.showProblem(+d.dataset.i));
+}
+check.onclick = () => probs.classList.toggle("on");
+document.getElementById("design").addEventListener("problems", (e) => problems(e.detail));
 const builder = window.builder = new Builder(document.getElementById("design"), {
   say,
   onChange: (s) => {
