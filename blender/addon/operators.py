@@ -23,6 +23,13 @@ class AIG_OT_generate_house(Operator):
 
     def execute(self, context):
         props = context.scene.aig_house
+        site = generator.load_site(context.scene)
+        if site is not None and not site.single:  # a site of several buildings: build it again
+            from ..geometry import siteplan as site_geo
+
+            site_geo.generate_site(site, context.scene, environment=props.environment)
+            self.report({"INFO"}, site.summary())
+            return {"FINISHED"}
         try:
             # Prefer a model already stored on the scene (e.g. loaded from
             # JSON with rooms the panel cannot express); fall back to the
@@ -115,7 +122,8 @@ class AIG_OT_save_json(Operator):
         if not path.lower().endswith(".json"):
             path += ".json"
 
-        house = generator.load_model(context.scene)
+        house = generator.load_site(context.scene)  # (a site of several buildings: all of it)
+        house = house if house is not None and not house.single else generator.load_model(context.scene)
         if house is None:
             house = scene_manager.props_to_model(props)
         try:

@@ -2510,9 +2510,39 @@ siempre: zona, norte, ruido).
   clave cambió (mover o girar un edificio solo mueve su instancia) y el terreno
   (`blender/environment/site_layout.py`: una explanada por edificio, un camino desde cada
   puerta, árboles, piedras y hierba alrededor de todos) solo cuando cambia.
-* **Vista 3D**: se dibujan todos los edificios (los demás con `InstancedMesh` por casa distinta);
+* **Vista 3D**: se dibujan todos los edificios (los demás con `InstancedMesh` por casa distinta y,
+  con más de 40, el proxy de #30 a más de 150 m de la cámara);
   clic en otro edificio = activo (resaltado); la barra *Edificios*: añadir, copiar, borrar, girar
-  90° y mover arrastrando. Las herramientas de siempre y el selector de plantas son del activo.
+  90° y mover arrastrando (abajo a la izquierda). Las herramientas de siempre y el selector de
+  plantas son del activo; la vista dibuja todo en las coordenadas del edificio activo (al cambiar
+  de edificio la cámara se queda donde estaba en el sitio).
+
+Medidas (Alienware; `bench/siteplan.py` y `bench/siteplan_web.mjs`; sitio en cuadrícula de 26 m con
+las 6 variantes de #30, uno de cada cuatro girado 90°, 60 árboles; render 640×360, 4 muestras):
+
+| modelo / Blender | 20 edificios | 100 edificios |
+| --- | --- | --- |
+| una edición (`add_window` en un edificio, ejecutor + JSON) | 1,1 ms | 2,0 ms |
+| reglas del sitio: en frío / tras editar uno (caché por casa) | 8 / 0,7 ms | 37 / 1,2 ms |
+| Blender: primera construcción (6 casas generadas, instancias, terreno) | 1,46 s | 2,49 s |
+| Blender: editar un edificio (1 casa generada, terreno conservado) | 0,72 s | 1,43 s |
+| Blender: mover un edificio (0 casas generadas, terreno rehecho) | 0,60 s | 1,66 s |
+| render Cycles CPU / memoria máx. | 2,5 s / 1,35 GB | 7,4 s / 2,52 GB |
+
+Antes de las rejillas espaciales de `SiteLayout` (explanadas y caminos por celdas) y de los pares
+de edificios cercanos (`siteplan.near_pairs`), 100 edificios costaban 31,9 s de construcción y
+31,1 s por movimiento (el terreno: cada vértice miraba los 100 edificios y todos los caminos), y
+0,8 s de reglas por cambio.
+
+| web, 100 edificios (1280×682) | llamadas | triángulos | fps | ida y vuelta de un cambio |
+| --- | --- | --- | --- | --- |
+| RTX 3090 (ANGLE D3D12) | 42 | 69 k | **60** (vsync) | 0,17–0,23 s; hasta 5,1 s con el editor ocupado |
+| SwiftShader (CPU) | 42 | 69 k | 15 | 0,17–0,23 s |
+
+Con el editor de Blender abierto, cada cambio de un sitio de 100 edificios le cuesta 0,7–3,4 s y
+la web espera a que lo tenga (`SETTLE`, 5 s como mucho): ver las preguntas abiertas en
+[docs/MULTI_BUILDING.md](docs/MULTI_BUILDING.md).
+
 
 ## Construcción y emplazamiento
 
