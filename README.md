@@ -2173,7 +2173,8 @@ de esa (ver *Estilo de los muebles* abajo).
   se llega (desde las que tienen puerta a la calle; en una planta alta, desde la mayor, donde
   llegaría la escalera), en la pared más larga que comparte con una a la que sí se llega
   (`doors: false` no las pone). Los ejemplos no tenían ninguna. También en una pared
-  inclinada compartida.
+  inclinada compartida. Si una escalera tapa el centro del tramo libre, la puerta se corre de
+  10 en 10 cm (o pasa a la siguiente pared) hasta donde la escalera la deja abrir.
 * **Habitaciones polígono** (una L, un mirador, una esquina cortada: docs/FREE_FORM.md): su
   interior es el polígono de las caras interiores de sus paredes y tiene un lado por arista
   (`e0`, `e1`…, en el orden de `points`). Las mismas reglas: un mueble de pared se apoya en
