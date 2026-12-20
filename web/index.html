@@ -75,6 +75,11 @@
   .toast { position:absolute; right:12px; top:10px; max-width:min(420px, 60%); background:rgba(255,252,246,.95); color:#43392c; border-left:4px solid #6fae5f; border-radius:8px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px rgba(60,50,30,.2); opacity:0; transition:opacity .25s; pointer-events:none; }
   .toast.show { opacity:1; } .toast.err { border-left-color:#c55; } .toast.warn { border-left-color:#e0a020; }
   /* the architectural rules (blender/model/rules.py): a button with the count, a list */
+  /* the sounds (web/builder/sound.js): mute (M) and the volume */
+  .tools .snd { display:flex; align-items:center; gap:2px; }
+  .tools .snd button { min-width:0; padding:5px 6px; }
+  .tools .snd input { width:64px; accent-color:#b5893b; }
+  .tools .snd.muted input { opacity:.4; }
   .tools button#b-check .n { font-size:10px; line-height:1; min-width:14px; padding:1px 3px; border-radius:7px; background:#cfe0c3; color:#35512a; }
   .tools button#b-check.error .n { background:#c8423a; color:#fff; } .tools button#b-check.warning .n { background:#e0a020; color:#fff; }
   .probs { position:absolute; right:12px; bottom:84px; width:min(380px, 46%); max-height:calc(100% - 220px); overflow:auto; background:rgba(255,252,246,.96); color:#43392c; border-radius:10px; padding:6px 8px; font-size:12px; box-shadow:0 2px 12px rgba(60,50,30,.22); display:none; }
@@ -154,6 +159,8 @@
         <i class="sep"></i>
         <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
         <button id="b-check" title="revisar la casa: las reglas de arquitectura (tamaños, accesos, huecos, escaleras, voladizos); clic: la lista"><span class="n">0</span>Revisar</button>
+        <i class="sep"></i>
+        <span class="snd" id="snd"><button id="b-sound" title="sonido: silenciar (M)" aria-pressed="false"><span>🔊</span></button><input id="sound-vol" type="range" min="0" max="1" step="0.05" title="volumen" aria-label="volumen"></span>
       </div>
       <div class="sitebar" id="sitebar" title="los edificios del sitio: clic en uno (o en la vista 3D) para trabajar en él">
         <b>Edificios</b><span id="blist"></span><span class="sep"></span>
@@ -184,6 +191,7 @@
 import { Builder } from "./builder/app.js";
 import * as F from "./builder/furniture.js";
 import * as S from "./builder/stairs.js";
+import { cueOf, sfx, sound } from "./builder/sound.js";
 // noVNC of the editor through the gateway (same host and port as this page)
 const vnc = "novnc/vnc.html?autoconnect=1&reconnect=1&resize=remote&show_dot=1&path=novnc/websockify";
 document.getElementById("full").href = vnc;
@@ -278,6 +286,9 @@ async function send(body) {
     const r = await fetch("api/command", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const a = await r.json();
     show(a); history(a.history);
+    // its sound: refused, a render ready, or the cue of what it changed (and a warning of the rules)
+    sfx(...(a.error ? ["refuse"] : a.render ? ["render"] : body.undo || body.redo ? cueOf(body) : a.changes && a.changes.length ? cueOf(a.commands) : [null]));
+    if (!a.error && (a.warnings || []).length) sfx("warning");
     if (!a.error && !a.question && body.text) input.value = "";
     status(); builder.refresh();
   } catch (e) {
@@ -405,6 +416,19 @@ document.getElementById("b-render").onclick = async (e) => {
   if (!open) document.getElementById("toggle").click();
 };
 document.getElementById("b-redo").onclick = () => builder.redo();
+// the sounds: the speaker mutes (M too), the slider sets the volume; both kept in localStorage
+const sndBox = document.getElementById("snd"), sndButton = document.getElementById("b-sound"), sndVol = document.getElementById("sound-vol");
+function soundUi() {
+  sndButton.querySelector("span").textContent = sound.muted ? "🔇" : "🔊";
+  sndButton.title = sound.muted ? "sonido: activar (M)" : "sonido: silenciar (M)";
+  sndButton.setAttribute("aria-pressed", String(sound.muted));
+  sndBox.classList.toggle("muted", sound.muted);
+  sndVol.value = sound.volume;
+}
+sound.on(soundUi); soundUi();
+sndButton.onclick = () => sound.toggle();
+sndVol.oninput = () => { sound.setVolume(sndVol.value); if (sound.muted && sound.volume > 0) sound.setMuted(false); };
+sndVol.onchange = () => sfx("select");  // how loud it is now
 const selBox = document.getElementById("sel");
 document.getElementById("design").addEventListener("selection", (e) => {
   const s = e.detail;
