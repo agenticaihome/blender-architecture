@@ -881,6 +881,13 @@ Objetivo:
 
 sin convertir Blender en una presentación de diapositivas.
 
+Hecho en parte (diciembre de 2026): el modelo sigue siendo **una** casa; un *sitio* (muchas casas,
+árboles y elementos decorativos) existe para medir y renderizar, en Blender
+(`blender/geometry/site.py`) y en la vista 3D (`web/builder/village.js`), con caché de la
+geometría de cada casa distinta, instancias, colecciones, LOD (casas lejanas como un prisma y
+su tejado; piedras lejanas ocultas) y Geometry Nodes para árboles y piedras. Ver
+[Rendimiento: muchas casas](#rendimiento-muchas-casas).
+
 Principios:
 
 * Geometry Nodes.
@@ -2402,6 +2409,53 @@ Los ejemplos (`examples/`) no tienen puertas interiores: dan `room_unreachable` 
 una puerta a mano los arregla.
 
 ![un aviso: una habitación sin puerta, su marca y la lista](docs/preview_rules.png)
+
+## Rendimiento: muchas casas
+
+Fase 15 (§24): 100+ edificios, 1000+ árboles, 10000+ elementos decorativos. El modelo no cambia
+(una casa); un **sitio** es una lista de colocaciones `(casa, x, y, giro)` más árboles y piedras
+alrededor, solo para Blender y la vista 3D:
+
+* **Blender** (`blender/geometry/site.py`, lo puro en `blender/model/site.py`):
+  `build_site(places, trees, decor, mode)`. `instanced` genera **cada casa distinta una sola vez**
+  (`generate_house`, clave = hash de su JSON) en una colección fuera de la escena y cada
+  colocación es una **instancia de colección** (centrada en su sitio con `instance_offset`);
+  `lod` además dibuja las casas a más de `lod` metros de la cámara con un **proxy** (cada planta un
+  prisma sobre el contorno de sus habitaciones, el tejado con sus caras, unas decenas de
+  triángulos); árboles y piedras son **instancias de Geometry Nodes** sobre puntos (los
+  prototipos de `environment/assets.py`), nunca realizadas. `naive` (el «antes»): cada casa
+  generada por separado y árboles y piedras realizados.
+* **Web** (`web/builder/village.js`, solo vista): la casa de la vista repetida; `instanced` = un
+  `InstancedMesh` por material (25 llamadas de dibujo, sea cual sea N), árboles y piedras
+  `InstancedMesh`; `lod` = además proxy (prisma + tejado, sin sombra) para las casas lejanas y
+  las piedras en celdas (`InstancedMesh` por celda: three las descarta fuera de pantalla y las
+  lejanas se ocultan sin reescribir matrices).
+* Bancos de pruebas: `bench/village.py` (Blender: construir, evaluar, triángulos, memoria,
+  render Cycles CPU) y `bench/village_web.mjs` (Chromium sin pantalla: llamadas de dibujo,
+  triángulos, fps girando la cámara; `GPU=1` usa la GPU: en el WSL2 del Alienware ANGLE GL-EGL =
+  D3D12 = RTX 3090).
+
+Medidas (Alienware, ejemplos en 6 variantes de estilo; render 640×360, 4 muestras):
+
+| Blender | casas / árboles / piedras | construir | memoria máx. | render |
+| --- | --- | --- | --- | --- |
+| naive | 10 / 100 / 1000 | 1,63 s | 1,25 GB | 1,43 s |
+| instanced | 10 / 100 / 1000 | 1,11 s | 0,81 GB | 0,85 s |
+| naive | 100 / 1000 / 10000 | **68,7 s** | **8,44 GB** | **8,76 s** |
+| instanced | 100 / 1000 / 10000 | **1,24 s** | **0,84 GB** | **1,07 s** |
+| lod (200 m: 15 casas enteras, 85 proxies) | 100 / 1000 / 10000 | 1,11 s | 0,84 GB | 0,89 s |
+
+| web (1280×682) | casas / árboles / piedras | llamadas | fps RTX 3090 | fps SwiftShader (CPU) |
+| --- | --- | --- | --- | --- |
+| naive | 100 / 1000 / 10000 | 9093 | 14 | 6,6 |
+| instanced | 100 / 1000 / 10000 | 25 | **60** (vsync) | 5,9 |
+| lod 150 m | 100 / 1000 / 10000 | 27 | **60** (vsync) | **12,6** |
+| naive | 400 / 4000 / 40000 | 36619 | 3,3 | — |
+| instanced | 400 / 4000 / 40000 | 25 | 60 | — |
+| lod 150 m | 400 / 4000 / 40000 | 7 | 60 | — |
+
+En la GPU manda el número de llamadas (instanciar basta); en SwiftShader (sin GPU) mandan los
+triángulos, y ahí ayuda el LOD.
 
 ## Construcción y emplazamiento
 
