@@ -192,6 +192,33 @@ def _poly_distance(a: Sequence[Tuple[float, float]], b: Sequence[Tuple[float, fl
     return best
 
 
+def near_pairs(buildings: Sequence[Building], reach: float,
+               only: Optional[Sequence[str]] = None) -> List[Tuple[Building, Building]]:
+    """The pairs of buildings whose footprint boxes are closer than ``reach`` metres (a grid of
+    cells, not every pair: a site of 200 buildings is not 19900 checks); with ``only``, the pairs
+    with at least one of those ids. In the order of the buildings."""
+    cell = max(reach, 1.0) * 2.0 + 16.0
+    boxes = [b.bounds() for b in buildings]
+    grid: Dict[Tuple[int, int], List[int]] = {}
+    for k, (x0, y0, x1, y1) in enumerate(boxes):
+        for i in range(int(math.floor((x0 - reach) / cell)), int(math.floor((x1 + reach) / cell)) + 1):
+            for j in range(int(math.floor((y0 - reach) / cell)), int(math.floor((y1 + reach) / cell)) + 1):
+                grid.setdefault((i, j), []).append(k)
+    found = set()
+    for ks in grid.values():
+        for n, i in enumerate(ks):
+            for j in ks[n + 1:]:
+                found.add((min(i, j), max(i, j)))
+    out = []
+    for i, j in sorted(found):
+        if only is not None and buildings[i].id not in only and buildings[j].id not in only:
+            continue
+        (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = boxes[i], boxes[j]
+        if max(bx0 - ax1, ax0 - bx1, by0 - ay1, ay0 - by1) <= reach:
+            out.append((buildings[i], buildings[j]))
+    return out
+
+
 def gap(a: Building, b: Building) -> float:
     """Metres between the outer faces of the walls of two buildings (negative: their walls
     overlap). Room outlines are the wall centre lines, so half of each wall is taken off."""
@@ -420,14 +447,12 @@ class SitePlan:
                 if self.single:
                     raise
                 raise ValidationError("building %s (%s): %s" % (b.id, b.name, error)) from None
-        for b in changed:
-            for other in self.buildings:
-                if other is b or (only is not None and other.id in only and other.number < b.number):
-                    continue
-                d = gap(b, other)
-                if d < -1e-3:
-                    raise ValidationError("building %s (%s) overlaps building %s (%s): their walls cross"
-                                          % (b.id, b.name, other.id, other.name))
+        for b, other in near_pairs(self.buildings, 2.0, only):  # (walls < 1 m thick)
+            if gap(b, other) < -1e-3:
+                if only is not None and b.id not in only:
+                    b, other = other, b
+                raise ValidationError("building %s (%s) overlaps building %s (%s): their walls cross"
+                                      % (b.id, b.name, other.id, other.name))
 
     # -- JSON -----------------------------------------------------------------------------------
     def to_dict(self) -> Dict[str, Any]:
