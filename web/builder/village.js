@@ -72,7 +72,10 @@ export class Village {
     const built = buildHouse(builder.house, null, { ground: false });
     this.parts = Object.entries(built.parts).map(([name, p]) => ({ name, p, mat: builder.mats[name] }));
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-    this.matrices = this.places.map((pl) => new THREE.Matrix4().compose(toThree([pl.x, pl.y, 0]), q.clone().setFromAxisAngle(up, pl.rotation), one));
+    // each house centred on its place: T(place) R T(-centre of the house)
+    const [bx0, by0, , bx1, by1] = [...built.box[0], ...built.box[1]];
+    const centre = new THREE.Matrix4().makeTranslation(toThree([-(bx0 + bx1) / 2, -(by0 + by1) / 2, 0]));
+    this.matrices = this.places.map((pl) => new THREE.Matrix4().compose(toThree([pl.x, pl.y, 0]), q.clone().setFromAxisAngle(up, pl.rotation), one).multiply(centre));
     if (mode === "naive") {
       for (const mat of this.matrices) {
         for (const { name, p, mat: material } of this.parts) {
