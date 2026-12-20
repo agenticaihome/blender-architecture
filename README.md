@@ -2472,6 +2472,8 @@ triángulos, y ahí ayuda el LOD.
 
 ## Varios edificios
 
+![Un sitio de cinco edificios en la vista 3D](docs/preview_village_site.png)
+
 Josemi (#30): «yes, we want a multi-building model!!». Diseño completo en
 [docs/MULTI_BUILDING.md](docs/MULTI_BUILDING.md). Un **plan de sitio** (`blender/model/siteplan.py`,
 Python puro) es una lista de edificios (`Building`: `id` `b1`, `b2`…, la `House` de siempre, `x`,
