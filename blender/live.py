@@ -309,29 +309,40 @@ def blender_handler() -> Handler:
         import bpy
 
         from .geometry import generator
-        from .model import House, ValidationError
+        from .model import ValidationError
 
         scene = bpy.context.scene
         cmd = data.get("cmd")
         if cmd == "ping":
-            house = generator.load_model(scene)
+            site = generator.load_site(scene)
             return {"ok": True, "blender": bpy.app.version_string,
-                    "summary": house.summary() if house else None, "scene": scene_counts(scene)}
-        if cmd == "get_house":
-            house = generator.load_model(scene)
-            return {"ok": True, "house": house.to_dict() if house else None}
+                    "summary": site.summary() if site else None, "scene": scene_counts(scene)}
+        if cmd == "get_house":  # (a site of several buildings: the site plan's JSON)
+            site = generator.load_site(scene)
+            return {"ok": True, "house": site.to_dict() if site else None}
         if cmd == "set_house":
+            from .geometry import siteplan as site_geo
+            from .model.siteplan import SitePlan
+
             raw = data.get("house")
             if not isinstance(raw, dict):
                 return error('set_house needs "house": the JSON object of a house')
             try:
-                house = House.from_dict(raw)
-                house.validate()
+                plan = SitePlan.from_dict(raw)
+                plan.validate()
             except (ValidationError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 return error("invalid house: %s" % exc)
             started = time.monotonic()
             props = getattr(scene, "aig_house", None)
             environment = bool(getattr(props, "environment", True))
+            if not plan.single:  # docs/MULTI_BUILDING.md: only the buildings that changed
+                stats = site_geo.generate_site(plan, scene=scene, environment=environment)
+                redraw()
+                return {"ok": True, "summary": plan.summary(), "objects": stats["instances"],
+                        "site": stats, "seconds": round(time.monotonic() - started, 3)}
+            house = plan.house
+            if bpy.data.collections.get(site_geo.SITE) is not None or site_geo._cache:
+                site_geo.clear_site()  # a site of before
             created = generator.generate_house(house, scene=scene, environment=environment)
             if props is not None:
                 from .addon import scene_manager

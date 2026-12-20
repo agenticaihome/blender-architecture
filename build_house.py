@@ -27,6 +27,7 @@ import bpy  # noqa: E402
 
 from blender.geometry import common, generator  # noqa: E402
 from blender.model import House, ValidationError  # noqa: E402
+from blender.model.siteplan import SitePlan  # noqa: E402
 
 
 #: Camera elevation of the render, and of the --interior cutaway (degrees), its zoom.
@@ -247,7 +248,11 @@ def main() -> int:
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
     try:
-        house = House.load(model_path)
+        plan = SitePlan.load(model_path)
+        if not plan.single:  # a site of several buildings (docs/MULTI_BUILDING.md)
+            plan.validate()
+            return build_site(plan, args, started)
+        house = plan.house
         if args.resize:
             house.resize(args.resize[0], args.resize[1])
         house.validate()
@@ -353,6 +358,76 @@ def main() -> int:
         if code:
             return code
 
+    print(f"[build_house] done in {time.time() - started:.1f}s")
+    return 0
+
+
+def build_site(plan, args, started) -> int:
+    """A site plan: every distinct house once, instanced per building, one ground; the camera
+    frames the site. --animate builds the active building among the others (the site drawn in
+    its coordinates); --interior is for a house alone (ignored)."""
+    from blender.geometry import siteplan as site_geo
+
+    print(f"[build_house] {plan.summary()}")
+    scene = bpy.context.scene
+    scene.render.resolution_x = args.width
+    scene.render.resolution_y = args.height
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = False
+    active = plan.active if args.animate else None
+    stats = site_geo.generate_site(plan, scene=scene, environment=not args.no_environment,
+                                   real=active, frame=active)
+    print(f"[build_house] site generated in {time.time() - started:.1f}s: "
+          f"{stats['generated']} house(s) generated, {stats['instances']} instance(s), "
+          f"ground {stats['ground']}")
+    print(f"[build_house]   {'TOTAL':12s} {len(bpy.data.objects):4d} object(s)")
+    if args.interior:
+        print("[build_house] --interior is for a house alone: ignored for a site")
+    rig = site_geo.setup_site_camera(plan, scene=scene, zoom=args.zoom, frame=active)
+    print(f"[build_house] camera at ({rig['camera'].location.x:.2f}, "
+          f"{rig['camera'].location.y:.2f}, {rig['camera'].location.z:.2f})")
+    animation = None
+    if args.animate:
+        from blender.animation import animate as animate_mod, timeline
+
+        animation = animate_mod.animate_house(
+            plan.standalone(active), scene,
+            timeline.Timing(fps=args.fps, speed=args.speed, growth=not args.no_growth,
+                            evening=not args.no_evening, orbit=args.orbit))
+        print(f"[build_house] animation of {active}: frames {animation['frame_start']}-"
+              f"{animation['frame_end']} at {animation['fps']} fps")
+    if args.out:
+        out = args.out if os.path.isabs(args.out) else os.path.join(REPO, args.out)
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=out)
+        print(f"[build_house] saved {out}")
+    if args.gltf:
+        glb = args.gltf if os.path.isabs(args.gltf) else os.path.join(REPO, args.gltf)
+        os.makedirs(os.path.dirname(glb) or ".", exist_ok=True)
+        try:
+            bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", export_cameras=False,
+                                      export_lights=False, export_apply=True, use_visible=True)
+            print(f"[build_house] exported {glb} ({os.path.getsize(glb)} bytes)")
+        except Exception as exc:  # noqa: BLE001 - a missing glTF must not stop the render
+            print(f"[build_house] WARNING: glTF export failed: {exc}")
+    if args.render:
+        png = args.render if os.path.isabs(args.render) else os.path.join(REPO, args.render)
+        os.makedirs(os.path.dirname(png) or ".", exist_ok=True)
+        engine = set_engine(scene, args.engine, args.samples)
+        scene.render.filepath = png
+        scene.render.image_settings.file_format = "PNG"
+        print(f"[build_house] rendering with {engine} -> {png}")
+        rendering = time.time()
+        bpy.ops.render.render(write_still=True)
+        print(f"[build_house] rendered in {time.time() - rendering:.1f}s")
+        if not os.path.exists(png):
+            print(f"[build_house] ERROR: render produced no file at {png}")
+            return 4
+        print(f"[build_house] wrote {png} ({os.path.getsize(png)} bytes)")
+    if animation is not None:
+        code = render_animation(scene, args, animation)
+        if code:
+            return code
     print(f"[build_house] done in {time.time() - started:.1f}s")
     return 0
 

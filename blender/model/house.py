@@ -1283,6 +1283,9 @@ class House:
     def from_dict(cls, data: Dict[str, Any]) -> "House":
         if not isinstance(data, dict):
             raise ValidationError("house JSON must be an object")
+        if isinstance(data.get("buildings"), list):
+            raise ValidationError("this is a site plan of %d buildings, not a house: load it with "
+                                  "siteplan.SitePlan (docs/MULTI_BUILDING.md)" % len(data["buildings"]))
         version = int(data.get("schema_version", SCHEMA_VERSION))
         if version > SCHEMA_VERSION:
             raise ValidationError(

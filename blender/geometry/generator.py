@@ -48,14 +48,21 @@ def store_model(house, scene: Optional["bpy.types.Scene"] = None) -> None:
 
 
 def load_model(scene: Optional["bpy.types.Scene"] = None):
-    """Read back the model stored on the scene, or ``None``."""
-    from ..model import House
+    """Read back the model stored on the scene, or ``None``; of a site of several buildings
+    (docs/MULTI_BUILDING.md), the house of its active building (``load_site``: the site)."""
+    site = load_site(scene)
+    return None if site is None else site.house
+
+
+def load_site(scene: Optional["bpy.types.Scene"] = None):
+    """The site plan stored on the scene (a house is a site of one building), or ``None``."""
+    from ..model.siteplan import SitePlan
 
     scene = scene or bpy.context.scene
     raw = scene.get(SCENE_KEY)
     if not raw:
         return None
-    return House.from_json(raw)
+    return SitePlan.from_json(raw)
 
 
 def generate_house(

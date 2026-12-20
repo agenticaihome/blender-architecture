@@ -29,6 +29,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
 import hmac
@@ -49,7 +50,9 @@ from blender import live  # noqa: E402
 from blender.environment import layout  # noqa: E402  (pure Python: where the path and trees are)
 from blender.interior import layout as interior  # noqa: E402  (pure Python: where the furniture is)
 from blender.model import roofs, rules, stairs  # noqa: E402  (pure Python: the roof of any plan, the rules, the stairs)
-from blender.model import House, construction, edits  # noqa: E402
+from blender.model import House, construction, edits, siteplan  # noqa: E402
+from blender.model.siteplan import SitePlan  # noqa: E402  (a site of many buildings)
+from blender.environment.site_layout import SiteLayout  # noqa: E402
 from blender.physics import acoustics, condensation, daylight, energy, energyplus  # noqa: E402
 from blender.physics import materials as physics_materials  # noqa: E402
 from app.render import Renderer, RenderError  # noqa: E402
@@ -99,9 +102,11 @@ class HouseSession:
         self.editor = editor
         self.parser = parser or intents.RuleParser()  # see intents.Parser: another one plugs in here
         # not through the setter: a new session does not replace the house of the editor; it
-        # takes the editor's house before its first change (from_editor)
-        self._house = House.simple(width=10.0, depth=8.0, floors=1, name="house")
-        self._house.validate()
+        # takes the editor's house before its first change (from_editor). The session holds a
+        # site plan (docs/MULTI_BUILDING.md); with one building it is just the house.
+        house = House.simple(width=10.0, depth=8.0, floors=1, name="house")
+        house.validate()
+        self._plan = SitePlan.of(house)
         self.history = commands.History()
         self.lock = threading.Lock()
         # the soft rules (blender/model/rules.py) of the last houses: id -> (house, problems); a
@@ -111,15 +116,32 @@ class HouseSession:
         self.warnings = []
 
     @property
+    def plan(self):
+        """The site plan: every building (one: the house)."""
+        return self._plan
+
+    @plan.setter
+    def plan(self, value):
+        # every change goes through here (execute, undo, redo): the editor follows
+        self._plan = value
+        if self.editor is not None:
+            self.editor.push(value.to_dict())
+
+    @property
     def house(self):
-        return self._house
+        """The house of the active building (the house, with one building)."""
+        return self._plan.house
 
     @house.setter
     def house(self, value):
-        # every change of the house goes through here (execute, undo, redo): the editor follows
-        self._house = value
-        if self.editor is not None:
-            self.editor.push(value.to_dict())
+        plan = self._plan.shallow()
+        plan.building().house = value
+        self.plan = plan
+
+    def subject(self, building=None):
+        """The house a study, a render or an export is about: the building (default the active
+        one) as a house of its own, with the site's climate and its own north."""
+        return self._plan.standalone(building)
 
     def from_editor(self, settle=0.0):
         """Adopt the house of the live editor when it is not the one we sent (the house it opened
@@ -139,7 +161,7 @@ class HouseSession:
             return False
         if settle:
             self.editor.settle(settle)
-        theirs = self.editor.pull(mine=self._house.to_dict())
+        theirs = self.editor.pull(mine=self._plan.to_dict())
         if theirs is None:
             return False
         self.editor.adopted(theirs)  # no need to send it back
@@ -154,47 +176,60 @@ class HouseSession:
         Return the list of changes; raise CommandError (the house stays) if one is refused.
         ``self.warnings``: the problems of the soft rules (blender/model/rules.py) the change
         added; they never refuse it."""
-        house, changes = commands.execute(self.house, batch, self.examples)
+        plan, changes = commands.execute(self.plan, batch, self.examples)
         self.warnings = []
-        if house is not self.house:
+        if plan is not self.plan:
             before = self.problems()
-            self.history.push(self.house, who + commands.label(batch))
-            self.house = house
+            # choosing the active building is a selection, not an undo step
+            if not all(isinstance(c, dict) and c.get("action") == "set_active_building" for c in
+                       ([batch] if isinstance(batch, dict) else batch)):
+                self.history.push(self.plan, who + commands.label(batch, self.plan))
+            self.plan = plan
             self.warnings = rules.added(before, self.problems())
         return [c for done in changes for c in done]
 
-    def problems(self, house=None):
-        """The soft rules of ``house`` (default: the current one), cached per house."""
-        house = self.house if house is None else house
-        hit = self._checked.get(id(house))
-        if hit is None or hit[0] is not house:
-            hit = (house, rules.check(house))
-            if len(self._checked) >= 8:
-                self._checked.pop(next(iter(self._checked)))
-            self._checked[id(house)] = hit
-        return hit[1]
+    def problems(self, plan=None):
+        """The soft rules of the site plan (default: the current one; of one building, its
+        house's), cached per house: an edit of one building checks only that one again."""
+        plan = self.plan if plan is None else plan
+        hit = self._checked.get(("plan", id(plan)))
+        if hit is not None and hit[0] is plan:
+            return hit[1]
+        problems = rules.check_site(plan, self._checked)
+        self._checked[("plan", id(plan))] = (plan, problems)
+        keep = 2 * len(plan.buildings) + 16
+        while len(self._checked) > keep:
+            self._checked.pop(next(iter(self._checked)))
+        return problems
 
-    def check(self):
-        """rules.report of the current house, with the summary line."""
+    def check(self, building=None):
+        """rules.report of the current site (or of one ``building``), with the summary line."""
         problems = self.problems()
+        if building is not None and not self.plan.single:
+            b = self.plan.building(building).id
+            problems = [p for p in problems if p.building == b or p.other == b]
         return dict(rules.report(self.house, problems), text=rules.summary(problems),
                     es=rules.summary(problems, 1))
 
     def undo_steps(self, steps=1):
         self.warnings = []
-        self.house, names = self.history.back(self.house, steps)
+        self.plan, names = self.history.back(self.plan, steps)
         return names
 
     def redo_steps(self, steps=1):
         self.warnings = []
-        self.house, names = self.history.forward(self.house, steps)
+        self.plan, names = self.history.forward(self.plan, steps)
         return names
 
-    def summary(self):
-        h = self.house
+    def summary(self, building=None):
+        b = self.plan.building(building)
+        h = b.house
         rooms = sum(len(f.rooms) for f in h.floors)
-        return "%s x %s m, %d floor(s), %d room(s), %s" % (
+        text = "%s x %s m, %d floor(s), %d room(s), %s" % (
             g(h.width), g(h.depth), len(h.floors), rooms, h.style)
+        if not self.plan.single:
+            text += " (building %s %s of %d)" % (b.id, b.name, len(self.plan.buildings))
+        return text
 
     def call(self, name, arguments):
         tool = TOOL.get(name)
@@ -228,7 +263,8 @@ class HouseSession:
                    "error": None, "notes": []}
             lang = intents.language(text or "")
             if text:
-                understood = self.parser.understand(text, self.house, lang=lang, examples=self.examples)
+                understood = intents.understand(text, self.house, lang=lang, examples=self.examples,
+                                                parser=self.parser, plan=self.plan)
                 said = understood.to_dict()
                 lang = understood.lang
                 out.update(commands=said["commands"], question=said["question"],
@@ -241,7 +277,7 @@ class HouseSession:
                                          "Eso lo hacen los agentes (herramientas MCP): %s.")
                                         % ", ".join(left))
                 if not (understood.commands or understood.question or undo or redo or left
-                        or understood.render or understood.check):
+                        or understood.render or understood.check or understood.buildings):
                     out["error"] = ("I did not understand it. Try: \"add a window to the kitchen\", "
                                     "\"make the house 12 m wide\", \"add 3 trees\"." if lang == 0 else
                                     "No lo he entendido. Prueba: \"añade una ventana a la cocina\", "
@@ -272,6 +308,8 @@ class HouseSession:
             if text and understood.check:  # "revisa la casa": every problem of the house
                 out["check"] = self.check()
                 out["check"]["text"] = rules.summary(self.problems(), lang)
+            if text and understood.buildings:  # "lista las casas"
+                out["buildings"] = self.plan.list()
             out.update(language=("en", "es")[lang], summary=self.summary(),
                        history=self.history.state())
             return out
@@ -311,36 +349,111 @@ class HouseSession:
             self.lock.release()
 
     def view(self, since=None):
-        """The house for the 3D view: its version (a hash of its JSON) and, unless the client
-        has that version, the house, its walls and where the environment puts the path and
-        the trees (blender/environment/layout.py, the same as in Blender)."""
-        house = self.house.to_dict()
-        version = hashlib.sha1(live.canonical(house).encode()).hexdigest()[:16]
+        """The house for the 3D view: its version (a hash of the site's JSON) and, unless the
+        client has that version, the house of the active building, its walls and where the
+        environment puts the path and the trees (blender/environment/layout.py, the same as in
+        Blender). In a site of several buildings (docs/MULTI_BUILDING.md) everything is in the
+        active building's coordinates, and ``site`` has the other buildings (their houses once
+        per distinct house, ``houses``) and where they stand (x, y, rotation in the site)."""
+        plan = self.plan
+        version = hashlib.sha1(live.canonical(plan.to_dict()).encode()).hexdigest()[:16]
         data = {"version": version, "history": self.history.state(), "summary": self.summary()}
         if since == version:
             data["same"] = True
             return data
-        ground = layout.Layout(self.house)
-        data.update(house=house, walls=edits.walls(self.house), environment={
-            "trees": [{k: round(float(t[k]), 3) if k != "kind" else t[k]
-                       for k in ("kind", "x", "y", "scale", "rotation")} for t in ground.trees()],
-            "path": [[round(x, 3), round(y, 3)] for x, y in ground.path],
-            "pad": [round(v, 3) for v in ground.pad], "garden": round(ground.garden, 3),
-            # the roof of any plan (straight skeleton, blender/model/roofs.py): the view draws
-            # these faces instead of computing a roof itself
-            "roof": roofs.geometry(self.house).to_dict()},
-            interior=interior.furnish(self.house).to_dict(),
-            stairs=[p.to_dict() for p in stairs.placed(self.house)],
-            # the soft rules: markers on the offending elements and the list of problems
-            problems=self.check())
+        house = self.house.to_dict()
+        if plan.single:
+            ground = layout.Layout(self.house)
+            env = {"trees": self._trees(ground.trees()),
+                   "path": [[round(x, 3), round(y, 3)] for x, y in ground.path],
+                   "pad": [round(v, 3) for v in ground.pad], "garden": round(ground.garden, 3)}
+        else:
+            env = self._site_env(plan)
+        # the roof of any plan (straight skeleton, blender/model/roofs.py): the view draws these
+        # faces instead of computing a roof itself
+        env["roof"] = roofs.geometry(self.house).to_dict()
+        data.update(house=house, walls=edits.walls(self.house), environment=env,
+                    interior=interior.furnish(self.house).to_dict(),
+                    stairs=[p.to_dict() for p in stairs.placed(self.house)],
+                    # the soft rules: markers on the offending elements and the list of problems
+                    problems=self._view_problems())
+        if not plan.single:
+            data["site"] = self._site_view(plan)
         return data
 
-    def state(self, changes=None):
-        data = {"summary": self.summary(), "house": self.house.to_dict(),
-                "walls": edits.walls(self.house), "history": self.history.state(),
-                "interior": interior.furnish(self.house).to_dict()}
-        if self.house.stairs:
-            data["stairs"] = [p.to_dict() for p in stairs.placed(self.house)]
+    @staticmethod
+    def _trees(trees, to=None):
+        out = []
+        for t in trees:
+            x, y, turn = t["x"], t["y"], t["rotation"]
+            if to is not None:  # site -> the active building's coordinates
+                x, y = to.to_local(x, y)
+                turn -= math.radians(float(to.rotation))
+            out.append({"kind": t["kind"], "x": round(float(x), 3), "y": round(float(y), 3),
+                        "scale": round(float(t["scale"]), 3), "rotation": round(float(turn), 3)})
+        return out
+
+    def _site_env(self, plan):
+        """The ground of a site in the active building's coordinates: the trees, every path,
+        the active building's pad and the others' (turned rectangles)."""
+        b = plan.building()
+        ground = SiteLayout(plan)
+        local = lambda pts: [[round(v, 3) for v in b.to_local(x, y)] for x, y in pts]  # noqa: E731
+        mine = layout.Layout(b.house)
+        pads = []
+        for pad in ground.pads():
+            if pad["id"] == b.id:
+                continue
+            x, y = b.to_local(pad["x"], pad["y"])
+            pads.append({"x": round(x, 3), "y": round(y, 3), "width": round(pad["width"], 3),
+                         "depth": round(pad["depth"], 3),
+                         "rotation": round(math.radians(pad["rotation"] - float(b.rotation)), 4)})
+        return {"trees": self._trees(ground.trees(), b), "path": [],
+                "paths": [local(p) for p in ground.paths],
+                "pad": [round(v, 3) for v in mine.pad], "pads": pads,
+                "garden": round(ground.garden, 3)}
+
+    def _site_view(self, plan):
+        """The other buildings for the view: each distinct house once (its JSON and roof), and
+        per building its id, name, key and placement in the site."""
+        houses, out = {}, []
+        for b in plan.buildings:
+            k = siteplan.key(b.house)
+            if b.id != plan.active and k not in houses:
+                houses[k] = {"house": b.house.to_dict(), "roof": roofs.geometry(b.house).to_dict()}
+            out.append({"id": b.id, "name": b.name, "key": k, "x": round(float(b.x), 4),
+                        "y": round(float(b.y), 4), "rotation": round(float(b.rotation), 4),
+                        "centre": [round(v, 3) for v in b.centre()]})
+        return {"active": plan.active, "name": plan.name, "buildings": out, "houses": houses}
+
+    def _view_problems(self):
+        """The problems for the view: of the active building (markers in its coordinates) and the
+        ones between it and another building (the marker moved into its coordinates)."""
+        if self.plan.single:
+            return self.check()
+        b = self.plan.building()
+        mine = []
+        for p in self.problems():
+            if p.building != b.id and p.other != b.id:
+                continue
+            if p.other is not None and p.at is not None:
+                p = rules.Problem(**{k: getattr(p, k) for k in p.__dataclass_fields__})
+                p.at = b.to_local(*p.at)
+            mine.append(p)
+        report = self.check()
+        report.update(rules.report(self.house, mine))
+        return report
+
+    def state(self, changes=None, building=None):
+        house = self.plan.building(building).house
+        data = {"summary": self.summary(building), "house": house.to_dict(),
+                "walls": edits.walls(house), "history": self.history.state(),
+                "interior": interior.furnish(house).to_dict()}
+        if house.stairs:
+            data["stairs"] = [p.to_dict() for p in stairs.placed(house)]
+        if not self.plan.single:  # a site of several buildings: which one, and the others
+            data["building"] = self.plan.building(building).id
+            data["site"] = self.plan.list()
         if changes is not None:
             data["changes"] = changes
             # what the change broke of the soft rules (never refused: check_house lists them all)
@@ -370,15 +483,24 @@ class HouseSession:
         return data
 
     def tool_interpret(self, text):
-        return self.parser.understand(text, self.house, lang=intents.language(text),
-                                      examples=self.examples).to_dict()
+        return intents.understand(text, self.house, lang=intents.language(text), examples=self.examples,
+                                  parser=self.parser, plan=self.plan).to_dict()
 
-    def tool_get_house(self):
-        return self.state()
+    def tool_get_house(self, building=None):
+        return self.state(building=building)
 
-    def tool_check_house(self, house=None):
+    def tool_list_buildings(self):
+        return self.plan.list()
+
+    def tool_get_site(self):
+        data = {"summary": self.plan.summary(), "site": self.plan.to_dict()}
+        if not self.plan.single:
+            data["buildings"] = self.plan.list()
+        return data
+
+    def tool_check_house(self, house=None, building=None):
         if house is None:
-            return dict({"summary": self.summary()}, **self.check())
+            return dict({"summary": self.summary(building)}, **self.check(building))
         try:
             other = House.from_dict(house)
         except (ValueError, KeyError, TypeError) as error:
@@ -387,20 +509,20 @@ class HouseSession:
         return dict({"summary": "%s (the house given, not the session's)" % other.name},
                     text=rules.summary(problems), **rules.report(other, problems))
 
-    def tool_condensation_study(self):
-        return dict({"summary": self.summary()}, **condensation.study(self.house))
+    def tool_condensation_study(self, building=None):
+        return dict({"summary": self.summary(building)}, **condensation.study(self.subject(building)))
 
-    def tool_daylight_study(self):
-        return dict({"summary": self.summary()}, **daylight.study(self.house))
+    def tool_daylight_study(self, building=None):
+        return dict({"summary": self.summary(building)}, **daylight.study(self.subject(building)))
 
-    def tool_acoustic_study(self):
-        return dict({"summary": self.summary()}, **acoustics.study(self.house))
+    def tool_acoustic_study(self, building=None):
+        return dict({"summary": self.summary(building)}, **acoustics.study(self.subject(building)))
 
-    def tool_energy_study(self):
-        return dict({"summary": self.summary()}, **energy.study(self.house))
+    def tool_energy_study(self, building=None):
+        return dict({"summary": self.summary(building)}, **energy.study(self.subject(building)))
 
-    def tool_get_construction(self, materials=False):
-        data = dict({"summary": self.summary()}, **construction.report(self.house))
+    def tool_get_construction(self, materials=False, building=None):
+        data = dict({"summary": self.summary(building)}, **construction.report(self.subject(building)))
         if materials:
             data["materials"] = physics_materials.table()
         return data
@@ -417,31 +539,42 @@ class HouseSession:
             raise ToolError("there is nothing to redo")
         return self.state(["redone: " + ", ".join(names)])
 
-    def tool_render_house(self, quality="draft", include_image=True, interior=False):
-        result = self.renderer.render(self.house.to_json(), quality, interior=bool(interior))
+    def _model_json(self, building=None, site=False):
+        """What Blender builds: the house of a building (alone), or with ``site`` the whole
+        site with that building as the active one (build_house.py takes both)."""
+        if site and not self.plan.single:
+            plan = self.plan.shallow()
+            plan.active = plan.building(building).id
+            return plan.to_json()
+        return self.subject(building).to_json()
+
+    def tool_render_house(self, quality="draft", include_image=True, interior=False, building=None,
+                          site=False):
+        result = self.renderer.render(self._model_json(building, site), quality, interior=bool(interior))
         files = {k: result[k] for k in ("png", "json", "blend", "glb") if result.get(k)}
-        data = {"summary": self.summary(), "quality": quality,
+        data = {"summary": self.summary(building) if not (site and not self.plan.single)
+                else self.plan.summary(), "quality": quality,
                 "seconds": round(result["seconds"], 1), "files": files}
         if include_image:
             with open(result["png"], "rb") as handle:
                 data["_image"] = base64.b64encode(handle.read()).decode()
         return data
 
-    def tool_animate_house(self, quality="draft", speed=1, evening=True):
+    def tool_animate_house(self, quality="draft", speed=1, evening=True, building=None, site=False):
         if not 0.5 <= float(speed) <= 4:
             raise ToolError("speed must be 0.5-4")
-        result = self.renderer.animate(self.house.to_json(), quality, speed=float(speed),
+        result = self.renderer.animate(self._model_json(building, site), quality, speed=float(speed),
                                        evening=bool(evening))
-        return {"summary": self.summary(), "quality": quality,
+        return {"summary": self.summary(building), "quality": quality,
                 "seconds": round(result["seconds"], 1), "frames": int(result["frames"]),
                 "fps": int(result["fps"]), "files": {"mp4": result["mp4"], "json": result["json"]}}
 
-    def tool_export_energyplus(self, run=False):
+    def tool_export_energyplus(self, run=False, building=None):
         with self.renderer.lock:
             self.renderer.count += 1
             folder = os.path.join(self.renderer.work, "energyplus-%03d" % self.renderer.count)
-        house = self.house
-        data = {"summary": self.summary(), "zone": energy.study(house)["zone"], "run": None}
+        house = self.subject(building)
+        data = {"summary": self.summary(building), "zone": energy.study(house)["zone"], "run": None}
         if run:
             if not energyplus.available():
                 raise ToolError("EnergyPlus is not installed here: docker compose --profile energyplus "
@@ -456,7 +589,7 @@ class HouseSession:
             data["files"] = energyplus.export(house, folder)
         return data
 
-    def tool_export_house(self, formats=("json", "blend", "glb")):
+    def tool_export_house(self, formats=("json", "blend", "glb"), building=None):
         formats = list(dict.fromkeys(formats)) or ["json"]
         if formats == ["json"]:
             with self.renderer.lock:
@@ -464,10 +597,11 @@ class HouseSession:
                 run = os.path.join(self.renderer.work, "export-%03d" % self.renderer.count)
             os.makedirs(run, exist_ok=True)
             path = os.path.join(run, "house.json")
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(self.house.to_json())
-            return {"summary": self.summary(), "files": {"json": path}}
-        data = self.tool_render_house("draft", include_image=False)
+            with open(path, "w", encoding="utf-8") as handle:  # (a site: the whole site plan)
+                handle.write(self.plan.to_json() if building is None else self.subject(building).to_json())
+            return {"summary": self.summary(building), "files": {"json": path}}
+        data = self.tool_render_house("draft", include_image=False, building=building,
+                                      site=building is None)
         missing = [f for f in formats if f not in data["files"]]
         if missing:
             raise ToolError("Blender did not write: %s" % ", ".join(missing))

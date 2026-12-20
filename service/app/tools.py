@@ -8,7 +8,7 @@ input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 
 from blender.interior import catalogue
 from blender.interior import edits as interior_edits
-from blender.model import construction, edits, rules, stairs
+from blender.model import construction, edits, rules, siteplan, stairs
 from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
@@ -616,12 +616,97 @@ def check_arguments(schema, arguments):
                 raise ArgumentError("%s items must be among %s" % (name, ", ".join(allowed)))
 
 
+# -- a site of many buildings (docs/MULTI_BUILDING.md) -------------------------------------
+# Every tool about one house takes an optional ``building`` (its id b2, its name or its number
+# from 1; default the active building); the site tools add, remove, move, turn and choose them.
+
+BUILDING = {"type": "string", "description": "The building (id such as b2, its name, or its number "
+                                             "from 1); default: the active building. Only needed "
+                                             "in a site of several buildings (list_buildings)."}
+SIDE = {"type": "string", "enum": list(siteplan.SIDES),
+        "description": "Where the new building goes next to building `of` (default east)."}
+SITE_TOOLS = [
+    _tool("add_building", "Add a building",
+          "A new building on the site: an example, a new house (style, width, depth, floors) or "
+          "a copy of another building; next to building `of` (default the active one) on `side` "
+          "(north / south / east / west, %g m away, further if that place is taken), or its "
+          "centre at x, y (site metres). It becomes the active building. The first one added "
+          "turns the house into a site: the terrain, the trees and the climate become the "
+          "site's, shared by every building." % siteplan.DEFAULT_GAP,
+          {"example": {"type": "string", "enum": edits.EXAMPLES},
+           "style": CHANGES["style"], "width": CHANGES["width"], "depth": CHANGES["depth"],
+           "floors": CHANGES["floors"],
+           "copy": dict(BUILDING, description="Copy this building (same house, same rotation)."),
+           "side": SIDE, "of": dict(BUILDING, description="The building the new one goes next to."),
+           "x": dict(NUMBER, description="Site x (east) of the new building's centre."),
+           "y": dict(NUMBER, description="Site y (north) of the new building's centre."),
+           "rotation": dict(NUMBER, description="Degrees counter-clockwise."),
+           "name": CHANGES["name"],
+           "activate": {"type": "boolean", "default": True,
+                        "description": "Make it the active building (default true)."}}),
+    _tool("remove_building", "Remove a building",
+          "Take a building away (not the last one). With one building left the site is a house "
+          "again (its JSON is a plain house JSON).", {"building": BUILDING}),
+    _tool("move_building", "Move a building",
+          "Move a building by dx, dy (site metres: +x east, +y north), or its centre to x, y. "
+          "Refused if it would overlap another building.",
+          {"building": BUILDING, "dx": NUMBER, "dy": NUMBER,
+           "x": dict(NUMBER, description="Site x of its centre."),
+           "y": dict(NUMBER, description="Site y of its centre.")}),
+    _tool("rotate_building", "Rotate a building",
+          "Turn a building about its centre: `by` degrees more (counter-clockwise; -90 = a "
+          "quarter turn clockwise) or to `rotation` degrees. Its studies use its own north.",
+          {"building": BUILDING, "by": NUMBER, "rotation": NUMBER}),
+    _tool("set_active_building", "Work on a building",
+          "Make a building the active one: the tools that name no building work on it. Not an "
+          "undo step (it is a selection).", {"building": BUILDING}, ["building"]),
+]
+_at = [t["name"] for t in TOOLS].index("set_stair_type") + 1
+TOOLS[_at:_at] = SITE_TOOLS
+#: The tools of one house that take ``building`` (the commands, the reads and the studies).
+BUILDING_TOOLS = (["get_house", "check_house", "get_construction", "energy_study",
+                   "condensation_study", "daylight_study", "acoustic_study", "create_house",
+                   "delete_house", "modify_house", "set_house_json", "render_house",
+                   "animate_house", "export_energyplus", "export_house"]
+                  + [t["name"] for t in MODEL_TOOLS])
+for _t in TOOLS:
+    if _t["name"] in BUILDING_TOOLS:
+        _t["inputSchema"]["properties"]["building"] = BUILDING
+for _name, _what in (("render_house", "the whole site (every building, the shared ground)"),
+                     ("animate_house", "the building (default the active one) built among the "
+                                       "others, already standing")):
+    TOOL[_name]["inputSchema"]["properties"]["site"] = {
+        "type": "boolean", "default": False, "description": "In a site of several buildings: %s." % _what}
+TOOLS.extend([
+    {"name": "list_buildings", "title": "List the buildings",
+     "description": "The buildings of the site: id, name, x / y (where its local origin is), "
+                    "rotation, centre, size, floors, rooms, style; and the active one. A house is "
+                    "a site of one building (b1).",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "active": {"type": "string"}, "count": {"type": "integer"},
+         "buildings": {"type": "array", "items": {"type": "object"}}},
+         "required": ["active", "buildings"]},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "get_site", "title": "Get the site",
+     "description": "The JSON of the whole site plan (load it with set_house_json): with one "
+                    "building, the house JSON itself; with several, the shared ground (terrain, "
+                    "trees, climate) and the buildings (id, x, y, rotation, house).",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+     "outputSchema": {"type": "object", "properties": {
+         "summary": {"type": "string"}, "site": {"type": "object"}, "buildings": {"type": "object"}},
+         "required": ["summary", "site"]},
+     "annotations": {"readOnlyHint": True}},
+])
+TOOL = {t["name"]: t for t in TOOLS}
+MODEL_NAMES |= {t["name"] for t in SITE_TOOLS}
+
 # -- the structured commands (README section 20) -------------------------------------------
 # A command is a tool that changes the house, as {"action": <name>, <arguments>}; its schema
 # is the input schema of the tool without render (a render is not a change of the house).
 
 COMMAND_TOOLS = ["create_house", "delete_house", "modify_house", "set_house_json"] + \
-    [t["name"] for t in MODEL_TOOLS if t["name"] != "delete_house"]
+    [t["name"] for t in MODEL_TOOLS if t["name"] != "delete_house"] + [t["name"] for t in SITE_TOOLS]
 
 
 def command_schema(name):
