@@ -43,7 +43,7 @@ def model_to_props(house: House, props) -> None:
     props.roof_type = house.roof.type
     props.roof_pitch = float(house.roof.pitch)
     props.roof_overhang = float(house.roof.overhang)
-    if house.style in ("cottage", "medieval", "modern"):
+    if house.style in ("cottage", "medieval", "modern", "fantasy", "scandinavian"):
         props.style = house.style
     props.stone_walls = bool(house.stone_walls)
     props.tree_count = int(house.tree_count)

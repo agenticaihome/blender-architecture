@@ -18,7 +18,8 @@ colours (``STYLE_MATERIALS``: a material ``<style>_<key>`` replaces ``<key>``, e
 lacquer of a modern house instead of the oak) and, where it is cheap, its own shape: the benches
 of a medieval table instead of chairs, a trestle under it, a tall headboard with posts; slim
 metal legs and an upholstered headboard in a modern house; stepped headboards and crested
-chairs in a fantasy one. A cottage keeps the look of always. The footprint of a piece (width,
+chairs in a fantasy one; light birch on slim legs, white paint, grey wool and open-backed chairs
+in a scandinavian one. A cottage keeps the look of always. The footprint of a piece (width,
 depth, height) never changes with the style: the layout of a room is the same in every style.
 """
 
@@ -66,15 +67,22 @@ MATERIALS = {
     "fantasy_linen": ("LINEN", "#f2e1ee"),  # pink
     "fantasy_metal": ("METAL", "#c8a24a"),  # brass
     "fantasy_top": ("COUNTERTOP", "#b9d3c9"),  # sea-green tiles
+    "scandinavian_wood": ("FURNITURE", "#d9bf94"),  # birch / ash
+    "scandinavian_dark_wood": ("FRAME", "#efebe3"),  # white painted wood
+    "scandinavian_fabric": ("FABRIC", "#a9aba6"),  # light grey wool
+    "scandinavian_cushion": ("CUSHION", "#e2dacb"),  # oatmeal
+    "scandinavian_linen": ("LINEN", "#f4f1ea"),
+    "scandinavian_metal": ("METAL", "#2c2c2c"),  # black steel
+    "scandinavian_top": ("COUNTERTOP", "#eeebe4"),  # white laminate
 }
 
 #: The styles of a house (blender/model/edits.py STYLES); any other: cottage.
-STYLES = ("cottage", "medieval", "modern", "fantasy")
+STYLES = ("cottage", "medieval", "modern", "fantasy", "scandinavian")
 #: Roughness and metalness of the materials of a style that differ from their palette key
 #: (Blender: the Principled BSDF; the web: MeshStandardMaterial).
 FINISH = {
     "modern_wood": (0.25, 0.0), "modern_dark_wood": (0.3, 0.0), "modern_top": (0.2, 0.0),
-    "medieval_metal": (0.6, 0.7), "fantasy_metal": (0.3, 0.8),
+    "medieval_metal": (0.6, 0.7), "fantasy_metal": (0.3, 0.8), "scandinavian_metal": (0.45, 0.6),
 }
 
 
@@ -114,7 +122,7 @@ class _B:
 
     def support(self, x0, y0, x1, y1, z1, s=0.05):
         """What a top stands on, in the style: four legs (cottage), two solid ends (medieval),
-        slim metal legs (modern), chunky legs (fantasy)."""
+        slim metal legs (modern), chunky legs (fantasy), slim light wood legs (scandinavian)."""
         if self.style == "medieval":
             e = min(0.06, (x1 - x0) / 4)
             self.box("dark_wood", x0, y0, 0.0, x0 + e, y1, z1)
@@ -124,16 +132,29 @@ class _B:
         elif self.style == "fantasy":
             t = min(s * 1.4, (x1 - x0) / 3, (y1 - y0) / 3)
             self.legs("dark_wood", x0, y0, x1, y1, z1, t)
+        elif self.style == "scandinavian":
+            self.legs("wood", x0, y0, x1, y1, z1, min(s, 0.035))
         else:
             self.legs("dark_wood", x0, y0, x1, y1, z1, s)
 
     def chair(self, cx, cy, facing, mat="wood"):
         """A chair centred on (cx, cy) that faces +y (facing 1) or -y (facing -1); in the
-        style: a stool (medieval), slim on metal legs (modern), a crest on its back (fantasy)."""
+        style: a stool (medieval), slim on metal legs (modern), a crest on its back (fantasy), an
+        open back of two posts and a rail (scandinavian)."""
         s = 0.21
         if self.style == "medieval":
             self.box(mat, cx - 0.17, cy - 0.17, 0.42, cx + 0.17, cy + 0.17, 0.46)
             self.box("dark_wood", cx - 0.12, cy - 0.12, 0.0, cx + 0.12, cy + 0.12, 0.42)
+            return
+        if self.style == "scandinavian":
+            t = 0.03
+            self.legs(mat, cx - s, cy - s, cx + s, cy + s, 0.43, t)
+            self.box(mat, cx - s, cy - s, 0.43, cx + s, cy + s, 0.46)
+            back = cy - facing * s
+            ya, yb = min(back, back + facing * t), max(back, back + facing * t)
+            for px in (cx - s, cx + s - t):
+                self.box(mat, px, ya, 0.46, px + t, yb, 0.8)
+            self.box(mat, cx - s, ya, 0.7, cx + s, yb, 0.8)
             return
         modern = self.style == "modern"
         seat = 0.44 if modern else 0.43
@@ -174,6 +195,9 @@ def _boxes(type_: str, w: float, d: float, h: float, style: str) -> List[Box]:
             frame = min(0.24, h * 0.45)
             b.box("dark_wood", x0 + 0.08, y0 + 0.08, 0.0, x1 - 0.08, y1 - 0.08, 0.08)
             b.box("wood", x0, y0, 0.08, x1, y1, frame)
+        elif style == "scandinavian":  # a light frame on legs
+            b.legs("wood", x0 + 0.04, y0 + 0.04, x1 - 0.04, y1 - 0.04, 0.12, 0.05)
+            b.box("wood", x0, y0, 0.12, x1, y1, frame)
         else:
             b.box("wood", x0, y0, 0.0, x1, y1, frame)
         b.box("linen", x0 + 0.04, y0 + 0.06, frame, x1 - 0.04, y1 - 0.04, h - 0.04)
@@ -241,6 +265,9 @@ def _boxes(type_: str, w: float, d: float, h: float, style: str) -> List[Box]:
             if style == "modern":  # thin arms, on slim metal legs
                 arm = min(0.1, w * 0.12)
                 b.legs("metal", x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06, 0.1, 0.03)
+            elif style == "scandinavian":  # slim arms, on light wood legs
+                arm = min(0.12, w * 0.12)
+                b.legs("wood", x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06, 0.1, 0.04)
             else:
                 b.box("dark_wood", x0 + 0.05, y0 + 0.05, 0.0, x1 - 0.05, y1 - 0.05, 0.1)
             b.box("fabric", x0, y0, 0.1, x1, y1, 0.42)
@@ -383,6 +410,8 @@ def _headboard(b: _B, x0, x1, y0, y1, h):
         b.box("dark_wood", x0, y1 - 0.06, 0.0, x1, y1, h + 0.12)
     elif b.style == "modern":  # low, wide and upholstered
         b.box("fabric", x0, y0, 0.08, x1, y0 + 0.1, top - 0.1)
+    elif b.style == "scandinavian":  # a low panel of light wood
+        b.box("wood", x0, y0, 0.0, x1, y0 + 0.05, top - 0.2)
     elif b.style == "fantasy":  # stepped like an arch
         b.box("dark_wood", x0, y0, 0.0, x1, y0 + 0.06, top - 0.3)
         b.box("dark_wood", x0 + (x1 - x0) * 0.2, y0, top - 0.3, x1 - (x1 - x0) * 0.2, y0 + 0.06, top - 0.12)

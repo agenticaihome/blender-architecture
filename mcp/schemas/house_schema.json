@@ -73,7 +73,7 @@
           "type": "string",
           "enum": ["cottage", "medieval", "modern", "scandinavian", "fantasy"],
           "default": "cottage",
-          "description": "Visual style: stone (cottage, medieval) or plaster walls, the colours of the stones and of the roof tiles (terracotta, slate in medieval, dark in modern and scandinavian, blue in fantasy), timber-framed gables (cottage, medieval, fantasy) and glazing bars in the windows (all but modern)."
+          "description": "Visual style: stone (cottage, medieval) or plaster walls, the colours of the stones and of the roof tiles (terracotta, slate in medieval, dark in modern and scandinavian, blue in fantasy), the colour of the plaster (Falu red in scandinavian, mauve in fantasy), timber-framed gables (cottage, medieval, fantasy) and glazing bars in the windows (all but modern)."
         },
         "stone_walls": {
           "type": "boolean",

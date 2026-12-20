@@ -1024,7 +1024,9 @@ EXAMPLES = ["cottage", "medieval_house", "small_house"]
 STYLES = {"cottage": "cottage", "rustic": "cottage", "rustico": "cottage", "rustica": "cottage",
           "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern",
           "fantasy": "fantasy", "fantasia": "fantasy", "fantastica": "fantasy", "fantastico": "fantasy",
-          "fairy tale": "fantasy", "de cuento": "fantasy"}
+          "fairy tale": "fantasy", "de cuento": "fantasy",
+          "scandinavian": "scandinavian", "escandinavo": "scandinavian", "escandinava": "scandinavian",
+          "nordic": "scandinavian", "nordico": "scandinavian", "nordica": "scandinavian"}
 #: The roof of a fantasy house is at least this steep (degrees): set_style raises it.
 FANTASY_PITCH = 50.0
 MIN_ROOM = 2.6  # a room narrower than this has no room for a 1.4 m window
@@ -1154,7 +1156,7 @@ def set_pitch(h, pitch):
 def set_style(h, style):
     style = STYLES.get(str(style).lower())
     if style is None:
-        raise ValueError("the styles are cottage, medieval, modern and fantasy")
+        raise ValueError("the styles are cottage, medieval, modern, fantasy and scandinavian")
     if style == h.style:
         return None
     h.style = style

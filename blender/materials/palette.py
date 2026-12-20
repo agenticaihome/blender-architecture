@@ -94,6 +94,8 @@ def _set_input(node: "bpy.types.Node", name: str, value) -> bool:
 PLASTER_COLORS = {
     # fantasy: a pastel mauve render, the cottages of the fairy tales
     "fantasy": (0.70, 0.55, 0.64, 1.0),
+    # scandinavian: Falu red (the iron-ochre paint of the Swedish wooden houses)
+    "scandinavian": (0.275, 0.028, 0.016, 1.0),
 }
 
 

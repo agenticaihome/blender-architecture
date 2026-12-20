@@ -28,12 +28,14 @@ CHANGES = {
                                                    "with 2+ floors) and N bedrooms (1 to 8)."},
     "floor_height": dict(NUMBER, description="Height of each floor in metres (2.4 to 4.5)."),
     "roof_pitch": dict(NUMBER, description="Pitch of the gable roof in degrees (10 to 60)."),
-    "style": {"type": "string", "enum": ["cottage", "medieval", "modern", "fantasy"],
+    "style": {"type": "string", "enum": ["cottage", "medieval", "modern", "fantasy", "scandinavian"],
               "description": "cottage / medieval: stone; modern: plaster, plain windows; fantasy: "
                              "pastel render, blue tiles, red door, teal frames, a steep roof "
                              "(at least 50 degrees). The furniture follows the style (medieval: "
                              "dark oak, benches at the table; modern: white lacquer, slim metal legs; "
-                             "fantasy: its palette); same sizes, same layout, one undo step."},
+                             "fantasy: its palette; scandinavian: birch, white paint, grey wool, "
+                             "open-backed chairs); same sizes, same layout, one undo step. "
+                             "scandinavian: Falu red walls, white frames, black tiles, plain gables."},
     "stone_walls": {"type": "boolean"},
     "trees": {"type": "integer", "description": "Trees around the house (0 to 60)."},
     "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},
@@ -442,7 +444,7 @@ MODEL_TOOLS = [
           "and the windows when element is not given). The exterior and interior walls of the "
           "house become as thick as their layers.",
           {"element": ELEMENT, "layers": LAYERS,
-           "preset": {"type": "string", "enum": ["cottage", "medieval", "modern"]}}),
+           "preset": {"type": "string", "enum": list(construction.PRESETS)}}),
     _tool("set_insulation", "Set the insulation",
           "thickness metres of insulation in an element (default the exterior walls); 0 takes "
           "it away. Without insulation yet, it goes just inside the main layer. The walls grow "

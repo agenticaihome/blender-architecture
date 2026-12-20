@@ -107,6 +107,9 @@ LOOK = {
                "rail": "metal", "post": "metal", "column": "metal"},
     "fantasy": {"tread": "wood", "riser": "fabric", "stringer": "dark_wood", "baluster": "metal",
                 "rail": "dark_wood", "post": "dark_wood", "column": "dark_wood"},
+    # open risers, birch treads on white stringers, white balusters, a birch handrail
+    "scandinavian": {"tread": "wood", "riser": None, "stringer": "dark_wood", "baluster": "dark_wood",
+                     "rail": "wood", "post": "dark_wood", "column": "dark_wood"},
 }
 SOLID = ("medieval",)
 GLASS = ("modern",)

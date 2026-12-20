@@ -337,6 +337,10 @@ def _a(*layers) -> Assembly:
     return Assembly([Layer(m, t) for m, t in layers])
 
 
+#: The styles with a construction of their own (set_assembly preset); fantasy: the cottage's.
+PRESETS = ("cottage", "medieval", "modern", "scandinavian")
+
+
 def style_default(style: str) -> Construction:
     """A sensible construction for a style (outside -> inside):
 
@@ -346,6 +350,9 @@ def style_default(style: str) -> Construction:
       timber floors, wooden windows with low-e double glazing.
     * medieval: 50 cm of stone with lime plaster and no insulation (a traditional wall), a
       tiled roof on boards, double glazing in wooden frames.
+    * scandinavian: a timber house: painted board cladding on a ventilated gap, 10 cm mineral
+      wool outside a cross-laminated timber wall, 20 cm of mineral wool in the roof, timber
+      floors, wooden windows with triple low-e glazing.
     """
     partition = _a(("gypsum_plaster", 0.015), ("brick_hollow", 0.07), ("gypsum_plaster", 0.015))
     if style == "modern":
@@ -358,6 +365,15 @@ def style_default(style: str) -> Construction:
             intermediate_floor=_a(("gypsum_plaster", 0.015), ("concrete_reinforced", 0.2), ("mortar", 0.04),
                                   ("ceramic_tile", 0.01)),
             window=WindowSpec("double_low_e", "pvc", 0.25), door_u=2.2)
+    if style == "scandinavian":
+        return Construction(
+            exterior_wall=_a(("softwood", 0.022), ("air_gap", 0.025), ("mineral_wool", 0.1), ("softwood", 0.09),
+                             ("plasterboard", 0.0125)),
+            interior_wall=_a(("plasterboard", 0.0125), ("softwood", 0.07), ("plasterboard", 0.0125)),
+            roof=_a(("roof_tile", 0.02), ("softwood", 0.022), ("mineral_wool", 0.2), ("plasterboard", 0.0125)),
+            ground_floor=_a(("concrete", 0.15), ("xps", 0.1), ("softwood", 0.022)),
+            intermediate_floor=_a(("plasterboard", 0.0125), ("mineral_wool", 0.1), ("softwood", 0.022)),
+            window=WindowSpec("triple_low_e", "wood", 0.3), door_u=1.4)
     if style == "medieval":
         return Construction(
             exterior_wall=_a(("limestone", 0.5), ("lime_plaster", 0.02)),
@@ -474,11 +490,11 @@ def set_assembly(h, element: Optional[str] = None, layers: Optional[list] = None
     """The layers of an element (outside/below -> inside/above), or the ones of a style
     (preset): of one element, or of all of them when no element is given."""
     if (layers is None) == (preset is None):
-        raise ValueError("give layers or a preset (a style: cottage, medieval or modern)")
+        raise ValueError("give layers or a preset (a style: cottage, medieval, modern or scandinavian)")
     c = _own(h)
     if preset is not None:
-        if preset not in ("cottage", "medieval", "modern"):
-            raise ValueError("the presets are cottage, medieval and modern, not %r" % preset)
+        if preset not in PRESETS:
+            raise ValueError("the presets are cottage, medieval, modern and scandinavian, not %r" % preset)
         source = style_default(preset)
         targets = [element] if element else list(ELEMENTS)
         before = copy.deepcopy(c)
