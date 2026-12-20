@@ -434,8 +434,14 @@ function ground(P, house, env) {
   P.poly("ground", disc, [cx, cy, -10]);
   const pad = (env && env.pad) || [x0 - 1.2, y0 - 1.2, x1 + 1.2, y1 + 1.2];
   P.box("pad", [pad[0], pad[1], -0.06], [pad[2], pad[3], 0.0]);
-  const path = (env && env.path) || [];
+  // a site of many buildings (docs/MULTI_BUILDING.md): the pads of the others, turned, and a
+  // path from each front door, in the active building's coordinates
+  for (const o of (env && env.pads) || []) P.rotatedBox("pad", o.x, o.y, o.width, o.depth, -0.06, 0.0, o.rotation);
   let n = 0;
+  for (const path of [(env && env.path) || [], ...((env && env.paths) || [])]) n = pathStones(P, path, n);
+}
+
+function pathStones(P, path, n) {
   for (let i = 0; i + 1 < path.length; i++) {
     const [ax, ay] = path[i], [bx, by] = path[i + 1];
     const len = Math.hypot(bx - ax, by - ay), ang = Math.atan2(by - ay, bx - ax);
@@ -449,6 +455,7 @@ function ground(P, house, env) {
       P.rotatedBox("pathstone", px, py, 0.62 + k * 0.2, 0.46 + j * 0.16, -0.02, 0.035, ang + (k - 0.5) * 0.5);
     }
   }
+  return n;
 }
 
 // Wireframe-free helpers for the overlays of the view: the 12 edges of a box (model coordinates).

@@ -29,6 +29,9 @@ FURNITURE = os.path.join(HERE, "fixtures", "furniture.json")
 #: solids in every style, stairs in houses (where they stand, their openings, the zones the
 #: furniture keeps clear of, the triangulated floors, why a moved stair does not fit).
 STAIRS = os.path.join(HERE, "fixtures", "stairs.json")
+#: The site of web/tests/site.test.mjs (docs/MULTI_BUILDING.md): buildings turned and moved, the
+#: points of their houses in the site and in each other's coordinates, their footprints.
+SITE = os.path.join(HERE, "fixtures", "site.json")
 
 
 def houses():
@@ -254,6 +257,32 @@ def build_stairs():
     return data
 
 
+def build_site():
+    sys.path.insert(0, os.path.join(REPO, "service"))
+    from app import commands  # noqa: E402
+    from blender.model.siteplan import SitePlan  # noqa: E402
+
+    examples = os.path.join(REPO, "examples")
+    plan = SitePlan.of(House.load(os.path.join(examples, "cottage.json")))
+    plan, _ = commands.execute(plan, [
+        {"action": "add_building", "side": "north"},
+        {"action": "rotate_building", "by": 90},
+        {"action": "add_building", "example": "small_house", "side": "east", "of": "b1", "rotation": 30},
+        {"action": "create_room", "side": "west", "building": "b3"}], examples)
+    points = [[0.0, 0.0], [3.5, -1.25], [12.0, 10.0]]
+    out = {"site": plan.to_dict(), "buildings": []}
+    for b in plan.buildings:
+        out["buildings"].append({
+            "id": b.id, "footprint": [round(v, 6) for v in b.house.footprint()],
+            "centre": [round(v, 6) for v in b.centre()],
+            "world": [[round(v, 6) for v in b.to_world(*p)] for p in points],
+            "local": [[round(v, 6) for v in b.to_local(*p)] for p in points],
+            # every other building's origin in its coordinates (the view's relative placement)
+            "others": {o.id: [round(v, 6) for v in b.to_local(o.x, o.y)] for o in plan.buildings if o is not b}})
+    out["points"] = points
+    return out
+
+
 def main():
     with open(FIXTURE, "w", encoding="utf-8") as handle:
         json.dump(build(), handle, indent=1, sort_keys=True)
@@ -263,6 +292,9 @@ def main():
         handle.write("\n")
     with open(STAIRS, "w", encoding="utf-8") as handle:
         json.dump(build_stairs(), handle, indent=None, sort_keys=True, separators=(",", ":"))
+        handle.write("\n")
+    with open(SITE, "w", encoding="utf-8") as handle:
+        json.dump(build_site(), handle, indent=None, sort_keys=True, separators=(",", ":"))
         handle.write("\n")
 
 

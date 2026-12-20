@@ -415,6 +415,9 @@ def test_the_js_fixtures_are_the_python_model():
     with open(make.STAIRS) as handle:
         assert json.load(handle) == json.loads(json.dumps(make.build_stairs())), \
             "run python3 web/tests/make_fixtures.py"
+    with open(make.SITE) as handle:
+        assert json.load(handle) == json.loads(json.dumps(make.build_site())), \
+            "run python3 web/tests/make_fixtures.py"
 
 
 @pytest.mark.skipif(not shutil.which(os.environ.get("NODE", "node")), reason="no node")
