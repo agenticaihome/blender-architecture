@@ -506,30 +506,28 @@ def check_site(plan, cache=None) -> List[Problem]:
             q = Problem(**{k: getattr(p, k) for k in p.__dataclass_fields__})
             q.building = b.id
             out.append(q)
-    bs = plan.buildings
-    for i, a in enumerate(bs):
-        for b in bs[i + 1:]:
-            d = siteplan.gap(a, b)
-            if d >= siteplan.MIN_GAP:
-                continue
-            (ax, ay), (bx, by) = a.centre(), b.centre()
-            at = ((ax + bx) / 2.0, (ay + by) / 2.0)
-            eaves = max(0.0, float(a.house.roof.overhang)) + max(0.0, float(b.house.roof.overhang))
-            if d < eaves:
-                out.append(_p("roofs_overlap",
-                              "the roofs of %s and %s overlap (%s m between their walls, %s m of eaves)"
-                              % (a.name, b.name, _g(max(d, 0.0)), _g(eaves)),
-                              "los tejados de %s y %s se solapan (%s m entre sus muros, %s m de aleros)"
-                              % (a.name, b.name, _g(max(d, 0.0)), _g(eaves)),
-                              at=at, value=round(max(d, 0.0), 3), limit=round(eaves, 3),
-                              building=a.id, other=b.id))
-            out.append(_p("buildings_too_close",
-                          "%s and %s are %s m apart (at least %s m)" % (a.name, b.name, _g(max(d, 0.0)),
-                                                                     _g(siteplan.MIN_GAP)),
-                          "%s y %s están a %s m (al menos %s m)" % (a.name, b.name, _g(max(d, 0.0)),
-                                                                 _g(siteplan.MIN_GAP)),
-                          at=at, value=round(max(d, 0.0), 3), limit=siteplan.MIN_GAP,
+    for a, b in siteplan.near_pairs(plan.buildings, siteplan.MIN_GAP + 2.0):
+        d = siteplan.gap(a, b)
+        if d >= siteplan.MIN_GAP:
+            continue
+        (ax, ay), (bx, by) = a.centre(), b.centre()
+        at = ((ax + bx) / 2.0, (ay + by) / 2.0)
+        eaves = max(0.0, float(a.house.roof.overhang)) + max(0.0, float(b.house.roof.overhang))
+        if d < eaves:
+            out.append(_p("roofs_overlap",
+                          "the roofs of %s and %s overlap (%s m between their walls, %s m of eaves)"
+                          % (a.name, b.name, _g(max(d, 0.0)), _g(eaves)),
+                          "los tejados de %s y %s se solapan (%s m entre sus muros, %s m de aleros)"
+                          % (a.name, b.name, _g(max(d, 0.0)), _g(eaves)),
+                          at=at, value=round(max(d, 0.0), 3), limit=round(eaves, 3),
                           building=a.id, other=b.id))
+        out.append(_p("buildings_too_close",
+                      "%s and %s are %s m apart (at least %s m)" % (a.name, b.name, _g(max(d, 0.0)),
+                                                                 _g(siteplan.MIN_GAP)),
+                      "%s y %s están a %s m (al menos %s m)" % (a.name, b.name, _g(max(d, 0.0)),
+                                                             _g(siteplan.MIN_GAP)),
+                      at=at, value=round(max(d, 0.0), 3), limit=siteplan.MIN_GAP,
+                      building=a.id, other=b.id))
     order = {s: i for i, s in enumerate(SEVERITIES)}
     return sorted(out, key=lambda p: (order[p.severity], p.level if p.level is not None else -1))
 

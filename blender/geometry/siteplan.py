@@ -130,7 +130,10 @@ def _build_ground(plan, lay, frame: Matrix, scene) -> list:
         if obj is not None:
             paths.append(obj)
     objects += paths
-    objects.append(vegetation_mod.build_props(g, protos["props"], coll=coll, layout=lay))
+    # the props as Geometry Nodes instances, never realized (#30: a village's thousands of them)
+    props = vegetation_mod._points("AIG_vegetation", lay.props(), protos["props"], coll, realize=False)
+    props["aig_type"] = "vegetation"
+    objects.append(props)
     objects.append(vegetation_mod.build_forest(g, protos["props"], coll=coll, layout=lay))
     if g.terrain.grass:
         mod = vegetation_mod.add_grass(terrain, protos, path=paths[0] if paths else None, layout=lay,
