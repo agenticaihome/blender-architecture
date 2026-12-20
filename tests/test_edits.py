@@ -302,3 +302,12 @@ def test_change_house_is_create_and_modify_house():
     assert [r.name for r in h.floor(0).rooms] == ["salon", "cocina"]
     with pytest.raises(ValueError, match="unknown change"):
         edits.change_house(h, EXAMPLES, colour="red")
+
+
+def test_a_scandinavian_house_has_no_stone_walls():
+    """Painted timber (README section 23): set_style turns the stones off; one undo brings them back."""
+    h = House.load(os.path.join(EXAMPLES, "cottage.json"))
+    assert h.stone_walls is True
+    assert edits.set_style(h, "nórdico".replace("ó", "o")) == "style scandinavian (no stone walls)"
+    assert h.style == "scandinavian" and h.stone_walls is False
+    assert edits.set_style(h, "escandinava") is None

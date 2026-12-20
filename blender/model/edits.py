@@ -1160,6 +1160,9 @@ def set_style(h, style):
     if style == h.style:
         return None
     h.style = style
+    if style == "scandinavian" and h.stone_walls:
+        h.stone_walls = False  # painted timber, not stone (undo brings the stones back)
+        return "style scandinavian (no stone walls)"
     if style == "fantasy" and float(h.roof.pitch) < FANTASY_PITCH:
         h.roof.pitch = FANTASY_PITCH  # its shape: a steep roof (undo brings the old pitch back)
         return "style fantasy (roof %g°)" % FANTASY_PITCH
