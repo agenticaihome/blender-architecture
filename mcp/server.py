@@ -177,7 +177,8 @@ class HouseSession:
     def check(self):
         """rules.report of the current house, with the summary line."""
         problems = self.problems()
-        return dict(rules.report(self.house, problems), text=rules.summary(problems))
+        return dict(rules.report(self.house, problems), text=rules.summary(problems),
+                    es=rules.summary(problems, 1))
 
     def undo_steps(self, steps=1):
         self.warnings = []
