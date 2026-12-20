@@ -175,3 +175,13 @@ west of x = 0), the building's `x, y` absorb the shift, so nothing moves on the 
    should a lone building keep a position (e.g. for a site with a fixed road)?
 6. **The undo of a selection**: changing the active building is not an undo step; undo brings
    back the active building of the undone step. OK?
+7. **Trees of a site**: the ground keeps the house limit of 60 trees (`MAX_TREES`), whatever the
+   number of buildings. Raise it per building (e.g. 60 + 10 per building)?
+8. **Party walls**: two buildings whose walls touch (a terrace of houses) are allowed with a
+   `buildings_too_close` warning (and `roofs_overlap`). Should a shared wall be one wall?
+9. **The live editor and big sites**: with the editor open, every change of a 100-building site
+   costs Blender 0.7-3.4 s and the web waits for it (`SETTLE`, up to 5 s). Should the web stop
+   waiting for the editor on big sites, or the editor draw the ground with less detail?
+10. **The Blender add-on panel** works on a house: with a site stored, *Generate* builds the site
+    again and *Save JSON* saves the site; its house fields show the active building and do not
+    edit the site (that is the web's and the MCP's job). Enough?
