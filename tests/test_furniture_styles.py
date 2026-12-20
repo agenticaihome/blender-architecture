@@ -19,7 +19,7 @@ from blender.model import House, edits  # noqa: E402
 from service.app import commands  # noqa: E402
 
 EXAMPLES = os.path.join(REPO, "examples")
-OTHERS = ("medieval", "modern", "fantasy")
+OTHERS = ("medieval", "modern", "fantasy", "scandinavian")
 
 
 def sizes(t):
@@ -107,6 +107,16 @@ def test_the_shapes_of_each_style():
     # a medieval sofa is a wooden settle; a modern one stands on 4 metal legs
     assert sum(1 for m, _, _ in shapes.boxes("sofa", 2, 0.9, 0.8, "medieval") if m == "medieval_wood") == 2
     assert sum(1 for m, _, _ in shapes.boxes("sofa", 2, 0.9, 0.8, "modern") if m == "modern_metal") == 4
+    # scandinavian: open-backed chairs (two posts and a rail, 0.8 m), slim birch legs; a bed and a
+    # sofa on 4 birch legs
+    posts = [(a, b) for m, a, b in table["scandinavian"] if m == "scandinavian_wood" and abs(b[2] - 0.8) < 1e-6
+             and b[0] - a[0] <= 0.03 + 1e-6]
+    assert len(posts) == 8  # 4 chairs x 2 posts
+    assert sum(1 for m, a, b in table["scandinavian"] if m == "scandinavian_wood" and abs(b[2] - 0.71) < 1e-6
+               and b[0] - a[0] <= 0.035 + 1e-6) == 4  # the legs of the table
+    assert sum(1 for m, a, b in bed["scandinavian"] if m == "scandinavian_wood" and abs(b[2] - 0.12) < 1e-6) == 4
+    assert sum(1 for m, _, _ in shapes.boxes("sofa", 2, 0.9, 0.8, "scandinavian") if m == "scandinavian_wood") == 4
+    assert not any(m.startswith("scandinavian_dark") for m, _, _ in table["scandinavian"])  # all birch
     # a modern wardrobe has no handles; a medieval one has iron straps
     assert not any(m == "modern_metal" for m, _, _ in shapes.boxes("wardrobe", 1.2, 0.6, 2.0, "modern"))
     assert sum(1 for m, _, _ in shapes.boxes("wardrobe", 1.2, 0.6, 2.0, "medieval") if m == "medieval_metal") == 4

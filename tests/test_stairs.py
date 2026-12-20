@@ -147,7 +147,7 @@ def test_the_guard_upstairs_leaves_the_arrival_open(type_):
 
 
 @pytest.mark.parametrize("type_", st.TYPES)
-@pytest.mark.parametrize("style", ["cottage", "medieval", "modern", "fantasy"])
+@pytest.mark.parametrize("style", ["cottage", "medieval", "modern", "fantasy", "scandinavian"])
 def test_the_solids_in_every_style(type_, style):
     p = st.plan(type_, 2.8, st.WIDTH[type_])
     pieces = st.pieces(p, style)

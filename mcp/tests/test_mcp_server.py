@@ -961,7 +961,7 @@ def test_the_style_of_the_house_restyles_its_furniture_in_one_step(session, http
     the same from the 3D view of the web (POST /human builder)."""
     call(session, "create_house", example="cottage")
     done = call(session, "auto_furnish")["structuredContent"]
-    for style in ("medieval", "modern", "fantasy"):
+    for style in ("medieval", "modern", "fantasy", "scandinavian"):
         styled = call(session, "modify_house", style=style)["structuredContent"]
         assert styled["house"]["house"]["style"] == style
         assert styled["interior"] == done["interior"]  # the same pieces in the same places

@@ -372,7 +372,8 @@ def test_the_page_opens_on_the_3d_view_with_blender_one_click_away(web):
     assert b'<script type="importmap">' in body and b'"three": "./vendor/three/three.module.js"' in body
     assert b'from "./builder/app.js"' in body and b'id="design"' in body
     assert b'id="tab-design" class="on"' in body and b'id="tab-blender"' in body
-    for tool in (b't-build', b't-window', b't-door', b't-tree', b's-cottage', b's-medieval', b's-modern'):
+    for tool in (b't-build', b't-window', b't-door', b't-tree', b's-cottage', b's-medieval', b's-modern',
+                 b's-fantasy', b's-scandinavian'):
         assert b'id="' + tool + b'"' in body
 
 
