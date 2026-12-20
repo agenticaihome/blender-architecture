@@ -867,6 +867,15 @@ Una misma casa:
 
 puede visualizarse con diferentes estilos.
 
+Hecho (diciembre de 2026): los cinco estilos existen en el modelo (`modify_house style`), en
+Blender (paredes, tejas, hastiales, marcos, puertas, muebles, escaleras y la construcción por
+defecto) y en la vista 3D (botones de estilo); el escandinavo es el último: paredes rojo Falu,
+marcos blancos, tejas negras, hastiales sin entramado, muebles de abedul y blanco, escalera
+abierta y una casa de madera (CLT + lana mineral, triple vidrio). Frases: "estilo escandinavo",
+"hazla nórdica", "scandinavian style".
+
+![el mismo salón y comedor en estilo escandinavo, por fuera y por dentro](docs/preview_scandinavian.png)
+
 ---
 
 # 24. Fase 15 — Rendimiento
@@ -1482,7 +1491,7 @@ cottage) y se manda al soltar:
 | arrastrar una ventana o una puerta | la desliza por su pared | `remove_*` + `add_*` en un lote (un paso de deshacer) |
 | arrastrar el tejado arriba / abajo | más o menos pendiente (10–60°) | `modify_roof` |
 | herramienta Árbol + clic en el jardín / en un árbol | un árbol justo ahí / lo quita | `add_tree {x, y}` / `remove_tree` |
-| Cottage · Medieval · Moderna · Fantasía | el estilo | `modify_house` |
+| Cottage · Medieval · Moderna · Fantasía · Escandinava | el estilo | `modify_house` |
 | Casa · P0 · P1 … · + | la planta en la que se dibuja y se elige: las de arriba se ocultan, las de abajo se ven transparentes (sin tejado); *Casa* = toda la casa, se dibuja en la planta baja; + añade una planta (copia la de arriba) | `create_room {level}` … / `modify_house {floors}` |
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
@@ -1850,7 +1859,7 @@ El estilo (`style`) decide los colores y algunos detalles:
 | `cottage` | piedra (arenisca) | terracota | entramado de madera | con cruz |
 | `medieval` | piedra (gris) | pizarra | entramado de madera | con cruz |
 | `modern` | revoco | gris oscuro | revoco | de un paño |
-| `scandinavian` | revoco | casi negras | revoco | con cruz |
+| `scandinavian` | revoco **rojo Falu** (la pintura de las casas de madera suecas) | casi negras | revoco (sin entramado) | con cruz, **marcos blancos**; puerta gris azulada |
 | `fantasy` | revoco malva | azules | entramado de madera | con cruz, marcos verde azulado; puerta roja; tejado de 50° o más |
 
 El glTF del visor web se exporta con las piedras y las tejas sin subdividir
@@ -2220,6 +2229,7 @@ de esa (ver *Estilo de los muebles* abajo).
   | `medieval` | roble oscuro, roble negro, lana roja, piel, lino crudo, hierro, losa de piedra | **bancos** en vez de sillas a los dos lados de la mesa de comedor, sobre caballetes; taburete en el escritorio; mesas, mesitas y bancos sobre dos tablas macizas; cabecero alto entre dos postes y pie de cama; sofá y sillón = escaño de madera con cojín; flejes de hierro en el armario |
   | `modern` | **lacado blanco** (con brillo), grafito, fieltro gris, acero cepillado, cuarzo blanco | patas finas de metal (mesas, sofá, sillas, mesitas, bancos); sillas más finas; cama de plataforma sobre zócalo con cabecero tapizado bajo; armario y mesitas sin tiradores |
   | `fantasy` | su paleta: miel, ciruela (el entramado), terciopelo verde azulado (los marcos), oro, rosa, latón, verde mar | patas gruesas; cabecero escalonado como un arco; sillas con cresta; cojín corrido en el respaldo del sofá |
+  | `scandinavian` | **abedul** claro, madera pintada de blanco, lana gris clara, avena, lino blanco, acero negro, laminado blanco | patas finas de abedul (mesas, mesitas, sofá); sillas de respaldo abierto (dos postes y un travesaño); cama sobre patas con cabecero bajo de abedul; sofá de brazos finos sobre patas |
 
   Un estilo **no cambia el tamaño** de ningún mueble: sus cajas caben siempre en las del
   cottage (ancho, fondo y alto; lo comprueban los tests), así que la distribución de cada tipo
@@ -2329,7 +2339,8 @@ zancas, descansillo, columna y meseta de la de caracol, pasamanos, balaustres y 
 arriba, en los materiales del **estilo** de la casa (los de los muebles): *cottage* madera con
 tabicas blancas y balaustres blancos; *medieval* bloques macizos de piedra y hierro forjado;
 *moderno* peldaños gruesos sin tabica sobre zancas grafito y barandilla de vidrio; *fantasía*
-madera miel, tabicas turquesa y latón. El suelo de la habitación de arriba es una losa con
+madera miel, tabicas turquesa y latón; *escandinavo* peldaños de abedul sin tabica sobre
+zancas blancas, balaustres blancos y pasamanos de abedul. El suelo de la habitación de arriba es una losa con
 agujeros (`room.holed_slab_bmesh`: triangulada con `stairs.triangulate`, la misma que la web).
 El corte del interior (`render_house interior`) enseña la escalera de su planta.
 
