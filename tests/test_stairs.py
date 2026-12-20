@@ -377,6 +377,24 @@ def test_the_automatic_furniture_keeps_clear_of_the_stairs_and_the_opening():
     assert len(plan.blocked) == len(p.parts) + 1
 
 
+@pytest.mark.parametrize("name,type_,room", [
+    ("cottage", "straight", "salon"), ("cottage", "straight", "cocina"),
+    ("cottage", "straight", "dormitorio"), ("cottage", "L", "salon"), ("cottage", "U", "cocina"),
+    ("cottage", "spiral", "cocina"), ("medieval_house", "straight", "kitchen")])
+def test_furnishing_after_a_stair_puts_its_doors_where_the_stair_lets_them(name, type_, room):
+    # the interior doors of auto_furnish once went in the middle of the wall even when the
+    # stair stood there ("it would block a door"): now the next free place on the wall
+    h = House.load(os.path.join(EXAMPLES, name + ".json"))
+    edits.set_floors(h, 2)
+    h, _ = run(h, {"action": "add_stair", "type": type_, "room": room, "level": 0})
+    h, _ = run(h, {"action": "auto_furnish"})
+    h.validate()
+    ground = min(h.floors, key=lambda f: f.level)
+    inner = {w.id for w in ground.walls(base_z=h.base_z(ground.level)) if not w.exterior}
+    assert any(d.wall in inner for d in ground.doors)
+    assert not any(st.problem(h, s) for s in h.stairs)
+
+
 def test_furniture_by_hand_and_stairs_refuse_each_other():
     h = two_floors()
     edits.add_stair(h, type="straight", x=1.0, y=3.0, rotation=0)

@@ -176,19 +176,37 @@ def connect(h: House, rooms: Optional[List[Tuple[object, object]]] = None) -> Li
                         todo.append(n)
             lonely = [r.name for r in f.rooms if r.name not in reached
                       and (wanted is None or (f.level, r.name) in wanted)]
-            best = None
-            for w in inner:
-                a, b = w.rooms
-                if (a in reached) == (b in reached) or not ({a, b} & set(lonely)):
-                    continue
-                gaps = list(edits._gaps(f, w, 0.9))
-                if gaps and (best is None or (w.length, w.id) > (best.length, best.id)):
-                    best = w
-            if best is None:
+            options = sorted((w for w in inner
+                              if (w.rooms[0] in reached) != (w.rooms[1] in reached)
+                              and set(w.rooms) & set(lonely)),
+                             key=lambda w: (w.length, w.id), reverse=True)
+            door = next((d for w in options for d in _door_spots(h, f, w)), None)
+            if door is None:
                 break
-            edits.add_door(h, wall=best.id)
-            made.append("%s-%s" % best.rooms)
+            made.append("%s-%s" % door)
     return made
+
+
+def _door_spots(h: House, f, w):
+    """Put a door on wall ``w``: in the middle of its free stretches (the largest first), then
+    10 cm steps away from it, the first place no stair blocks (a stair keeps the swing of a door clear).
+    Yield the rooms it joins once it is in; nothing when no place is free."""
+    from ..model import edits, stairs
+
+    def clear() -> bool:
+        return not any(stairs.problem(h, s) for s in getattr(h, "stairs", None) or []
+                       if int(s.from_level) == f.level or s.top == f.level)
+
+    width = 0.9
+    for centre, gap in sorted(edits._gaps(f, w, width), key=lambda g: -g[1]):
+        slack = (gap - width - 0.6) / 2.0
+        steps = int(slack / 0.1 + 1e-9)
+        for k in [0] + [s * i for i in range(1, steps + 1) for s in (1, -1)]:
+            edits.add_door(h, wall=w.id, position=(centre + 0.1 * k) / w.length)
+            if clear():
+                yield w.rooms
+                return
+            f.doors.pop()
 
 
 def auto_furnish(h: House, room: Optional[str] = None, level: Optional[int] = None,
