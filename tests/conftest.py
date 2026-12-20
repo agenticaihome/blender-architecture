@@ -14,4 +14,4 @@ try:  # pragma: no cover - trivial
     import bpy  # noqa: F401
 except ImportError:
     collect_ignore.extend(["test_geometry.py", "test_animation_blender.py", "test_interior_blender.py",
-                           "test_stairs_blender.py"])
+                           "test_stairs_blender.py", "test_site_blender.py"])
