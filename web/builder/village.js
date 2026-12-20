@@ -97,7 +97,8 @@ export class Village {
       const px = proxy(builder.house);
       this.far = [new THREE.InstancedMesh(px.walls, builder.mats.plaster, this.places.length),
                   new THREE.InstancedMesh(px.roof, builder.mats.roof, this.places.length)];
-      for (const im of this.far) { im.castShadow = true; im.frustumCulled = false; this.group.add(im); }
+      // far houses cast no shadow (the shadow map is near the camera anyway): half their cost
+      for (const im of this.far) { im.castShadow = mode !== "lod"; im.frustumCulled = false; this.group.add(im); }
       this.split();
     }
     // trees: trunk + crown; decor: rocks
@@ -131,9 +132,25 @@ export class Village {
     };
     put(tr, trunkG, trunkM, true);
     put(tr, crownG, crownM, true);
-    this.decor = dc;
-    this.rocks = put(dc, rockG, rockM, false);
-    if (mode === "lod") this.splitDecor();
+    if (mode === "lod") {
+      // the stones in square cells of lod/2 metres, an InstancedMesh each (culled by three when off
+      // screen); a cell farther than lod from the camera is hidden: no matrix is rewritten
+      const size = Math.max(8, lod / 2), cells = new Map();
+      for (const t of dc) {
+        const k = Math.floor(t.x / size) + "," + Math.floor(t.y / size);
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(t);
+      }
+      this.cells = [...cells.values()].map((list) => {
+        const im = new THREE.InstancedMesh(rockG, rockM, list.length);
+        list.forEach((t, i) => im.setMatrixAt(i, m.compose(toThree([t.x, t.y, 0]), q.setFromAxisAngle(up, t.rotation), new THREE.Vector3(t.scale, t.scale, t.scale))));
+        im.computeBoundingSphere();
+        im.userData.centre = toThree([list.reduce((a, t) => a + t.x, 0) / list.length, list.reduce((a, t) => a + t.y, 0) / list.length, 0]);
+        this.group.add(im);
+        return im;
+      });
+      this.splitDecor();
+    } else put(dc, rockG, rockM, false);
     builder.scene.add(this.group);
     this.onMove = () => { if (this.mode === "lod" && this.moved()) { this.split(); this.splitDecor(); } };
     builder.controls.addEventListener("change", this.onMove);
@@ -162,17 +179,10 @@ export class Village {
     this.b.dirty = true;
   }
 
-  // the stones farther than lod are not drawn (hide far detail)
+  // the cells of stones farther than lod are not drawn (hide far detail)
   splitDecor() {
-    if (!this.rocks) return;
-    const cam = this.b.camera.position, m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    let k = 0;
-    for (const t of this.decor) {
-      if (cam.distanceTo(toThree([t.x, t.y, 0])) > this.lod) continue;
-      this.rocks.setMatrixAt(k++, m.compose(toThree([t.x, t.y, 0]), q.setFromAxisAngle(up, t.rotation), new THREE.Vector3(t.scale, t.scale, t.scale)));
-    }
-    this.rocks.count = k;
-    this.rocks.instanceMatrix.needsUpdate = true;
+    const cam = this.b.camera.position;
+    for (const im of this.cells || []) im.visible = cam.distanceTo(im.userData.centre) <= this.lod;
   }
 
   dispose() {
