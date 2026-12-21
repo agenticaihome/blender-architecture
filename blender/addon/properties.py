@@ -18,14 +18,14 @@ from bpy.props import (
 from bpy.types import PropertyGroup, Scene
 
 
-_ROOMS = [("", "(any)", "where it fits")]
+_ROOMS = [("ANY", "(any)", "where it fits")]
 
 
 def _room_items(self, context):
     """The rooms of the house in the scene, "level:name" (kept in a module list: Blender needs
     the strings of a dynamic enum to stay alive)."""
     global _ROOMS
-    items = [("", "(any)", "where it fits")]
+    items = [("ANY", "(any)", "where it fits")]
     try:
         from ..geometry import generator
         site = generator.load_site(context.scene) if context and context.scene else None
