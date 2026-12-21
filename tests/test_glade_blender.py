@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import types
 
 import bpy
 
@@ -63,9 +64,7 @@ def draw_all(context):
     for cls in (glade.AIG_PT_glade, glade.AIG_PT_glade_tools, glade.AIG_PT_glade_style,
                 glade.AIG_PT_glade_buildings, glade.AIG_PT_glade_check, glade.AIG_PT_glade_render,
                 glade.AIG_PT_glade_settings):
-        panel = cls.__new__(cls)
-        panel.layout = FakeLayout(log)
-        cls.draw(panel, context)
+        cls.draw(types.SimpleNamespace(layout=FakeLayout(log)), context)  # (a Panel is not made by hand)
     return log
 
 
