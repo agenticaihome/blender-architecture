@@ -26,6 +26,7 @@ for path in (REPO, HERE):
 def main() -> int:
     import test_animation_blender
     import test_geometry
+    import test_glade_blender
     import test_interior_blender
     import test_site_blender
     import test_siteplan_blender
@@ -34,7 +35,7 @@ def main() -> int:
     tests = [
         (name, getattr(module, name))
         for module in (test_geometry, test_animation_blender, test_interior_blender, test_stairs_blender,
-                       test_site_blender, test_siteplan_blender)
+                       test_site_blender, test_siteplan_blender, test_glade_blender)
         for name in sorted(dir(module))
         if name.startswith("test_") and callable(getattr(module, name))
     ]
