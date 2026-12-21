@@ -1365,6 +1365,8 @@ ancho/fondo/plantas/pitch y pulsa **Generate House**; `Load JSON` carga cualquie
 
 ### El panel AI GLADE (Blender)
 
+![el panel AI GLADE en el Blender del editor de la web](docs/preview_glade_panel.png)
+
 `blender/addon/glade.py`, el mockup de §22 hecho panel:
 
 * **La casa**: su resumen (tamaño, plantas, habitaciones, ventanas, puertas, escaleras,
