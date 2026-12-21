@@ -90,6 +90,7 @@ def test_initialize_and_list_tools(session):
                      "acoustic_study",
                      "create_house", "delete_house", "modify_house", "set_house_json",
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
+                     "scale_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
                      "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
                      "add_tree", "remove_tree", "move_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
@@ -227,6 +228,36 @@ def test_interpret_shows_the_commands_of_a_sentence(session):
     asked = call(session, "interpret", text="Put windows in the living room")["structuredContent"]
     assert asked["commands"] == [] and asked["question"]["text"].startswith("How many windows")
     assert [o["label"] for o in asked["question"]["options"]] == ["1", "2", "3"]
+
+
+def test_the_mvp_sentences_one_undo_step_each(session):
+    """README 27: the two sentences, interpreted and run as the command box does."""
+    first = "Crea una casa de 12 × 10 metros con dos habitaciones, salón, cocina, tejado a dos aguas y tres ventanas."
+    then = "Haz el salón un 20% más grande y mueve la cocina al lado este."
+    made = []
+    for text in (first, then):
+        data = call(session, "interpret", text=text)["structuredContent"]
+        assert data["question"] is None and data["commands"]
+        done = call(session, "execute_commands", commands=data["commands"])
+        assert not done["isError"], done["content"][0]["text"]
+        made.append(done["structuredContent"])
+    assert made[0]["history"]["last"] == "create_house"
+    assert made[1]["history"] == {"undo": 2, "redo": 0, "last": "scale_room (+1)", "next": None}
+    house = House.from_dict(made[1]["house"])
+    rooms = {r.name: r for r in house.floor(0).rooms}
+    assert set(rooms) == {"salon", "cocina", "dormitorio_1", "dormitorio_2"}
+    assert rooms["cocina"].x + rooms["cocina"].width == pytest.approx(house.width)
+    assert len(house.floor(0).windows) == 3
+    assert call(session, "check_house")["structuredContent"]["problems"] == []
+    back = call(session, "undo")["structuredContent"]
+    assert back["house"] == made[0]["house"]
+    tools = {t["name"]: t for t in rpc(session, "tools/list")["result"]["tools"]}
+    assert tools["scale_room"]["inputSchema"]["required"] == ["name", "factor"]
+    assert "side" in tools["move_room"]["inputSchema"]["properties"]
+    assert "layout" in tools["create_house"]["inputSchema"]["properties"]
+    direct = call(session, "create_house", width=12, depth=10, layout=["bedroom", "bedroom", "living", "kitchen"],
+                  windows=3)
+    assert not direct["isError"] and len(direct["structuredContent"]["house"]["floors"][0]["windows"]) == 3
 
 
 def test_structured_content_matches_the_output_schema(session):

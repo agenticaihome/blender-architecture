@@ -364,8 +364,14 @@ def resize_room(h: House, name: str, width: Optional[float] = None, depth: Optio
 
 
 def move_room(h: House, name: str, x: Optional[float] = None, y: Optional[float] = None,
-              dx: float = 0.0, dy: float = 0.0, level: Optional[int] = None) -> Optional[str]:
-    """To (x, y), or by (dx, dy) metres."""
+              dx: float = 0.0, dy: float = 0.0, level: Optional[int] = None,
+              side: Optional[str] = None) -> Optional[str]:
+    """To (x, y), or by (dx, dy) metres; or to one ``side`` of the house: the end of its row of
+    rooms (program.move_to_side; its windows and its outside door go with it)."""
+    if side is not None:
+        if x is not None or y is not None or dx or dy:
+            raise ValueError("give a side, or x / y / dx / dy, not both")
+        return program.move_to_side(h, name, side, level)
     f, room = find_room(h, name, level)
     nx = (float(room.x) if x is None else float(x)) + float(dx or 0.0)
     ny = (float(room.y) if y is None else float(y)) + float(dy or 0.0)
@@ -384,6 +390,12 @@ def move_room(h: House, name: str, x: Optional[float] = None, y: Optional[float]
 # ---------------------------------------------------------------------------
 # walls
 # ---------------------------------------------------------------------------
+
+
+def scale_room(h: House, name: str, factor: float, level: Optional[int] = None) -> Optional[str]:
+    """The area of a room times ``factor`` (1.2: 20 % larger), moving one of its walls
+    (program.scale_room: the plan keeps its outline)."""
+    return program.scale_room(h, name, factor, level)
 
 
 def create_wall(h: House, room: str, x: Optional[float] = None, y: Optional[float] = None,
@@ -1024,7 +1036,7 @@ def add_path(h: House, path: bool = True) -> Optional[str]:
 #: The changes of create_house / modify_house (``change_house``).
 OPS = ("example", "new", "name", "floors", "width", "depth", "area", "rooms", "bedrooms",
        "language", "floor_height", "roof_pitch", "style", "stone_walls", "trees", "seed",
-       "add_windows", "remove_windows")
+       "add_windows", "remove_windows", "layout", "windows")
 EXAMPLES = ["cottage", "medieval_house", "small_house"]
 STYLES = {"cottage": "cottage", "rustic": "cottage", "rustico": "cottage", "rustica": "cottage",
           "medieval": "medieval", "modern": "modern", "moderno": "modern", "moderna": "modern",
@@ -1066,6 +1078,10 @@ def change_house(h: House, examples: str, **ops) -> List[str]:
         bedrooms = "bedrooms" in ops
         done.append(set_room_count(h, ops["bedrooms" if bedrooms else "rooms"], bedrooms,
                                    LANGUAGES.index(lang)))
+    if "layout" in ops:
+        done.append(program.lay_out(h, ops["layout"], ops.get("windows"), LANGUAGES.index(lang)))
+    elif "windows" in ops:
+        done.append(set_window_count(h, ops["windows"]))
     if "floor_height" in ops:
         done.append(set_floor_height(h, ops["floor_height"]))
     if "roof_pitch" in ops:
@@ -1139,6 +1155,23 @@ def set_area(h, total):
 def set_room_count(h, n, bedrooms, lang=0):
     set_rooms(h, int(n), bool(bedrooms), lang)
     return "%d %s" % (int(n), "bedrooms" if bedrooms else "rooms")
+
+
+def set_window_count(h, n):
+    """Exactly n windows in the house (README section 27, "tres ventanas"): the windows go
+    again, the rooms of each floor in program.WINDOW_ORDER (bedrooms first), the floors
+    sharing them out from the ground floor up."""
+    n = int(n)
+    if not 0 <= n <= 30:
+        raise ValueError("windows is 0 to 30")
+    floors = sorted(h.floors, key=lambda f: f.level)
+    for f in floors:
+        f.windows = []
+    placed = []
+    for i, f in enumerate(floors):
+        share = n // len(floors) + (1 if i < n % len(floors) else 0)
+        placed += program.place_windows(h, f, share)
+    return "%d windows (%s)" % (n, ", ".join(placed) or "none")
 
 
 def set_floor_height(h, height):
@@ -1288,6 +1321,10 @@ def set_rooms(h, n, bedrooms, lang):
             names[f.level] = ["%s_%d" % (bed, first + k + 1) for k in range(max(1, share))]
     along_x = float(h.width) >= float(h.depth)
     side = float(h.width if along_x else h.depth)
+    if bedrooms and len(floors) == 1 and side / (n + 1) < MIN_ROOM:
+        # a living room and n bedrooms do not fit in a row: two bands (program.py)
+        program.lay_out(h, ["living"] + ["bedroom"] * n, None, lang)
+        return
     for f in floors:
         row = names[f.level]
         if side / len(row) < MIN_ROOM:
@@ -1309,12 +1346,16 @@ def set_rooms(h, n, bedrooms, lang):
         ends = (("west", row[0]), ("east", row[-1])) if along_x else (("south", row[0]), ("north", row[-1]))
         for end, name in ends:
             f.windows.append(Window(wall=level + name + ":" + end, position=0.5))
+        program.connect(h, f)  # a door between each room and the next: every room is reached
 
 
 # the interior (blender/interior/edits.py): room kinds and furniture are tools too
 from ..interior import edits as interior_edits  # noqa: E402
 from ..interior.edits import (add_furniture, auto_furnish, clear_furniture,  # noqa: E402,F401
                               move_furniture, remove_furniture, set_room_kind)
+
+# the layout of a programme of rooms (blender/model/program.py)
+from . import program  # noqa: E402
 
 # the stairs (blender/model/stair_edits.py)
 from . import stair_edits  # noqa: E402
