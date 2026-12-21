@@ -8,7 +8,7 @@ input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 
 from blender.interior import catalogue
 from blender.interior import edits as interior_edits
-from blender.model import construction, edits, rules, siteplan, stairs
+from blender.model import construction, edits, program, rules, siteplan, stairs
 from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
@@ -41,6 +41,17 @@ CHANGES = {
     "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},
     "add_windows": {"type": "integer", "description": "Windows to add on the largest free walls."},
     "remove_windows": {"type": "integer", "description": "Windows to remove."},
+    "layout": {"type": "array", "minItems": 1, "maxItems": 10,
+               "items": {"type": "string", "enum": list(program.KINDS)},
+               "description": "Lay out a one-floor house again from its rooms, e.g. [\"bedroom\", "
+                              "\"bedroom\", \"living\", \"kitchen\"]: a day band on the south "
+                              "(the living room at its east end, the entrance in it), a night band "
+                              "on the north (a hall between them when the living room cannot reach "
+                              "every night room), sizes from the usual area of each kind, interior "
+                              "doors so every room is reached, a window per room (or windows)."},
+    "windows": {"type": "integer", "minimum": 0, "maximum": 30,
+                "description": "Exactly this many windows in the house, the bedrooms first, then "
+                               "the living room, office, dining room, kitchen, bathroom."},
     "name": {"type": "string", "description": "Name of the house: letters, digits, _ or -."},
     "language": {"type": "string", "enum": list(edits.LANGUAGES),
                  "description": "Language of the room names that rooms / bedrooms make "
@@ -348,8 +359,20 @@ MODEL_TOOLS = [
     _tool("move_room", "Move a room",
           "Move a room to (x, y) or by (dx, dy) metres. Doors and windows go with its walls. "
           "West or south of (0, 0), the whole house moves so that it starts at (0, 0) again.",
-          {"name": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER},
+          {"name": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER,
+           "side": {"type": "string", "enum": list(edits.SIDES),
+                    "description": "Instead of x / y: to that side of the house, the end of its row "
+                                   "of rooms (the others slide over; its windows and outside door "
+                                   "go with it, interior doors are made again)."}},
           ["name"]),
+    _tool("scale_room", "Scale a room",
+          "Make a room's area factor times as large (1.2: 20 % larger, 0.9: 10 % smaller) by "
+          "moving one of its walls, the one that changes the other rooms least: the rooms beyond "
+          "it move, the rooms across its line stretch by as much, so a rectangular house stays "
+          "rectangular. Ties: its shorter side grows, then north, east, west, south.",
+          {"name": ROOM, "level": LEVEL,
+           "factor": dict(NUMBER, minimum=0.5, maximum=2.0, description="Area ratio, 0.5 to 2.")},
+          ["name", "factor"]),
     # walls
     _tool("create_wall", "Create a wall",
           "A wall across a room, at x (it runs south-north) or at y (west-east), or along the "

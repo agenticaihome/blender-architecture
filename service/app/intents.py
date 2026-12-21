@@ -82,7 +82,9 @@ REMOVE = re.compile(r"\b(quita\w*|elimina\w*|borra\w*|remove|delete|saca|one les
                     r"get rid of|tira|derriba\w*)\b")
 CREATE_HOUSE = re.compile(r"\b(?:(?:crea|create|quiero|i want|i would like|i'd like|hazme|haz|make me|"
                           r"build|construye|disena|design|dame|give me)\s+(?:una|a|an|me a)\s+"
-                          r"(?:nueva\s+|new\s+)?(?:casa|house|home|cottage)|new house|nueva casa|"
+                          r"(?:nueva\s+|new\s+)?(?:casa|house|home|cottage|(?=\d+(?:[.,]\d+)?\s*m?\s*(?:x|×|by|por)"
+                          r"\s*\d+(?:[.,]\d+)?\s*(?:m|metres?|meters?)?\s+(?:casa|house|home|cottage)\b))|"
+                          r"new house|nueva casa|"
                           r"casa nueva|empezar de nuevo|start again|reset)\b")
 MERGE = ("create_terrain", "modify_roof", "add_vegetation", "set_site", "set_windows")
 UNITS = {"cm": 0.01, "mm": 0.001, "m": 1.0}
@@ -413,11 +415,56 @@ class RuleParser(Parser):
             u.intents.append(Intent("structured" if "action" in raw else "load_json", {}, ""))
             return u
         self.flags(u, low)
+        low, programme = self.programme(low)
         try:
             self.clauses(u, text, low, house)
         except Ask as ask:
             u.question, u.commands = ask.question, []
+        if programme and not u.question:
+            create = next((cm for cm in u.commands if cm.get("action") == "create_house"), None)
+            if create is None:
+                create = {"action": "create_house"}
+                u.commands.insert(0, create)
+            create.pop("rooms", None)
+            create.pop("bedrooms", None)
+            create.update(programme)
+            if u.lang == 1:
+                create["language"] = "es"
+            u.intents.append(Intent("layout", dict(programme), text.strip()))
         return u
+
+    # -- a new house from its rooms (README section 27) ---------------------------------------
+
+    def programme(self, low):
+        """"Crea una casa ... con dos habitaciones, salón, cocina ... y tres ventanas": the rooms
+        it lists (``layout``, blender/model/program.py) and how many windows (``windows``), when
+        it creates a house and names a kind of room besides bedrooms (else rooms / bedrooms do
+        as before). In such a list a plain "habitación" / "room" is a bedroom. Return the
+        sentence with those words blanked out (the rest is read as usual) and the slots."""
+        if not CREATE_HOUSE.search(low):
+            return low, {}
+        kinds = "|".join("(?P<%s>%s)" % (k, t[2]) for k, t in ROOM_TYPES.items())
+        room = re.compile(r"(?:\b" + COUNT + r"\s+)?(?:(?:el|la|los|las|un|una|unos|unas|the|a|an)\s+)?"
+                          r"\b(?:" + kinds + r"|(?P<generic>" + GENERIC + r"))\b")
+        found = [m for m in room.finditer(low)]
+        named = [m for m in found if not m.group("generic") and not m.group("bedroom")]
+        if not named:
+            return low, {}
+        layout = []
+        for m in found:
+            kind = next((k for k in ROOM_TYPES if m.group(k)), None) or "bedroom"
+            n = count(m.group(1)) if m.group(1) else 1
+            layout += [kind] * max(1, min(n, 8))
+        slots = {"layout": layout}
+        spans = [m.span() for m in found]
+        w = re.search(r"(?:\b" + COUNT + r"\s+)?\b(?:ventanas?|windows?)\b", low)
+        if w:
+            if w.group(1):
+                slots["windows"] = count(w.group(1))
+            spans.append(w.span())
+        for a, b in spans:
+            low = low[:a] + " " * (b - a) + low[b:]
+        return low, slots
 
     # -- buildings (a site of many) ------------------------------------------------------------
 
@@ -566,6 +613,7 @@ class RuleParser(Parser):
             add("create_house", example=PRESETS[m.group(1)])
         if CREATE_HOUSE.search(c.low):
             c.take(CREATE_HOUSE.pattern)
+            c.creates = True  # its sizes are the house's, not a room's
             if not out:
                 add("create_house")
             m = c.take(r"\b(?:de campo|country|campestre)\b")
@@ -926,6 +974,36 @@ class RuleParser(Parser):
                 c.cut(move)
                 add("move_room", room=room, dx=dx, dy=dy)
                 return
+            # "mueve la cocina al lado este", "move the kitchen to the east side"
+            m = c.find(r"\b(?:al|hacia el|a la parte|en el|to the|towards the|on the)\s+(?:lado\s+|parte\s+)?"
+                       r"(norte|sur|este|oeste|north|south|east|west)\b(?:\s+(?:side|end))?(?:\s+de la casa|"
+                       r"\s+of the house)?")
+            if m and m.start() > move.end():
+                head = Clause(c.text, c.low[:m.start()], c.start)
+                room = self.find_ref(head, h, u)
+                if room is not None:
+                    c.low = head.low + c.low[m.start():]
+                    c.cut(m)
+                    c.cut(move)
+                    add("move_room", room=room, side=SIDES[m.group(1)])
+                    return
+        # "haz el salón un 20% más grande", "make the kitchen 10% smaller"
+        pct = c.find(r"\b(\d+(?:[.,]\d+)?)\s*(?:%|por\s*ciento|percent|per\s*cent)")
+        if pct:
+            saved = c.low
+            c.cut(pct)  # (else "kitchen 10%" would be room number 10)
+            ref = self.find_ref(c, h, u)
+            if ref is None:
+                c.low = saved
+            else:
+                p = num(pct.group(1))
+                smaller = re.search(r"\b(mas pequen[oa]|smaller|menor|menos|reduce\w*|encoge\w*|shrink\w*|"
+                                    r"achica\w*|chic[oa])\b", c.low)
+                c.take(r"\b(?:mas grande|bigger|larger|mayor|mas amplio|mas amplia|mas pequen[oa]|smaller|"
+                       r"menor|agranda\w*|amplia\w*|enlarge|grow|reduce\w*|encoge\w*|shrink\w*|achica\w*)\b")
+                c.take(r"\b(?:haz|hazla|hazlo|make|pon|deja|un|una|by|en)\b")
+                add("scale_room", room=ref, factor=round(1 - p / 100 if smaller else 1 + p / 100, 4))
+                return
         # resize: a room and a comparative ("1.5 m wider") or a size ("de 5 x 4", "5 m wide")
         comparative = c.find(r"\b(mas anch[oa]|wider|mas estrech[oa]|menos anch[oa]|narrower|"
                              r"mas profund[oa]|mas larg[oa]|deeper|longer|menos profund[oa]|mas cort[oa]|"
@@ -933,7 +1011,7 @@ class RuleParser(Parser):
                              r"mas pequen[oa]|smaller|reduce\w*|encoge|shrink)\b")
         size = c.find(r"\b(?:de|to|a)?\s*" + NUM + r"\s*(?:m)?\s*(?:x|×|por|by)\s*" + NUM + r"\s*m?\b")
         wide = c.find(NUM + r"\s*m?\s+(?:de ancho|wide|de fondo|deep|de largo|long)\b")
-        if comparative or size or wide:
+        if (comparative or size or wide) and not getattr(c, "creates", False):
             ref = self.find_ref(c, h, u)
             if ref is None:
                 return
@@ -1223,7 +1301,12 @@ class RuleParser(Parser):
             return [command]
         if n == "move_room":
             name, level = self.pick(s.pop("room"), h, u, c)
-            return [dict({"action": "move_room", "name": name, "dx": s["dx"], "dy": s["dy"]},
+            where = {"side": s["side"]} if "side" in s else {"dx": s["dx"], "dy": s["dy"]}
+            return [dict({"action": "move_room", "name": name}, **where,
+                         **({"level": level} if level is not None else {}))]
+        if n == "scale_room":
+            name, level = self.pick(s.pop("room"), h, u, c)
+            return [dict({"action": "scale_room", "name": name, "factor": s["factor"]},
                          **({"level": level} if level is not None else {}))]
         if n in ("add_door", "add_window", "remove_door", "remove_window"):
             command = {"action": n}
