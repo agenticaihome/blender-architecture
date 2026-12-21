@@ -18,6 +18,27 @@ from bpy.props import (
 from bpy.types import PropertyGroup, Scene
 
 
+_ROOMS = [("", "(any)", "where it fits")]
+
+
+def _room_items(self, context):
+    """The rooms of the house in the scene, "level:name" (kept in a module list: Blender needs
+    the strings of a dynamic enum to stay alive)."""
+    global _ROOMS
+    items = [("", "(any)", "where it fits")]
+    try:
+        from ..geometry import generator
+        site = generator.load_site(context.scene) if context and context.scene else None
+    except Exception:  # noqa: BLE001  (a broken model: no rooms)
+        site = None
+    if site is not None:
+        for f in sorted(site.house.floors, key=lambda f: f.level):
+            for r in f.rooms:
+                items.append(("%d:%s" % (f.level, r.name), "%s (floor %d)" % (r.name, f.level), ""))
+    _ROOMS = items
+    return _ROOMS
+
+
 class AIG_HouseProperties(PropertyGroup):
     name: StringProperty(
         name="Name",
@@ -108,6 +129,31 @@ class AIG_HouseProperties(PropertyGroup):
     )
     tree_count: IntProperty(name="Trees", default=6, min=0, max=60)
     seed: IntProperty(name="Seed", default=0, min=0)
+    # -- the AI GLADE panel (blender/addon/glade.py) --------------------------------------------
+    say: StringProperty(
+        name="Say",
+        description="A sentence in Spanish or English: \"añade un dormitorio al este\", "
+                    "\"make the kitchen 1 m wider\", \"estilo medieval\", \"deshaz\"",
+        default="",
+    )
+    target_room: EnumProperty(
+        name="Room",
+        description="The room the tool buttons work on (none: where it fits)",
+        items=_room_items,
+    )
+    hub_url: StringProperty(
+        name="MCP server",
+        description="The MCP server the panel shares the house and its history with (empty: "
+                    "$AIG_HUB_URL; none: this scene only)",
+        default="",
+    )
+    repo_dir: StringProperty(
+        name="Repository",
+        description="Without an MCP server: the repository (its parser) for the sentences "
+                    "(empty: $REPO_DIR)",
+        subtype="DIR_PATH",
+        default="",
+    )
     json_path: StringProperty(
         name="JSON",
         description="House JSON file to load or save",

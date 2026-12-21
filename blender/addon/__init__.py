@@ -1,7 +1,9 @@
 """AI GLADE Blender addon: the UI of the add-on that the package ``blender`` is.
 
-Registers a small property group on the Scene, an N-panel in the 3D viewport
-and four operators (Generate / Load JSON / Save JSON / Clear).
+Registers a property group on the Scene and, in the sidebar (N) of the 3D viewport, tab
+AI GLADE, the AI GLADE panel (glade.py: the house, a command box, tools, styles, buildings,
+rules, render and animation, through the same path as the web: hub.py) and the parametric
+panel (Generate / Load JSON / Save JSON / Clear / live link).
 
 ``blender/__init__.py`` holds ``bl_info`` (classic add-on loader) and
 ``blender/blender_manifest.toml`` the manifest (extensions of 4.2+): the add-on
@@ -15,9 +17,9 @@ lives here.
 
 from __future__ import annotations
 
-from . import operators, panels, properties
+from . import glade, operators, panels, properties
 
-_MODULES = (properties, operators, panels)
+_MODULES = (properties, operators, glade, panels)
 
 
 def register() -> None:

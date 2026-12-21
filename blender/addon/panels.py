@@ -16,7 +16,9 @@ class AIG_PT_base:
 
 class AIG_PT_house(AIG_PT_base, Panel):
     bl_idname = "AIG_PT_house"
-    bl_label = "AI GLADE"
+    bl_label = "Parametric house"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 10
 
     def draw(self, context):
         layout = self.layout

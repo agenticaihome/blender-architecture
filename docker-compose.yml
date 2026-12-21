@@ -168,6 +168,10 @@ services:
       EDITOR_GEOMETRY: 1600x900
       # 0: do not enable Home Builder 5
       EDITOR_HOME_BUILDER: "1"
+      # the AI GLADE panel of the add-on works through the MCP server, as the command box of the
+      # web does (blender/addon/hub.py): the same history
+      AIG_HUB_URL: http://mcp:8765
+      HUMAN_TOKEN: ${HUMAN_TOKEN:-compose-local}
     volumes:
       - .:/src
       - ./out:/out
