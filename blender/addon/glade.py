@@ -26,7 +26,7 @@ TOOLS = (("room", "Room", "MESH_PLANE"), ("window", "Window", "MESH_GRID"), ("do
 #: The state of the panel (not saved with the file): the request running, the last answer, the
 #: history (undo / redo counts), the problems of the last check, the last render.
 STATE: Dict[str, object] = {"job": None, "answer": None, "history": None, "problems": None, "render": None,
-                            "hub": None, "key": None}
+                            "hub": None, "key": None, "refresh": None}
 
 
 def _edits():
@@ -183,7 +183,7 @@ class AIG_OT_history(_Busy, Operator):
 
 def _target(props):
     value = props.target_room
-    if not value or ":" not in value:
+    if not value or ":" not in value:  # "ANY": where it fits
         return None, None
     level, name = value.split(":", 1)
     return name, int(level)
@@ -466,14 +466,45 @@ _CLASSES = (AIG_OT_say, AIG_OT_history, AIG_OT_tool, AIG_OT_style, AIG_OT_buildi
             AIG_PT_glade_check, AIG_PT_glade_render, AIG_PT_glade_settings)
 
 
+#: Seconds between two reads of the shared history (undo / redo counts) while the panel works
+#: through the MCP server: a change of the web or of an agent shows here too.
+REFRESH = 4.0
+
+
+def _refresh():
+    """Read the history again (a cheap POST /human {}) in a thread of its own, so the buttons stay
+    free; the counts change when the answer is in."""
+    try:
+        props = bpy.context.scene.aig_house
+    except AttributeError:
+        return REFRESH
+    h = hub(props)
+    if not h.shared:
+        return REFRESH
+    job = STATE.get("refresh")
+    if job is not None and job.done:
+        history = (job.answer or {}).get("history")
+        if history is not None and history != STATE["history"]:
+            STATE["history"] = history
+            _redraw()
+        STATE["refresh"] = job = None
+    if job is None and STATE["job"] is None:
+        STATE["refresh"] = hub_mod.Job(h.state, "history")
+    return REFRESH
+
+
 def register() -> None:
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    if not bpy.app.background and not bpy.app.timers.is_registered(_refresh):
+        bpy.app.timers.register(_refresh, first_interval=2.0, persistent=True)
 
 
 def unregister() -> None:
-    if bpy.app.timers.is_registered(_poll):
-        bpy.app.timers.unregister(_poll)
+    for fn in (_poll, _refresh):
+        if bpy.app.timers.is_registered(fn):
+            bpy.app.timers.unregister(fn)
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
-    STATE.update(job=None, answer=None, history=None, problems=None, render=None, hub=None, key=None)
+    STATE.update(job=None, answer=None, history=None, problems=None, render=None, hub=None, key=None,
+                 refresh=None)
