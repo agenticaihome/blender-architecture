@@ -841,6 +841,11 @@ vista 3D ligera en el navegador (three.js) con estas herramientas (habitación, 
 ventana, tejado, árbol, estilo) y Blender sigue siendo el motor (enlace en vivo, render,
 animación, Home Builder). Ver [La web: Diseñar](#la-web-diseñar-la-casa-con-el-ratón).
 
+Y **dentro de Blender** (diciembre de 2026): el panel **AI GLADE** del addon, en la barra
+lateral (N), con las mismas herramientas en botones, una caja de órdenes y los estilos; en el
+editor de la web comparte la casa y el historial con la página y los agentes. Ver
+[El panel AI GLADE](#el-panel-ai-glade-blender).
+
 ---
 
 # 23. Fase 14 — Sistema de estilos
@@ -963,14 +968,16 @@ Sin chat (diciembre de 2026): la UX es la de la web, que es Blender en el navega
 addon dentro de ese Blender; los agentes usan el MCP. Cada punto se hace en el addon (o en la
 página) y se ve igual en un Blender de escritorio con el addon.
 
-* [ ] Custom Blender UI (el panel AI GLADE del addon en el editor de la web)
+* [x] Custom Blender UI → el panel **AI GLADE** del addon (barra lateral N del editor de la
+  web o de un Blender de escritorio): la casa, caja de órdenes, herramientas, estilos, edificios,
+  reglas, render y animación, por el mismo camino que la web (ver [El panel AI GLADE](#el-panel-ai-glade-blender))
 * [x] Drag & drop walls → en la vista **Diseñar** de la web (three.js), no en Blender: arrastrar
   una pared la mueve (`modify_wall`); ventanas y puertas con un clic y se deslizan por la pared
 * [x] Visual room creation → ídem: arrastrar en el suelo dibuja una habitación (`create_room`)
 * [x] ~~AI chat panel~~ → la **caja de órdenes** de la web: una frase en español o inglés →
   `interpret` → `execute_commands` en la casa abierta, con deshacer / rehacer; no es un chat
-* [x] Style selector → botones Cottage · Medieval · Moderna de la vista **Diseñar** (y "estilo
-  medieval" en la caja de órdenes); en el panel del addon sigue pendiente
+* [x] Style selector → botones de estilo de la vista **Diseñar** (y "estilo medieval" en la caja
+  de órdenes) y del panel AI GLADE del addon (los cinco estilos)
 
 ---
 
@@ -1231,7 +1238,7 @@ Inicialmente utilizar una licencia que permita experimentar con el proyecto y ca
 
 ## Estado
 
-**🚧 Alpha — Milestones 1 a 5 implementados**
+**🚧 Alpha — Milestones 1 a 6 implementados**
 
 El **Milestone 1 (Procedural House)** ya funciona: modelo paramétrico, rooms,
 walls, roof, windows, doors y el addon de Blender. El **Milestone 2 (Visual
@@ -1243,7 +1250,10 @@ la casa; un MP4 desde el MCP y la línea de órdenes. Y el **Milestone 4 (AI)**:
 servidor MCP con todas las herramientas de §18 (casa, habitaciones, paredes, huecos, tejado y
 entorno). Y el **Milestone 5 (Natural Language)**: una frase se
 convierte en intenciones y en órdenes estructuradas (las herramientas como datos), que se
-validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer. Y empieza la
+validan antes de tocar la casa y se aplican todo o nada, con deshacer y rehacer. Y el
+**Milestone 6 (UX)**: la vista **Diseñar** de la web (dibujar habitaciones, arrastrar paredes,
+estilos, caja de órdenes) y el panel **AI GLADE** del addon dentro de Blender, los dos sobre la
+misma casa y el mismo historial. Y empieza la
 **física del edificio** con el Código Técnico de la Edificación (CTE) como referencia: de qué
 está hecha la casa (capas de cada muro, cubierta y suelo; ventanas; emplazamiento y zona
 climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certificada del CTE).
@@ -1292,8 +1302,9 @@ climática) y sus [estudios](#estudios) (estimaciones, no una herramienta certif
 | Luz natural | ✅ factor de luz diurna medio de cada habitación (fórmula de BRE 209 / BS 8206-2: área de vidrio, transmisión luminosa, ángulo de cielo con las obstrucciones del emplazamiento, reflectancias) frente a 2 / 1,5 / 1 % (cocina / estancia / dormitorio) |
 | Condensaciones | ✅ superficiales (f_Rsi frente a f_Rsi,min del DA DB-HE/2) e intersticiales (Glaser en enero y balance mensual de UNE-EN ISO 13788: dónde, cuánta agua, si se seca); orden `set_vapour_barrier` |
 
-**Todavía NO**: agua (y su vegetación húmeda), tejados a cuatro aguas o en L, un LLM detrás del
-analizador (es opcional y está por decidir). Interfaces: la web (Blender en el navegador) para
+**Todavía NO**: agua (y su vegetación húmeda), un LLM detrás del analizador (es opcional y está
+por decidir). (Los tejados a cuatro aguas y sobre cualquier planta, también en L, ya existen:
+tabla del Milestone 1.) Interfaces: la web (Blender en el navegador) para
 las personas y el [servidor MCP](#servidor-mcp) (§17) para los agentes; no hay chat.
 
 ![small_house](docs/preview_small_house.png)
@@ -1358,10 +1369,39 @@ En Blender: `Edit > Preferences > Get Extensions > Install from Disk…` y elige
 (Instalar la carpeta `blender/addon/` sola no funciona: Blender 5.1 falla con
 `attempted relative import beyond top-level package`.)
 
-El panel aparece en el viewport 3D, barra lateral `N`, pestaña **AI GLADE**:
-ajusta ancho/fondo/plantas/pitch y pulsa **Generate House**. `Load JSON`
-permite cargar modelos con varias habitaciones, que el panel por sí solo no
-puede describir.
+El panel aparece en el viewport 3D, barra lateral `N`, pestaña **AI GLADE** (ver
+[El panel AI GLADE](#el-panel-ai-glade-blender)); debajo, **Parametric house**: ajusta
+ancho/fondo/plantas/pitch y pulsa **Generate House**; `Load JSON` carga cualquier modelo.
+
+### El panel AI GLADE (Blender)
+
+`blender/addon/glade.py`, el mockup de §22 hecho panel:
+
+* **La casa**: su resumen (tamaño, plantas, habitaciones, ventanas, puertas, escaleras,
+  estilo; de un sitio, cuántos edificios y cuál es el activo) y por dónde van los cambios.
+* **Caja de órdenes**: una frase en español o inglés (`añade un dormitorio al norte`, `make the
+  kitchen 1 m wider`, `deshaz`) → `interpret` → `execute_commands`; la respuesta (cambios,
+  pregunta con sus opciones, por qué se rechaza, avisos de las reglas) debajo.
+* **Deshacer / Rehacer** con cuántos pasos hay de cada uno.
+* **Herramientas**: + Habitación (al este), Ventana, Puerta, Escalera (y Terraza cuando el modelo
+  las tiene), en la habitación elegida o donde quepan; cada botón es una orden estructurada.
+* **Estilo**: los cinco estilos (`modify_house style`), el actual marcado.
+* **Edificios**: los de un sitio; un clic lo hace activo (`set_active_building`).
+* **Revisar**: las reglas de arquitectura (`rules.check`), errores y avisos en el idioma de Blender.
+* **Render** (un borrador: por el servidor MCP si lo hay, con sus ficheros en `out/`; si no, de
+  esta escena con Workbench) y **Animar** (la construcción en la línea de tiempo de esta escena,
+  y la reproduce).
+
+**El mismo camino que la web** (`blender/addon/hub.py`): con un servidor MCP (el editor de
+compose y el servicio Celaut le dan `AIG_HUB_URL` y `HUMAN_TOKEN`), cada frase, botón, estilo,
+deshacer y rehacer del panel es un `POST /human`, como la caja de órdenes de la página: el mismo
+analizador, el mismo ejecutor y **el mismo historial** (deshacer en Blender quita un cambio
+hecho en la web, y al revés), y la casa vuelve a este Blender por el enlace en vivo. Las
+peticiones van en un hilo, así que Blender sigue dibujando (y contestando al enlace en vivo,
+que el servidor usa mientras trabaja). Sin servidor (un Blender de escritorio con el addon), el
+panel trabaja sobre la casa de la escena con un historial propio: las frases necesitan el
+repositorio (`REPO_DIR` o "Repository" en Connection), los botones, los estilos y deshacer
+funcionan solo con el modelo del addon.
 
 ### Tests
 
@@ -2055,9 +2095,9 @@ tarde, con la órbita), medido de punta a punta en un contenedor limitado como e
 Con 2 CPU eran de 3 a 4 minutos; con 8, alrededor de minuto y medio. `--fps 12` o
 `--speed 2` lo dejan en la mitad.
 
-### Próximo objetivo
+### Siguiente
 
-**Milestone 6 — UX**: ver el roadmap (§25).
+**Milestone 6 — UX**: hecho (ver el roadmap, §25).
 
 ---
 

@@ -385,6 +385,29 @@ def post(url, body, method="POST", **headers):
         return error.code, dict(error.headers), json.loads(raw) if raw else None
 
 
+def test_the_glade_panel_shares_the_history_with_the_web(http):
+    """The AI GLADE panel of the add-on (blender/addon/hub.py) talks to POST /human like the web's
+    command box: one house, one history (the web undoes the panel's change, the panel redoes it)."""
+    spec = importlib.util.spec_from_file_location("blender.addon.hub", os.path.join(REPO, "blender", "addon", "hub.py"))
+    hub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hub)
+    base = http.rsplit("/mcp", 1)[0]
+    panel = hub.RemoteHub(base, "secret")
+    said = panel.say("añade un dormitorio al este")
+    assert said["error"] is None and said["changes"] and said["history"]["undo"] == 1
+    status, _, web = post(base + "/human", {"undo": 1}, **{"X-Human-Token": "secret"})
+    assert status == 200 and web["changes"][0].startswith("undone")
+    state = panel.state()
+    assert state["history"]["undo"] == 0 and state["history"]["redo"] == 1
+    assert panel.redo()["changes"][0].startswith("redone")
+    built = panel.run([{"action": "modify_house", "style": "medieval"}])
+    assert built["error"] is None and built["changes"] == ["style medieval"]
+    refused = panel.run([{"action": "modify_roof", "pitch": 90}])
+    assert refused["error"].startswith("command 1 (modify_roof)")
+    assert panel.undo()["error"] is None
+    assert hub.RemoteHub(base, "wrong").say("hola")["error"].startswith("the command box needs")
+
+
 def test_streamable_http_sessions(http):
     status, headers, body = post(http, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                         "params": {"protocolVersion": "2025-06-18"}})

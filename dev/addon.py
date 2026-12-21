@@ -70,6 +70,25 @@ def main(zip_path, out):
     if again.to_dict() != house.to_dict():
         raise SystemExit("[addon] FAIL the saved JSON does not load the same house")
 
+    # the AI GLADE panel (addon/glade.py) on this scene, with the add-on's model alone (no MCP
+    # server, no repository): a tool button, a style, undo, the rules
+    os.environ.pop("AIG_HUB_URL", None)
+    props.hub_url, props.repo_dir = "", "/nonexistent"
+    rooms = len(again.floors[0].rooms)
+    operator(bpy.ops.aig.tool, kind="room")
+    operator(bpy.ops.aig.style, style="modern")
+    after = package.geometry.generator.load_model(scene)
+    step("AI GLADE: + room, modern -> %d rooms, %s" % (len(after.floors[0].rooms), after.style))
+    if len(after.floors[0].rooms) != rooms + 1 or after.style != "modern":
+        raise SystemExit("[addon] FAIL the panel's buttons did not change the house")
+    operator(bpy.ops.aig.history, direction="undo", steps=2)
+    if package.geometry.generator.load_model(scene).to_dict() != again.to_dict():
+        raise SystemExit("[addon] FAIL undo did not bring the house back")
+    operator(bpy.ops.aig.check)
+    step("AI GLADE: undo x2 ok, check: %d problem(s)" % len(package.addon.glade.STATE["problems"]))
+    if "blender" in sys.modules:
+        raise SystemExit("[addon] FAIL the panel imported the repository package")
+
     package.geometry.generator.setup_camera_and_light(again, scene=scene)
     scene.render.engine = "CYCLES"
     scene.cycles.device, scene.cycles.samples = "CPU", 8

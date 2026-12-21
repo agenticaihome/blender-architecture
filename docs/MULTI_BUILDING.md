@@ -184,4 +184,5 @@ west of x = 0), the building's `x, y` absorb the shift, so nothing moves on the 
    waiting for the editor on big sites, or the editor draw the ground with less detail?
 10. **The Blender add-on panel** works on a house: with a site stored, *Generate* builds the site
     again and *Save JSON* saves the site; its house fields show the active building and do not
-    edit the site (that is the web's and the MCP's job). Enough?
+    edit the site (that is the web's and the MCP's job). Enough? (The AI GLADE panel, blender/addon/glade.py,
+    now lists the buildings, makes one active and edits it through the MCP server.)
