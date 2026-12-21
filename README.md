@@ -1057,6 +1057,16 @@ Posteriormente:
 
 sin tener que volver a modelar manualmente la casa.
 
+Hecho (diciembre de 2026): las dos frases, tal cual, en la caja de órdenes de la web o por
+MCP (`interpret` + `execute_commands`), dan una casa de 12 × 10 m con dos dormitorios, salón y
+cocina repartidos en la planta, la entrada en el salón, una puerta a cada habitación, tres
+ventanas en paredes exteriores, tejado a dos aguas y ningún problema en `check_house`; luego
+el salón crece un 20 % y la cocina pasa al lado este, en un lote (un paso de deshacer). Son
+tests de aceptación (`service/tests/test_mvp.py`, `tests/test_program.py`, en Blender
+`tests/test_geometry.py`). Ver [Una casa desde su programa](#una-casa-desde-su-programa-27).
+
+![las dos frases en la caja de órdenes: el salón un 20 % más grande, la cocina al este](docs/preview_mvp.png)
+
 ---
 
 # 28. Filosofía del proyecto
@@ -1774,7 +1784,8 @@ renderizan la casa cambiada y devuelven el PNG.
 | `create_room` | `name`, `level`, `x`, `y`, `width`, `depth`, `side`, `points` | habitación rectangular nueva, o con `points` [[x, y]…] de cualquier forma (lados rectos, cualquier ángulo); sin `x`/`y`, adosada a un lado de su planta (`side`: `east` por defecto, `north`; con `south` / `west` toda la casa se desplaza para dejarle sitio); la planta de la casa crece para contenerla |
 | `delete_room` | `name`, `level` | quita una habitación (no la última de su planta) con los huecos de las paredes que desaparecen |
 | `resize_room` | `name`, `width`, `depth` o `width_delta`, `depth_delta`, `push`, `level` | nuevo tamaño (o tantos metros más / menos); la esquina suroeste se queda; con `push`, las habitaciones al este (ancho) o al norte (fondo) se desplazan con su pared en vez de estorbar |
-| `move_room` | `name`, `x`, `y` o `dx`, `dy`, `level` | mueve una habitación |
+| `move_room` | `name`, `x`, `y` o `dx`, `dy`, `level`, o `side` | mueve una habitación; con `side` (`east`…) la lleva a ese lado de la casa, al final de su fila (las demás de la fila se corren; sus ventanas y su puerta a la calle van con ella; ver [Una casa desde su programa](#una-casa-desde-su-programa-27)) |
+| `scale_room` | `name`, `factor`, `level` | el área de la habitación por `factor` (1.2: un 20 % más grande) moviendo una de sus paredes, la que menos cambia a las demás; la planta sigue siendo un rectángulo |
 | `create_wall` | `room`, `x` o `y` (o `start` + `end`), `name`, `level` | un tabique que parte la habitación en dos (la parte este / norte es una habitación nueva); con `start`/`end` en cualquier ángulo (la parte a la derecha de start → end es la nueva) |
 | `modify_wall` | `wall`, `offset`, `thickness`, `height` | mueve la pared (las habitaciones de los dos lados la siguen, y el resto de la pared recta de la que forma parte); grosor y altura son los de toda su planta |
 | `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (un rectángulo si lo forman, si no un polígono: p. ej. una L) |
@@ -2106,6 +2117,8 @@ herramienta que cambia la casa trae `history` (cuántos pasos hay de cada uno).
 | `añade un porche y ponle una puerta` | `create_room` + `add_door {room: porche}` (un lote) |
 | `quita la pared entre la cocina y el salón`, `divide el dormitorio` | `delete_wall` / `create_wall` en el centro |
 | `mueve la cocina 1 m al norte`, `quita las ventanas del salón` | `move_room {dy: 1}` / `remove_window {count: todas}` |
+| `Crea una casa de 12 × 10 metros con dos habitaciones, salón, cocina, tejado a dos aguas y tres ventanas` (§27) | `create_house {width: 12, depth: 10, layout: [bedroom, bedroom, living, kitchen], windows: 3}` |
+| `Haz el salón un 20% más grande y mueve la cocina al lado este` (§27) | `scale_room {factor: 1.2}` + `move_room {side: east}` (un lote, un paso de deshacer) |
 | `terreno 60, relieve 1.5, sin hierba, 20 rocas` | `create_terrain` + `add_vegetation` |
 
 La frase se corta en cláusulas (comas, `y`, `and`, `luego`, `then`…); un verbo (`añade`,
@@ -2139,6 +2152,49 @@ Un LLM fuera del servicio usa el camino estructurado: es un cliente MCP que llam
 ```bash
 docker compose run --rm blender pytest service/tests/test_intents.py service/tests/test_commands.py
 ```
+
+---
+
+## Una casa desde su programa (§27)
+
+`create_house` / `modify_house` con `layout` (una lista de tipos de habitación) reparten una
+casa de una planta como en un primer croquis (`blender/model/program.py`):
+
+* **zona de día** al sur (la fachada): garaje, porche, cocina, comedor… y el **salón** en su
+  extremo este, con la **entrada** en su pared sur;
+* **zona de noche** al norte: dormitorios, baños, despachos;
+* el fondo de cada zona y el ancho de cada habitación salen del área habitual de su tipo
+  (`program.AREA`), en una cuadrícula de 10 cm, y la planta es un rectángulo (tejado simple);
+* **cada habitación tiene puerta**: las de noche dan al salón si es lo bastante ancho para
+  tocarlas todas (los tabiques entre ellas se colocan para que cada una comparta al menos
+  2,2 m con él); si no, un **pasillo** de 1,2 m entre las dos zonas y dan a él; las de día, a
+  su vecina hacia el salón;
+* **ventanas**: una por habitación, primero los dormitorios, luego el salón, despacho,
+  comedor, cocina, baño; `windows: n` pone exactamente n (más que habitaciones: las mayores
+  repiten), en el tramo libre más largo de una pared exterior de la habitación.
+
+En una frase que crea una casa y nombra algún tipo de habitación además de dormitorios, la
+lista es el programa (`habitación` / `room` a secas cuenta como dormitorio) y `N ventanas`
+son `windows`; sin esa lista, `rooms` / `bedrooms` siguen como antes (y ahora, si un salón y N
+dormitorios no caben en una fila, salen las dos zonas; las filas de `rooms` llevan puertas).
+
+**`scale_room`** (`haz el salón un 20% más grande`, `make the kitchen 10% smaller`): el área
+por `factor` moviendo **una** pared, la que menos cambia a las demás: las habitaciones de más
+allá se desplazan con ella y las que cruzan su línea (en las otras filas) se estiran lo mismo,
+así que una casa rectangular sigue rectangular (decidido así en vez de escalar los dos lados
+por √1,2, que estiraría el doble de habitaciones). Empates: crece el lado corto (queda más
+cuadrada), luego norte, este, oeste, sur. Con la casa del MVP: el salón crece 1,2 m al norte,
+los dormitorios se desplazan y la cocina se estira para que la planta siga entera.
+
+**`move_room {side}`** (`mueve la cocina al lado este`, `move the kitchen to the east`): la
+habitación va al final de su fila hacia ese lado y las demás de la fila se corren; sus ventanas
+y su puerta exterior van con ella (al mismo lado de la habitación, o al opuesto si ese ahora es
+interior); las puertas interiores se rehacen y, si el salón ya no toca a cada habitación de la
+fila de al lado, los tabiques de esa fila se mueven para que la toque (si no, se abrirían a la
+cocina). Sin fila (una habitación que ocupa todo el ancho), dice que se mueva con `x` / `dx`.
+
+Todavía no: el programa en una casa de varias plantas (`layout` pide una planta; `bedrooms`
+reparte varias).
 
 ---
 

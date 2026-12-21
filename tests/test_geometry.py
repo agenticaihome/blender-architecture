@@ -1094,3 +1094,32 @@ def test_gltf_gets_a_light_scene_and_the_scene_comes_back():
             .inputs["Base Color"].is_linked
     assert ground.visible_get() and not objects_of_type("terrain_gltf")
     assert sorted(o.name for o in bpy.data.objects) == before
+
+
+# ---------------------------------------------------------------------------
+# README section 27: the MVP house from its sentence (blender/model/program.py)
+# ---------------------------------------------------------------------------
+
+
+def test_mvp_programme_house_builds_its_rooms_doors_and_three_windows():
+    from blender.model import edits
+
+    reset_scene()
+    house = House.simple(width=10, depth=8)
+    edits.change_house(house, EXAMPLES, new=True, width=12, depth=10,
+                       layout=["bedroom", "bedroom", "living", "kitchen"], windows=3, language="es")
+    edits.snap(house)
+    generator.generate_house(house, environment=False)
+    assert len(objects_of_type("window_glass")) == 3
+    assert len(objects_of_type("door_leaf")) == len(house.floor(0).doors) == 4
+    assert {obj["aig_wall_id"] for obj in objects_of_type("wall")} == {w.id for w in house.all_walls()}
+    assert objects_of_type("roof_slab") or objects_of_type("roof_gable")
+    # then "Haz el salón un 20% más grande y mueve la cocina al lado este": the scene again
+    edits.scale_room(house, "salon", 1.2)
+    edits.move_room(house, "cocina", side="east")
+    edits.snap(house)
+    reset_scene()
+    generator.generate_house(house, environment=False)
+    assert len(objects_of_type("window_glass")) == 3
+    lo, hi = world_bounds(max(objects_of_type("wall"), key=lambda o: world_bounds(o)[1].y))
+    assert hi.y >= 11.0  # the house is deeper now (the living room grew north)
